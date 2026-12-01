@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { filmInternal } from "./film-route";
 import { FilmStore } from "./film-store";
 import { z } from "zod";
+import { requestsChatHistory } from "../../shared/agent/chat-history-intent.mjs";
 import type { Env } from "../types";
 import { body, check, failure, HttpError, json } from "../http";
 import {
@@ -37,6 +38,14 @@ import {
 } from "./chat-model-connections";
 import { piEnabled, piCall, piModel } from "./pi-bridge";
 import { chatInput } from "../../scripts/pi-local/chat-input.mjs";
+import {
+  HistoryLedger,
+  historyRequest,
+  historyScopeSchema,
+  type HistoryScope,
+  type HistoryDisclosure,
+  type HistorySource,
+} from "./chat-history";
 import { RetentionStore, type RetentionJob } from "./retention-store";
 import { runtimeAdmissionsPaused } from "../runtime-maintenance";
 import {
@@ -104,6 +113,7 @@ const schemas = {
       beforeSequence: rev.optional(),
     })
     .refine((v) => !v.chatId || !!v.bindingId),
+  "history-window": z.strictObject(source),
   new: z.strictObject({
     requestId: id,
     bindingId: id,
@@ -126,6 +136,7 @@ const schemas = {
       modelProfileId: id.optional(),
       defaultProfileId: id.optional(),
       retryOf: id.optional(),
+      historyScope: historyScopeSchema.optional(),
       taskReply: z.strictObject({ taskId: id, questionId: id }).optional(),
     })
     .refine((v) =>
@@ -176,6 +187,8 @@ const schemas = {
 };
 type Identity = { accountId: string; sessionHash: string };
 type Authorization = {
+  historyScope?: HistoryScope;
+  historyPrincipals?: ExecutionPrincipal[];
   identity: Identity;
   principal: ExecutionPrincipal;
   project?: ChatProvenance["project"];
@@ -216,10 +229,12 @@ export class AgentChatRouter extends DurableObject<Env> {
   }
   private films?: FilmStore;
   private store: ChatStore;
+  private history: HistoryLedger;
   private running = new Map<string, Promise<void>>();
   private controllers = new Map<string, AbortController>();
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.history = new HistoryLedger(ctx.storage.sql);
     this.store = ctx.storage.transactionSync(
       () => new ChatStore(ctx.storage.sql),
     );
@@ -337,6 +352,7 @@ export class AgentChatRouter extends DurableObject<Env> {
     beforeSequence?: number,
     p?: ExecutionPrincipal,
     project?: ProjectContext,
+    invalidHistorySubjects: Set<string> = new Set(),
   ) {
     const threads = bindingId ? this.store.listThreads(bindingId) : [];
     const selected = chatId ?? threads[0]?.id;
@@ -350,6 +366,20 @@ export class AgentChatRouter extends DurableObject<Env> {
     const messages =
       data?.messages.map((message) => {
         const usable = p ? this.messageAllowed(message, p, project) : false;
+        if (
+          message.replyTo &&
+          (invalidHistorySubjects.has(message.replyTo) ||
+            (!usable && this.history.refs(message.replyTo).length))
+        )
+          return {
+            ...message,
+            text: "来源已不可用。",
+            tasks: [],
+            memories: [],
+            provenance: { messageIds: [], memories: [] },
+            historySources: [],
+            invalidated: true,
+          };
         const filmRef =
           message.role === "user" &&
           message.text.match(
@@ -399,6 +429,9 @@ export class AgentChatRouter extends DurableObject<Env> {
         const receipt = proposal?.receipt ? JSON.parse(proposal.receipt) : null;
         return {
           ...message,
+          ...(usable && message.provenance.historySources?.length
+            ? { historySources: message.provenance.historySources }
+            : {}),
           ...(media?.length ? { media } : {}),
           ...(message.role === "assistant"
             ? { invalidated: !usable, memoryStates }
@@ -425,7 +458,10 @@ export class AgentChatRouter extends DurableObject<Env> {
       threads,
       thread: data?.thread ?? null,
       messages,
-      job: data?.job ?? null,
+      job:
+        data?.job && invalidHistorySubjects.has(data.job.userMessageId)
+          ? { ...data.job, partialText: "" }
+          : (data?.job ?? null),
       memories,
       retention: this.retention.view(bindingId, chatId),
       memoryEpoch: this.store.getMemoryEpoch(),
@@ -490,6 +526,17 @@ export class AgentChatRouter extends DurableObject<Env> {
         "项目绑定已变化，请刷新后重试。",
         409,
       );
+      if (action === "history-window") {
+        check(p && input.bindingId === p.bindingId, "历史来源不可用。", 404);
+        const result = await this.historyWindow(
+          [p],
+          input.bindingId,
+          input.chatId,
+          input.messageId,
+          { public: true },
+        );
+        return json({ messages: result.messages, source: result.source });
+      }
       if (action === "select-model") {
         if (!this.externalModelCatalog)
           this.models.requireConfigured(input.modelProfileId);
@@ -581,6 +628,13 @@ export class AgentChatRouter extends DurableObject<Env> {
           input.beforeSequence,
           p,
           project,
+          p
+            ? await this.invalidHistorySubjects(
+                p,
+                input.chatId ?? this.store.listThreads(p.bindingId)[0]?.id,
+                input.beforeSequence,
+              )
+            : undefined,
         );
         if (p && piEnabled(this.env, identity.accountId)) {
           const scope = {
@@ -663,10 +717,47 @@ export class AgentChatRouter extends DurableObject<Env> {
               this.models.requireConfigured(profileId);
           }
         }
+        let pinned: ExecutionPrincipal[] | undefined;
+        if (
+          input.historyScope ||
+          (!input.taskReply && requestsChatHistory(input.text))
+        ) {
+          check(
+            piEnabled(this.env, identity.accountId) ||
+              this.externalModelCatalog,
+            "当前模型入口未连接历史工具。",
+            409,
+          );
+        }
+        if (input.historyScope) {
+          const selection = input.historyScope as HistoryScope;
+          pinned = await Promise.all(
+            selection.bindings.map(async (b) => {
+              const pin = await bindingPrincipal(
+                this.env,
+                identity.accountId,
+                b.bindingId,
+              );
+              check(
+                pin.bindingRevision === b.bindingRevision,
+                "历史项目授权已变化。",
+                409,
+              );
+              return pin;
+            }),
+          );
+        }
         const result = this.ctx.storage.transactionSync(() => {
           if (input.retryOf) {
             const failed = this.store.getJob(input.retryOf);
             const original = failed && this.authorization(failed.userMessageId);
+            check(
+              !input.historyScope ||
+                canonicalJson(original?.historyScope ?? null) ===
+                  canonicalJson(input.historyScope),
+              "重试不可更换历史来源。",
+              409,
+            );
             check(
               failed?.chatId === input.chatId &&
                 original?.identity.accountId === identity.accountId &&
@@ -692,6 +783,12 @@ export class AgentChatRouter extends DurableObject<Env> {
             JSON.stringify({
               identity,
               principal: p,
+              ...(input.historyScope
+                ? {
+                    historyScope: input.historyScope,
+                    historyPrincipals: pinned,
+                  }
+                : {}),
               ...(input.taskReply ? { taskReply: input.taskReply } : {}),
               ...(project ? { project: projectSource(project) } : {}),
             }),
@@ -1016,6 +1113,317 @@ export class AgentChatRouter extends DurableObject<Env> {
       };
     }
   }
+  private historyPolicies() {
+    const grants = new Map<
+      string,
+      Promise<{ name: string; project?: ProjectContext }>
+    >();
+    return (p: ExecutionPrincipal) => {
+      const key = canonicalJson(p);
+      let current = grants.get(key);
+      if (!current) {
+        current = (async () => {
+          const { workspace } = await authorizeExecution(this.env, p);
+          return {
+            name: workspace.name,
+            project: await this.projectContext(p),
+          };
+        })();
+        grants.set(key, current);
+      }
+      return current;
+    };
+  }
+  private async checkDisclosures(
+    refs: HistoryDisclosure[],
+    policy = this.historyPolicies(),
+  ) {
+    for (const ref of refs) {
+      const { project } = await policy(ref.principal);
+      check(
+        !ref.project || sameProjectSource(ref.project, projectSource(project)),
+        "历史来源已失效。",
+        409,
+      );
+    }
+    for (const ref of refs)
+      check(
+        this.store.contextMessage(
+          ref.source.bindingId,
+          ref.source.chatId,
+          ref.source.messageId,
+        ) &&
+          (!ref.titleMessageId ||
+            this.store.contextMessage(
+              ref.source.bindingId,
+              ref.source.chatId,
+              ref.titleMessageId,
+            )),
+        "历史来源已失效。",
+        409,
+      );
+  }
+  private async invalidHistorySubjects(
+    p: ExecutionPrincipal,
+    chatId?: string,
+    before = Number.MAX_SAFE_INTEGER,
+  ) {
+    const denied = new Set<string>(),
+      policy = this.historyPolicies();
+    if (!chatId) return denied;
+    for (const { subject } of this.ctx.storage.sql
+      .exec<{ subject: string }>(
+        "SELECT DISTINCT subject FROM agent_chat_history_refs WHERE subject IN (SELECT COALESCE(reply_to,id) FROM (SELECT id,reply_to FROM agent_chat_messages WHERE binding_id=? AND chat_id=? AND sequence<? ORDER BY sequence DESC LIMIT 50) UNION SELECT user_message_id FROM (SELECT user_message_id FROM agent_chat_jobs WHERE binding_id=? AND chat_id=? ORDER BY rowid DESC LIMIT 1))",
+        p.bindingId,
+        chatId,
+        before,
+        p.bindingId,
+        chatId,
+      )
+      .toArray()) {
+      try {
+        await this.checkDisclosures(this.history.refs(subject), policy);
+      } catch {
+        denied.add(subject);
+      }
+    }
+    return denied;
+  }
+  private async historyJob(jobId: string) {
+    const owner = this.env.LOCAL_PI_OWNER;
+    check(
+      owner && this.ctx.id.equals(this.env.AGENT_CHATS.idFromName(owner)),
+      "历史入口不可用。",
+      403,
+    );
+    const job = this.store.getJob(jobId);
+    check(
+      job?.status === "running" && (job.leaseUntil ?? 0) > Date.now(),
+      "原聊天作业已结束。",
+      409,
+    );
+    const auth = this.authorization(job.userMessageId);
+    check(auth?.identity.accountId === owner, "历史入口不可用。", 403);
+    await this.identity(auth.identity);
+    await authorizeExecution(this.env, auth.principal);
+    const project = await this.projectContext(auth.principal);
+    check(
+      !auth.project || sameProjectSource(auth.project, projectSource(project)),
+      "当前项目摘要已变化。",
+      409,
+    );
+    check(
+      this.store.getMemoryEpoch() === job.memoryEpoch &&
+        this.store.contextMessage(job.bindingId, job.chatId, job.userMessageId),
+      "本轮历史访问已失效。",
+      409,
+    );
+    await this.checkDisclosures(this.history.refs(job.userMessageId));
+    check(
+      this.store.getJob(jobId)?.status === "running",
+      "原聊天作业已结束。",
+      409,
+    );
+    return { job, auth };
+  }
+  async piHistoryCheckResult(jobId: string) {
+    try {
+      await this.historyJob(jobId);
+      return { ok: true };
+    } catch (error) {
+      return {
+        error:
+          error instanceof HttpError ? error.message : "历史来源暂不可用。",
+        status: error instanceof HttpError ? error.status : 503,
+      };
+    }
+  }
+  private historyReader(pins: ExecutionPrincipal[], publicView = false) {
+    const policy = this.historyPolicies();
+    return async (bindingId: string, chatId: string, messageId: string) => {
+      const pin = pins.find((p) => p.bindingId === bindingId);
+      if (!pin) return null;
+      const { name, project } = await policy(pin);
+      const m = this.store.contextMessage(bindingId, chatId, messageId);
+      if (
+        !m ||
+        (m.role === "assistant" &&
+          m.provenance.project &&
+          !sameProjectSource(m.provenance.project, projectSource(project)))
+      )
+        return null;
+      const original = this.authorization(
+        m.role === "user" ? m.id : (m.replyTo ?? ""),
+      );
+      if (
+        m.role === "user"
+          ? !original ||
+            canonicalJson(original.principal) !== canonicalJson(pin)
+          : !this.messageAllowed(m, pin, project)
+      )
+        return null;
+      const parents = m.replyTo ? this.history.refs(m.replyTo) : [];
+      if (
+        !publicView &&
+        parents.some(
+          (r) =>
+            !pins.some((p) => canonicalJson(p) === canonicalJson(r.principal)),
+        )
+      )
+        return null;
+      try {
+        await this.checkDisclosures(parents, policy);
+      } catch (error) {
+        if (
+          error instanceof HttpError &&
+          [403, 404, 409].includes(error.status)
+        )
+          return null;
+        throw error;
+      }
+      const title = this.history.title(m);
+      const first =
+        title?.firstId &&
+        this.store.contextMessage(bindingId, chatId, title.firstId);
+      const firstAuth = first && this.authorization(first.id);
+      const source: HistorySource = {
+        bindingId,
+        bindingRevision: pin.bindingRevision,
+        chatId,
+        messageId,
+        sequence: m.sequence,
+        role: m.role,
+        createdAt: m.createdAt,
+        threadTitle:
+          firstAuth && canonicalJson(firstAuth.principal) === canonicalJson(pin)
+            ? title.title
+            : "历史对话",
+        projectTitle: name,
+      };
+      const ref: HistoryDisclosure = {
+        source,
+        principal: pin,
+        ...(first &&
+        firstAuth &&
+        canonicalJson(firstAuth.principal) === canonicalJson(pin) &&
+        first.id !== messageId
+          ? { titleMessageId: first.id }
+          : {}),
+        ...(m.role === "assistant" && m.provenance.project
+          ? { project: m.provenance.project }
+          : {}),
+      };
+      return { m, ref, parents };
+    };
+  }
+  private async historyWindow(
+    pins: ExecutionPrincipal[],
+    bindingId: string,
+    chatId: string,
+    messageId: string,
+    options: { public?: boolean; offset?: number } = {},
+  ) {
+    const read = this.historyReader(pins, options.public);
+    const center = await read(bindingId, chatId, messageId);
+    check(center, "历史来源不可用。", 404);
+    const messages = [],
+      refs: HistoryDisclosure[] = [];
+    for (const id of this.history.window(
+      bindingId,
+      chatId,
+      center.m.sequence,
+    )) {
+      const v = id === messageId ? center : await read(bindingId, chatId, id);
+      if (!v) continue;
+      refs.push(v.ref, ...v.parents);
+      const offset = id === messageId ? (options.offset ?? 0) : 0;
+      const budget = options.public
+        ? v.m.text.length
+        : id === messageId
+          ? 4000
+          : 500;
+      messages.push({
+        ...v.ref.source,
+        text: v.m.text.slice(offset, offset + budget),
+        offset,
+        truncated: v.m.text.length > offset + budget,
+        nextOffset: v.m.text.length > offset + budget ? offset + budget : null,
+      });
+    }
+    await this.checkDisclosures(refs);
+    return { messages, source: center.ref.source, refs };
+  }
+  async piHistoryResult(value: unknown) {
+    try {
+      const parsed = historyRequest.safeParse(value);
+      check(parsed.success, "历史请求格式无效。", 400);
+      const q = parsed.data,
+        { job, auth } = await this.historyJob(q.jobId);
+      const allowed = auth.historyPrincipals ?? [auth.principal];
+      const pins = q.bindingId
+        ? allowed.filter((p) => p.bindingId === q.bindingId)
+        : allowed;
+      check(pins.length, "历史来源不可用。", 403);
+      await Promise.all(pins.map((p) => authorizeExecution(this.env, p)));
+      let refs: HistoryDisclosure[], result;
+      if (q.action === "search") {
+        const found = await this.history.search(
+          q,
+          pins.map((p) => p.bindingId),
+          job.userMessageId,
+          this.historyReader(pins),
+        );
+        refs = found.refs;
+        result = { items: found.items, nextCursor: found.nextCursor };
+      } else {
+        check(q.messageId !== job.userMessageId, "历史来源不可用。", 404);
+        const w = await this.historyWindow(
+          pins,
+          q.bindingId,
+          q.chatId,
+          q.messageId,
+          { offset: q.offset },
+        );
+        refs = w.refs.filter((r) => r.source.messageId !== job.userMessageId);
+        result = {
+          messages: w.messages.filter((m) => m.messageId !== job.userMessageId),
+          source: w.source,
+        };
+      }
+      await this.historyJob(q.jobId);
+      await this.checkDisclosures(refs);
+      this.ctx.storage.transactionSync(() => {
+        check(
+          this.store.getJob(q.jobId)?.status === "running" &&
+            this.store.getMemoryEpoch() === job.memoryEpoch &&
+            refs.every(
+              (r) =>
+                !!this.store.contextMessage(
+                  r.source.bindingId,
+                  r.source.chatId,
+                  r.source.messageId,
+                ),
+            ),
+          "历史来源已失效。",
+          409,
+        );
+        this.history.record(
+          job.userMessageId,
+          q.jobId,
+          refs,
+          q.action === "read" ? q.messageId : undefined,
+        );
+      });
+      return result;
+    } catch (error) {
+      return {
+        error:
+          error instanceof HttpError ? error.message : "历史检索暂不可用。",
+        status: error instanceof HttpError ? error.status : 503,
+      };
+    }
+  }
+
   async piContextResult(jobId: string) {
     try {
       return { context: await this.piContext(jobId) };
@@ -1062,6 +1470,7 @@ export class AgentChatRouter extends DurableObject<Env> {
       "项目摘要已变化，请重新发送。",
       409,
     );
+    await this.checkDisclosures(this.history.refs(job.userMessageId));
     const context = buildChatContext(this.store, {
       bindingId: job.bindingId,
       chatId: job.chatId,
@@ -1107,6 +1516,7 @@ export class AgentChatRouter extends DurableObject<Env> {
         chatId: job.chatId,
         userMessageId: job.userMessageId,
         grantJobId: jobId,
+        ...(auth.historyScope ? { historyScope: auth.historyScope } : {}),
         visible,
         authorizedMessages: this.store.taskMessageIds(
           job.bindingId,
@@ -1257,13 +1667,29 @@ export class AgentChatRouter extends DurableObject<Env> {
         "项目摘要已变化，请核对摘要后重新发送。",
         409,
       );
+      const refs = this.history.refs(active.userMessageId);
+      await this.checkDisclosures(refs);
+      const historySources = this.history.citations(jobId);
       const reply = agentReplySchema.parse(result.reply);
+      if (refs.length) {
+        reply.tasks = [];
+        reply.memories = [];
+      }
       this.ctx.storage.transactionSync(() => {
         const finished = this.store.replyJob({
           jobId,
           expectedRevision: active.revision,
           reply,
-          provenance: context.provenance,
+          provenance: {
+            ...context.provenance,
+            ...(historySources.length ? { historySources } : {}),
+            messageIds: [
+              ...new Set([
+                ...context.provenance.messageIds,
+                ...refs.map((r) => r.source.messageId),
+              ]),
+            ],
+          },
         });
         if (finished?.status === "succeeded" && result.usage)
           this.ctx.storage.sql.exec(

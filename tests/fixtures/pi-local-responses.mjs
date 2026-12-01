@@ -16,7 +16,7 @@ export const callItem = (name, args, callId = "call_fixture") => ({
   status: "completed",
 });
 
-export async function openResponsesFixture(answer) {
+export async function openResponsesFixture(answer, apiFormat = "responses") {
   const requests = [];
   const server = createServer(async (req, res) => {
     try {
@@ -38,6 +38,44 @@ export async function openResponsesFixture(answer) {
         });
         return res.end(
           JSON.stringify({ error: { code: item.code, message: item.message } }),
+        );
+      }
+      if (apiFormat === "chat_completions") {
+        const toolCall = item.type === "function_call";
+        const delta = toolCall
+          ? {
+              role: "assistant",
+              tool_calls: [
+                {
+                  index: 0,
+                  id: item.call_id,
+                  type: "function",
+                  function: { name: item.name, arguments: item.arguments },
+                },
+              ],
+            }
+          : {
+              role: "assistant",
+              content: item.content.map((p) => p.text).join(""),
+            };
+        const chunk = {
+          id: "chat-" + requests.length,
+          object: "chat.completion.chunk",
+          created: 1,
+          model: call.body.model,
+        };
+        const frame = (delta, finish_reason) =>
+          "data: " +
+          JSON.stringify({
+            ...chunk,
+            choices: [{ index: 0, delta, finish_reason }],
+          }) +
+          "\n\n";
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        return res.end(
+          frame(delta, null) +
+            frame({}, toolCall ? "tool_calls" : "stop") +
+            "data: [DONE]\n\n",
         );
       }
       const events = [
@@ -67,6 +105,7 @@ export async function openResponsesFixture(answer) {
   const baseUrl = "http://127.0.0.1:" + server.address().port + "/v1";
   const settings = {
     model: "gpt-6.1-sol",
+    apiFormat,
     baseUrl,
     apiKey: async () => "local-fixture-only",
     setupHint: "测试端点",
@@ -75,7 +114,7 @@ export async function openResponsesFixture(answer) {
       model: "gpt-6.1-sol",
       host: "127.0.0.1",
       configured: true,
-      format: "responses",
+      format: apiFormat,
     }),
   };
   return {

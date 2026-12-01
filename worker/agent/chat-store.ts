@@ -2,6 +2,7 @@ import { check } from "../http";
 import { canonicalJson } from "../mcp/room-storage";
 import { CHAT_INPUT_LIMIT, type AgentReply } from "../../shared/agent/chat";
 import type { ProjectContext } from "../../shared/agent/project";
+import type { HistoryScope, HistorySource } from "./chat-history";
 import { projectSummaryNotice } from "./project-summary-message";
 export type { AgentReply } from "../../shared/agent/chat";
 export type ChatThread = {
@@ -25,9 +26,11 @@ export type ChatMessage = {
   replyTo: string | null;
   provenance: ChatProvenance;
   invalidated: boolean;
+  historySources?: HistorySource[];
 };
 export type ChatProvenance = {
   kind?: "project_summary" | "cancelled_reply";
+  historySources?: HistorySource[];
   messageIds: string[];
   memories: { id: string; revision: number }[];
   project?: {
@@ -80,16 +83,17 @@ type DeleteMemory = {
   expectedRevision: number;
   bindingId?: string;
 };
-const visible = `WITH RECURSIVE hidden(id) AS (
+export const visibleMessagesCte = `WITH RECURSIVE hidden(id) AS (
   SELECT t.id FROM agent_chat_tombstones t JOIN agent_chat_messages m ON m.id=t.id
-    WHERE t.kind='message' AND m.chat_id=?1
+    WHERE t.kind='message'
   UNION
   SELECT m.id FROM agent_chat_messages m, json_each(m.provenance,'$.memories') p
     JOIN agent_chat_tombstones t ON t.kind='memory' AND t.id=json_extract(p.value,'$.id') AND t.revision=json_extract(p.value,'$.revision')
-    WHERE m.chat_id=?1
   UNION
   SELECT m.id FROM agent_chat_messages m, json_each(m.provenance,'$.messageIds') p
-    JOIN hidden h ON h.id=p.value WHERE m.chat_id=?1
+    JOIN hidden h ON h.id=p.value
+  UNION
+  SELECT r.subject FROM agent_chat_history_refs r JOIN hidden h ON h.id=r.source OR h.id=json_extract(r.value,'$.titleMessageId')
 )`;
 const sqlThread =
   "id,binding_id AS bindingId,title,created_at AS createdAt,updated_at AS updatedAt,model_profile_id AS modelProfileId";
@@ -101,7 +105,7 @@ const sqlMemory =
   "id,binding_id AS bindingId,scope,key,value,source_message_id AS sourceMessageId,revision,status,updated_at AS updatedAt";
 type MessageRow = Omit<
   ChatMessage,
-  "tasks" | "memories" | "provenance" | "invalidated"
+  "tasks" | "memories" | "provenance" | "invalidated" | "historySources"
 > & {
   tasks: string;
   memories: string;
@@ -125,11 +129,15 @@ export class ChatStore {
   ) {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS agent_chat_threads(
       id TEXT PRIMARY KEY,binding_id TEXT NOT NULL,title TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS agent_chat_history_refs(subject TEXT NOT NULL,source TEXT NOT NULL,value TEXT NOT NULL,citation_job TEXT,PRIMARY KEY(subject,source));
+    CREATE INDEX IF NOT EXISTS agent_chat_history_reverse ON agent_chat_history_refs(source,subject);
+    CREATE TABLE IF NOT EXISTS agent_chat_history_cursors(id TEXT PRIMARY KEY,job_id TEXT NOT NULL,fingerprint TEXT NOT NULL,boundary INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS agent_chat_thread_binding ON agent_chat_threads(binding_id,updated_at);
     CREATE TABLE IF NOT EXISTS agent_chat_messages(
       id TEXT PRIMARY KEY,binding_id TEXT NOT NULL,chat_id TEXT NOT NULL,sequence INTEGER NOT NULL,
       role TEXT NOT NULL,text TEXT NOT NULL,created_at TEXT NOT NULL,tasks TEXT NOT NULL,memories TEXT NOT NULL,
       provenance TEXT NOT NULL,reply_to TEXT,UNIQUE(chat_id,sequence));
+    CREATE INDEX IF NOT EXISTS agent_history_date ON agent_chat_messages(binding_id,created_at);
     CREATE TABLE IF NOT EXISTS agent_chat_jobs(
       id TEXT PRIMARY KEY,binding_id TEXT NOT NULL,chat_id TEXT NOT NULL,user_message_id TEXT NOT NULL,
       status TEXT NOT NULL,revision INTEGER NOT NULL,memory_epoch INTEGER NOT NULL,lease_until INTEGER,
@@ -343,7 +351,7 @@ export class ChatStore {
     const limit = Math.min(100, Math.max(1, options?.limit ?? 50));
     const recent = this.sql
       .exec<MessageRow>(
-        `${visible} SELECT ${sqlMessage}, id IN (SELECT id FROM hidden) AS invalidated
+        `${visibleMessagesCte} SELECT ${sqlMessage}, id IN (SELECT id FROM hidden) AS invalidated
       FROM agent_chat_messages WHERE chat_id=?1 AND sequence<?2 ORDER BY sequence DESC LIMIT ?3`,
         chatId,
         options?.beforeSequence ?? Number.MAX_SAFE_INTEGER,
@@ -389,8 +397,8 @@ export class ChatStore {
     this.thread(bindingId, chatId);
     return this.sql
       .exec<{ id: string }>(
-        `${visible} SELECT id FROM agent_chat_messages WHERE chat_id=?1 AND binding_id=?2
-        AND role='user' AND id NOT IN (SELECT id FROM hidden) ORDER BY sequence`,
+        `${visibleMessagesCte} SELECT id FROM agent_chat_messages WHERE chat_id=?1 AND binding_id=?2
+        AND role='user' AND id NOT IN (SELECT id FROM hidden) AND NOT EXISTS(SELECT 1 FROM agent_chat_history_refs r WHERE r.subject=agent_chat_messages.id) ORDER BY sequence`,
         chatId,
         bindingId,
       )
@@ -494,6 +502,7 @@ export class ChatStore {
     defaultProfileId,
     retryOf,
     taskReply,
+    historyScope,
   }: RequestIdentity & {
     chatId?: string;
     text?: string;
@@ -501,6 +510,7 @@ export class ChatStore {
     defaultProfileId?: string;
     retryOf?: string;
     taskReply?: { taskId: string; questionId: string };
+    historyScope?: HistoryScope;
     project?: ChatProvenance["project"];
   }) {
     check(
@@ -518,6 +528,7 @@ export class ChatStore {
       ...(retryOf ? { retryOf } : { text }),
       ...(modelProfileId ? { modelProfileId } : {}),
       ...(taskReply ? { taskReply } : {}),
+      ...(historyScope ? { historyScope } : {}),
     };
     const old = this.receipt<{ jobId: string }>(requestId, payload);
     if (old) {
@@ -688,6 +699,10 @@ export class ChatStore {
     error: string | null,
   ) {
     this.sql.exec(
+      "DELETE FROM agent_chat_history_cursors WHERE job_id=?",
+      job.id,
+    );
+    this.sql.exec(
       "UPDATE agent_chat_jobs SET status=?,revision=revision+1,lease_until=NULL,assistant_message_id=?,error=? WHERE id=?",
       status,
       assistantMessageId,
@@ -800,6 +815,9 @@ export class ChatStore {
         messageIds: [...new Set([job.userMessageId, ...provenance.messageIds])],
         memories: provenance.memories,
         ...(provenance.project ? { project: provenance.project } : {}),
+        ...(provenance.historySources?.length
+          ? { historySources: provenance.historySources }
+          : {}),
       },
       job.userMessageId,
     );
@@ -1020,7 +1038,7 @@ export class ChatStore {
   contextMessage(bindingId: string, chatId: string, id: string) {
     const row = this.sql
       .exec<MessageRow>(
-        `${visible} SELECT ${sqlMessage} FROM agent_chat_messages
+        `${visibleMessagesCte} SELECT ${sqlMessage} FROM agent_chat_messages
       WHERE chat_id=?1 AND binding_id=?2 AND id=?3 AND id NOT IN (SELECT id FROM hidden)
       AND COALESCE(json_extract(provenance,'$.kind'),'')!='cancelled_reply'`,
         chatId,
@@ -1038,9 +1056,10 @@ export class ChatStore {
   ) {
     return this.sql
       .exec<MessageRow>(
-        `${visible} SELECT ${sqlMessage} FROM agent_chat_messages
+        `${visibleMessagesCte} SELECT ${sqlMessage} FROM agent_chat_messages
       WHERE chat_id=?1 AND binding_id=?2 AND sequence<?3 AND id NOT IN (SELECT id FROM hidden)
       AND COALESCE(json_extract(provenance,'$.kind'),'')!='cancelled_reply'
+      AND NOT EXISTS(SELECT 1 FROM agent_chat_history_refs r WHERE r.subject=COALESCE(agent_chat_messages.reply_to,agent_chat_messages.id))
       ORDER BY sequence DESC LIMIT ?4`,
         chatId,
         bindingId,

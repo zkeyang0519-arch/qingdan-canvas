@@ -29,7 +29,7 @@ const api = (async () => {
   const { outputFiles } = await build({
     stdin: {
       contents:
-        "export * from './worker/agent/chat-store'; export * from './worker/agent/chat-context';",
+        "export * from './worker/agent/chat-store'; export * from './worker/agent/chat-context'; export {HistoryLedger} from './worker/agent/chat-history';",
       resolveDir: root,
     },
     bundle: true,
@@ -44,7 +44,7 @@ const api = (async () => {
 })();
 
 async function fixture(t, legacyJobs = false) {
-  const { ChatStore, buildChatContext } = await api;
+  const { ChatStore, buildChatContext, HistoryLedger } = await api;
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
   if (legacyJobs)
@@ -97,6 +97,7 @@ async function fixture(t, legacyJobs = false) {
   };
   return {
     store,
+    history: new HistoryLedger(sql),
     begin,
     claim,
     context,
@@ -912,4 +913,190 @@ test("context budgets keep the exact input and active memory is capped", async (
   assert.equal(pack.provenance.memories.length, 12);
   assert.doesNotMatch(pack.messages.map((m) => m.content).join("\n"), /x{100}/);
   assert.match(pack.messages.map((m) => m.content).join("\n"), /y{100}/);
+});
+
+test("历史检索页只为额外可见命中发游标，并限定日期和原筛选条件", async (t) => {
+  const f = await fixture(t);
+  const old = f.begin("A", "排期 苹果");
+  f.finish(old);
+  const recent = f.begin("A", "苹果 排期");
+  f.finish(recent);
+  const foreign = f.begin("B", "苹果 排期");
+  f.finish(foreign);
+  const args = {
+    jobId: f.begin("C", "分页查证").job.id,
+    action: "search",
+    query: "苹果 排期",
+    dateFrom: "2026-11-05",
+    dateTo: "2026-11-05",
+    limit: 1,
+  };
+  const allow = async (b, c, id) => {
+    const m = f.store.contextMessage(b, c, id);
+    if (!m) return null;
+    return {
+      m,
+      ref: {
+        source: { bindingId: b, chatId: c, messageId: id },
+        principal: { bindingId: b },
+      },
+    };
+  };
+  const one = await f.history.search(args, ["A"], "current", allow);
+  assert.deepEqual(
+    one.items.map((i) => i.messageId),
+    [recent.message.id],
+  );
+  assert.ok(one.nextCursor);
+  assert.equal(one.refs.length, 1);
+  const two = await f.history.search(
+    { ...args, cursor: one.nextCursor },
+    ["A"],
+    "current",
+    allow,
+  );
+  assert.deepEqual(
+    two.items.map((i) => i.messageId),
+    [old.message.id],
+  );
+  assert.equal(two.nextCursor, null);
+  await assert.rejects(
+    f.history.search(
+      { ...args, query: "苹果", cursor: one.nextCursor },
+      ["A"],
+      "current",
+      allow,
+    ),
+    /游标/,
+  );
+  const cut = await f.history.search(
+    args,
+    ["A"],
+    "current",
+    async (b, c, id) => (id === old.message.id ? null : allow(b, c, id)),
+  );
+  assert.equal(cut.nextCursor, null);
+  const outside = await f.history.search(
+    { ...args, dateFrom: "2026-11-06", dateTo: "2026-11-06" },
+    ["A"],
+    "current",
+    allow,
+  );
+  assert.equal(outside.items.length, 0);
+  for (const terminal of ["succeeded", "failed", "cancelled"]) {
+    const started = f.begin("C", "查历史");
+    const request = { ...args, jobId: started.job.id };
+    const page = await f.history.search(
+      request,
+      ["A"],
+      started.message.id,
+      allow,
+    );
+    assert.ok(page.nextCursor);
+    f.history.record(started.message.id, started.job.id, page.refs);
+    if (terminal === "succeeded") f.finish(started);
+    if (terminal === "failed") {
+      const job = f.claim(started);
+      f.store.failJob({
+        jobId: job.id,
+        expectedRevision: job.revision,
+        error: "上游中断",
+      });
+    }
+    if (terminal === "cancelled")
+      f.store.cancelJob({
+        requestId: "cancel-" + started.job.id,
+        bindingId: "C",
+        bindingRevision: 1,
+        chatId: started.thread.id,
+        jobId: started.job.id,
+      });
+    assert.equal(f.store.getJob(started.job.id).status, terminal);
+    await assert.rejects(
+      f.history.search(
+        { ...request, cursor: page.nextCursor },
+        ["A"],
+        started.message.id,
+        allow,
+      ),
+      /游标已失效/,
+    );
+    assert.deepEqual(f.history.refs(started.message.id), page.refs);
+    assert.deepEqual(f.history.citations(started.job.id), []);
+  }
+});
+
+test("被采信的跨聊天摘要、窗口邻文和标题参与遗忘，普通上下文及任务归档不重放历史轮次", async (t) => {
+  const f = await fixture(t);
+  const a = f.begin("A", "原始标题私有事实");
+  f.finish(a);
+  const neighbor = f.begin("A", "上下文消息", a.thread.id);
+  f.finish(neighbor);
+  const center = f.begin("A", "独立的中心消息", a.thread.id);
+  f.finish(center);
+  const b = f.begin("B", "查证日期"),
+    running = f.claim(b);
+  const pack = (m) => ({
+    source: {
+      bindingId: m.bindingId,
+      bindingRevision: 1,
+      chatId: m.chatId,
+      messageId: m.id,
+      threadTitle: "原始标题私有事实",
+      role: m.role,
+      sequence: m.sequence,
+      createdAt: m.createdAt,
+      projectTitle: "项目A",
+    },
+    principal: { bindingId: "A" },
+    titleMessageId: a.message.id,
+  });
+  f.history.record(
+    b.message.id,
+    running.id,
+    [pack(center.message), pack(neighbor.message)],
+    center.message.id,
+  );
+  const citations = f.history.citations(running.id);
+  assert.deepEqual(
+    citations.map((c) => c.messageId),
+    [center.message.id],
+  );
+  f.store.replyJob({
+    jobId: running.id,
+    expectedRevision: running.revision,
+    reply: { text: "含来源的完整回答", tasks: [], memories: [] },
+    provenance: {
+      messageIds: [center.message.id, neighbor.message.id, b.message.id],
+      memories: [],
+      historySources: citations,
+    },
+  });
+  const reply = f.store
+    .readThread("B", b.thread.id)
+    .messages.find((m) => m.replyTo === b.message.id);
+  assert.deepEqual(reply.provenance.historySources, citations);
+  assert.ok(f.store.contextMessage("B", b.thread.id, reply.id));
+  assert.ok(!f.store.taskMessageIds("B", b.thread.id).includes(b.message.id));
+  assert.ok(
+    !f.store
+      .recentContextMessages("B", b.thread.id, 100, 11)
+      .some((m) => m.id === reply.id),
+  );
+  const mem = f.store.saveMemory({
+    requestId: "remember",
+    bindingId: "A",
+    scope: "project",
+    key: "标题",
+    value: "原始标题私有事实",
+    sourceMessageId: a.message.id,
+  });
+  f.store.deleteMemory({
+    requestId: "forget",
+    id: mem.id,
+    expectedRevision: mem.revision,
+    bindingId: "A",
+  });
+  assert.equal(f.store.contextMessage("B", b.thread.id, reply.id), null);
+  assert.ok(f.store.contextMessage("A", center.thread.id, center.message.id));
 });

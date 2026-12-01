@@ -13,6 +13,14 @@ export async function piRoute(
 ): Promise<Response | null> {
   const url = new URL(request.url),
     pathname = url.pathname;
+  if (pathname === "/api/internal/pi/history") {
+    requirePiHost(request, env);
+    check(request.method === "POST", "方法不支持。", 405);
+    const data = await env.AGENT_CHATS.get(
+      env.AGENT_CHATS.idFromName(env.LOCAL_PI_OWNER!),
+    ).piHistoryResult(await body(request, 8192));
+    return json(data, "error" in data ? data.status : 200);
+  }
   if (pathname === "/api/internal/pi/retention") {
     requirePiHost(request, env);
     check(request.method === "POST", "方法不支持。", 405);

@@ -38,6 +38,7 @@ const session = randomBytes(32).toString("hex");
 const ticket = randomBytes(32).toString("hex");
 const sessionHash = createHash("sha256").update(session).digest("hex");
 const accountId = "pi-local";
+const historySecret = randomBytes(32).toString("hex");
 const cookie = "qd_session=" + session;
 let runtime,
   tools,
@@ -153,6 +154,34 @@ async function readHarnessChat(bindingId, chatId) {
   );
   if (!response.ok) throw Error("任务所在对话已不可访问。");
   return response.json();
+}
+async function historyRequest(scope, action, args, signal) {
+  if (scope.accountId !== accountId || !scope.grantJobId)
+    throw Error("缺少原聊天的历史读取授权。");
+  const response = await runtime.dispatchFetch(
+    "https://pi-local.test/internal/history",
+    {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + historySecret,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ ...args, jobId: scope.grantJobId, action }),
+      signal,
+    },
+  );
+  const result = await response.json();
+  if (!response.ok) {
+    const error = new Error(result.error || "历史来源已不可用。");
+    if (
+      (response.status === 400 &&
+        ["历史请求格式无效。", "日期区间无效。"].includes(result.error)) ||
+      (response.status === 409 && result.error === "历史搜索游标已失效。")
+    )
+      error.code = "HISTORY_QUERY_INVALID";
+    throw error;
+  }
+  return result;
 }
 async function handle(req, res) {
   res.setHeader("Cache-Control", "no-store");
@@ -458,8 +487,9 @@ async function handle(req, res) {
   )
     return reply(res, 200, { result: { runs: [] } });
   const chatRead =
-    /^\/api\/agent\/chat\/(state|request)$/.test(pathname) &&
-    req.method === "GET";
+    /^\/api\/agent\/chat\/(state|request|history-projects|history-window)$/.test(
+      pathname,
+    ) && req.method === "GET";
   const chatWrite =
     /^\/api\/agent\/chat\/(send|new|cancel|select-model)$/.test(pathname) &&
     req.method === "POST";
@@ -511,6 +541,11 @@ async function handle(req, res) {
     },
   );
   const data = await worker.json();
+  if (
+    pathname === "/api/agent/chat/history-window" ||
+    pathname === "/api/agent/chat/history-projects"
+  )
+    return reply(res, worker.status, data);
   if (
     pathname === "/api/agent/chat/cancel" &&
     worker.ok &&
@@ -709,6 +744,11 @@ export async function start({
     sample,
     mcp,
     taskHarness: true,
+    historyLookup: historyRequest,
+    beforeExecute: async (scope, name, _args, signal) => {
+      if (name === "history_model_request" || name === "history_delivery")
+        await historyRequest(scope, "check", {}, signal);
+    },
     requirePlanConfirmation: true,
     authorizeTask: async (envelope) => {
       try {
@@ -748,6 +788,8 @@ export async function start({
     },
     bindings: {
       APP_ENV: "test",
+      LOCAL_PI_OWNER: accountId,
+      LOCAL_HISTORY_SECRET: historySecret,
       CHAT_ENABLED: "true",
       RUNNER_ENABLED: "true",
       PROJECT_SUMMARY_ENABLED: "true",

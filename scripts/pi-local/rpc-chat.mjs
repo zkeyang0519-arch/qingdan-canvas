@@ -9,9 +9,13 @@ import {
   modelToolError,
   modelToolResult,
   answerPrompt,
+  historyPrompt,
+  historyTools,
+  requestsChatHistory,
   systemPrompt,
   toolSpecs,
 } from "./chat-contract.mjs";
+import { ChatHistoryTurn } from "./history-turn.mjs";
 import { chatPrompt, conversationText } from "./chat-input.mjs";
 import { readModelReply } from "./model-turn.mjs";
 import {
@@ -52,6 +56,7 @@ export async function rpcTurn({
   onHttpError,
   harness,
   beforeModel,
+  historyBoundary,
 }) {
   signal.throwIfAborted();
   const child = fork(entry, args, {
@@ -68,6 +73,7 @@ export async function rpcTurn({
   child.stderr.resume();
   const toolController = new AbortController();
   const toolSignal = AbortSignal.any([signal, toolController.signal]);
+  const historyMode = env.QINGDAN_PI_HISTORY === "1";
   let abort, startupTimer;
   let toolWork = Promise.resolve();
   try {
@@ -147,7 +153,12 @@ export async function rpcTurn({
           );
           return;
         }
-        if (!settled && harness && message?.type === "harness_event") {
+        if (
+          !settled &&
+          message?.type === "harness_event" &&
+          (harness ||
+            (historyMode && ["request", "boundary"].includes(message.kind)))
+        ) {
           toolWork = toolWork
             .then(async () => {
               if (settled) return;
@@ -157,9 +168,12 @@ export async function rpcTurn({
               };
               try {
                 if (["context", "request"].includes(message.kind))
-                  await beforeModel?.();
-                reply.value = await harness.rpc(message);
+                  reply.value = await beforeModel?.();
+                if (harness) reply.value = await harness.rpc(message);
+                else if (message.kind === "boundary")
+                  reply.value = historyBoundary();
               } catch (error) {
+                if (historyMode) return finish(error);
                 reply.error = modelToolError(error.message);
               }
               if (!settled && child.connected)
@@ -195,6 +209,7 @@ export async function rpcTurn({
                 message.callId,
               );
             } catch (error) {
+              if (historyMode) return finish(error);
               reply.error = modelToolError(error.message);
             }
             if (!settled && child.connected) {
@@ -324,6 +339,7 @@ export async function openPiChat({
   accountId = "pi-local",
   resolveConnection,
   beforeExecute,
+  historyLookup,
   preloadSelected = false,
   filterLocalTools = (specs) => specs,
   onTaskCompleted,
@@ -615,6 +631,16 @@ export async function openPiChat({
     { jobId, sessionId, scope, input, modelProfileId = "xingchi" },
     signal,
   ) {
+    const historyMode =
+      scope.historyScope != null ||
+      (!input.taskReply && requestsChatHistory(input.text));
+    if (historyMode && (!historyLookup || !beforeExecute))
+      throw Error("此入口暂未连接聊天历史查证。");
+    if (historyMode && input.taskReply)
+      throw Error("请将历史查证与任务确认分别发送。");
+    // Cross-chat snippets belong to the current grant and turn. Keep them out
+    // of persistent task archives, replay, recipes, proposals and retention.
+    const runStore = historyMode ? null : taskStore;
     const connection = resolveConnection
       ? await resolveConnection(modelProfileId, scope)
       : (catalog?.connection(modelProfileId) ?? settings);
@@ -646,20 +672,22 @@ export async function openPiChat({
       );
     const { profile, cwd } = await profiles.get(profileKey);
     const { model, service } = connection;
-    const resumed = taskStore?.latest(scope, true);
+    const resumed = runStore?.latest(scope, true);
     if (resumed)
       scope = {
         ...scope,
         visible: [...new Set([...scope.visible, ...resumed.messageIds])],
       };
-    await mcp?.readyForTurn(scope.bindingId);
-    const remote = mcp?.turn(scope);
-    const references = tools.references(
-      scope.retry
-        ? { ...scope, visible: [...scope.visible, scope.userMessageId] }
-        : scope,
-    );
-    const previousTask = taskStore?.latest(scope);
+    if (!historyMode) await mcp?.readyForTurn(scope.bindingId);
+    const remote = historyMode ? null : mcp?.turn(scope);
+    const references = historyMode
+      ? []
+      : tools.references(
+          scope.retry
+            ? { ...scope, visible: [...scope.visible, scope.userMessageId] }
+            : scope,
+        );
+    const previousTask = runStore?.latest(scope);
     if (previousTask?.status === "completed" && previousTask.finalText)
       references.push({
         label: "上次任务的已交付结果",
@@ -668,13 +696,15 @@ export async function openPiChat({
       });
     let messages;
     let remoteSpecs = remote?.specs || [];
-    const availableLocalSpecs = filterLocalTools(
-      remote?.waaoAccess && !remote.waaoAccess.enabled
-        ? toolSpecs.filter((tool) => tool.name !== "waao")
-        : toolSpecs,
-      scope,
-    );
-    const capabilities = taskStore
+    const availableLocalSpecs = historyMode
+      ? historyTools
+      : filterLocalTools(
+          remote?.waaoAccess && !remote.waaoAccess.enabled
+            ? toolSpecs.filter((tool) => tool.name !== "waao")
+            : toolSpecs,
+          scope,
+        );
+    const capabilities = runStore
       ? new HarnessCapabilities(mcp, scope, availableLocalSpecs)
       : null;
     if (capabilities)
@@ -684,7 +714,7 @@ export async function openPiChat({
       );
     let harness;
     try {
-      if (taskStore)
+      if (runStore)
         harness = new TaskRun({
           store: taskStore,
           scope,
@@ -720,7 +750,11 @@ export async function openPiChat({
     }
     const localSpecs = harness?.plainAnswer ? [] : availableLocalSpecs;
     messages = conversationText(
-      harness?.baseTranscript.length ? { ...input, history: [] } : input,
+      historyMode
+        ? { text: input.text, history: [], memories: [] }
+        : harness?.baseTranscript.length
+          ? { ...input, history: [] }
+          : input,
       [...references, ...(remote?.retryReceipts ?? [])],
     );
     if (harness) remoteSpecs = harness.specs();
@@ -749,9 +783,14 @@ export async function openPiChat({
         ...(harness && !harness.plainAnswer ? ["mcp__*", "qd_recipe_*"] : []),
       ].join(","),
       "--system-prompt",
-      (harness?.plainAnswer
-        ? answerPrompt
-        : systemPrompt + (harness ? "\n" + harnessPrompt : "")) +
+      (historyMode
+        ? historyPrompt +
+          (scope.historyScope
+            ? "本轮仅查用户明确选择的项目。"
+            : "本轮范围为当前项目。用户询问其他项目时，说明实际覆盖范围并提示在聊天输入区选择来源项目。")
+        : harness?.plainAnswer
+          ? answerPrompt
+          : systemPrompt + (harness ? "\n" + harnessPrompt : "")) +
         (sample ? "\n本机 Codex 使用联调样例。" : "") +
         (scope.retry
           ? "\n这是原消息的重试。先复用本轮已有的稿件、图片和工具回执，已提交的工作不要再次执行。"
@@ -786,7 +825,17 @@ export async function openPiChat({
       return modelToolResult(name, args.action, result);
     };
 
+    const history = historyMode ? new ChatHistoryTurn() : null;
     const deliver = async (text) => {
+      if (historyMode) {
+        if (history.needsTool)
+          throw Error("本轮未取得可核对的聊天原文，请调整关键词后重试。");
+        await beforeExecute(scope, "history_delivery", {}, signal);
+        if (!history.readOriginal)
+          text = scope.historyScope
+            ? "本轮在所选项目内未查到匹配的聊天消息。"
+            : "本轮在当前项目内未查到匹配的聊天消息。如需查其他项目，可在聊天输入区选择来源项目。";
+      }
       const answer = harness ? harness.finish(text) : text;
       let retention;
       // A failed auxiliary review/export must not discard an accepted result.
@@ -827,7 +876,16 @@ export async function openPiChat({
         remoteSpecs,
         localSpecs,
         harness,
-        beforeModel: () => beforeExecute?.(scope, "model_request", {}, signal),
+        beforeModel: async () => {
+          await beforeExecute?.(
+            scope,
+            historyMode ? "history_model_request" : "model_request",
+            {},
+            signal,
+          );
+          return history?.policy();
+        },
+        historyBoundary: () => history.boundary(),
         signal,
         env: {
           ...env,
@@ -841,9 +899,16 @@ export async function openPiChat({
               ? "/chat/completions"
               : "/responses"),
           ...(harness && { QINGDAN_PI_HARNESS: "1" }),
+          ...(historyMode && { QINGDAN_PI_HISTORY: "1" }),
         },
         execute: async (name, args, toolSignal, callId) => {
           await beforeExecute?.(scope, name, args, toolSignal);
+          if (historyMode) {
+            const action = name === "search_chat_history" ? "search" : "read";
+            return history.call(action, args, (which, parameters) =>
+              historyLookup(scope, which, parameters, toolSignal),
+            );
+          }
           const result = harness
             ? await harness.execute(name, args, callId, (...values) =>
                 invoke(...values, toolSignal),

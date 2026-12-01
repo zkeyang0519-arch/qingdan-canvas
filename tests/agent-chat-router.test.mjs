@@ -161,6 +161,23 @@ test(
           binding +
           (chat ? "&chatId=" + chat : ""),
       );
+    for (const params of [
+      { text: "我们上次为什么改了发布时间？" },
+      {
+        text: "请核对排期",
+        historyScope: {
+          bindings: [{ bindingId: "binding-a", bindingRevision: 1 }],
+        },
+      },
+    ]) {
+      const denied = await call("/api/agent/chat/send", {
+        requestId: crypto.randomUUID(),
+        bindingId: "binding-a",
+        ...params,
+      });
+      assert.equal(denied.http, 409);
+      assert.match(denied.error, /历史工具/);
+    }
     const until = async (check) => {
       for (let i = 0; i < 80; i++) {
         const value = await check();

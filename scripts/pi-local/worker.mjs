@@ -4,7 +4,30 @@ import { chatInput } from "./chat-input.mjs";
 import app from "../../worker/index";
 import { AgentChatRouter } from "../../worker/agent/chat-router";
 
-export default app;
+// Only the pilot host can call this service. Browser-facing routes stay on
+// the regular authenticated Worker entry, and model packets never carry the key.
+export default {
+  async fetch(request, env, ctx) {
+    if (new URL(request.url).pathname !== "/internal/history")
+      return app.fetch(request, env, ctx);
+    if (
+      request.method !== "POST" ||
+      !env.LOCAL_HISTORY_SECRET ||
+      request.headers.get("authorization") !==
+        "Bearer " + env.LOCAL_HISTORY_SECRET
+    )
+      return Response.json({ error: "无权读取历史。" }, { status: 403 });
+    const payload = await request.json();
+    const chat = env.AGENT_CHATS.get(
+      env.AGENT_CHATS.idFromName(env.LOCAL_PI_OWNER),
+    );
+    const result =
+      payload.action === "check"
+        ? await chat.piHistoryCheckResult(payload.jobId)
+        : await chat.piHistoryResult(payload);
+    return Response.json(result, { status: result.status ?? 200 });
+  },
+};
 
 // The pilot gets its own test project. A real device binding is never borrowed.
 export class Project extends DurableObject {
@@ -121,9 +144,9 @@ export class Chat extends AgentChatRouter {
         userMessageId,
       )
       .toArray()[0];
-    const taskReply = authorization
-      ? JSON.parse(authorization.value).taskReply
-      : undefined;
+    const { taskReply, historyScope } = authorization
+      ? JSON.parse(authorization.value)
+      : {};
     // This service binding is private to the local worker. Scope is used to
     // authorize tools on the host; it is never passed to the Pi subprocess.
     const response = await this.env.PI_CHAT.fetch("https://pi.internal/turn", {
@@ -137,6 +160,8 @@ export class Chat extends AgentChatRouter {
           bindingId,
           chatId,
           userMessageId,
+          grantJobId: id,
+          ...(historyScope && { historyScope }),
           visible,
           authorizedMessages: this.store.taskMessageIds(bindingId, chatId),
           memoryEpoch: job.memoryEpoch,

@@ -21,6 +21,7 @@ import { createPortal } from "react-dom";
 import MemoryPanel, { memoryScopeName } from "./MemoryPanel.jsx";
 import { ProjectSummary } from "./ProjectSummaryPanel.jsx";
 import WorkspaceDrawer from "./WorkspaceDrawer.jsx";
+import { HistoryScopePicker, HistorySources } from "./ChatHistory.jsx";
 import WorkspaceSettings from "./WorkspaceSettings.jsx";
 import ProjectResources from "./ProjectResources.jsx";
 import RetentionPanel from "./RetentionPanel.jsx";
@@ -49,6 +50,30 @@ import {
 const chatApi = "/api/agent/chat";
 const intentApi = "/api/agent/execution/intents";
 const queued = (job) => job?.status === "queued" || job?.status === "running";
+const historySourceKey = (s) =>
+  JSON.stringify([s.bindingId, s.bindingRevision, s.chatId, s.messageId]);
+function redactUnavailableHistory(message, denied) {
+  if (
+    !message.historySources?.some((source) =>
+      denied.has(historySourceKey(source)),
+    )
+  )
+    return message;
+  const { id, chatId, bindingId, sequence, role, createdAt, replyTo } = message;
+  return {
+    id,
+    chatId,
+    bindingId,
+    sequence,
+    role,
+    createdAt,
+    replyTo,
+    text: "来源已不可用。",
+    invalidated: true,
+    tasks: [],
+    memories: [],
+  };
+}
 const bindingKey = (binding) =>
   binding &&
   JSON.stringify([
@@ -187,6 +212,8 @@ function TaskProposal({ message, busy, save, openChecklist, embedded }) {
 
 function ChatMessage({
   message,
+  call,
+  onHistoryUnavailable,
   accountScope,
   busy,
   needFreshCandidates,
@@ -227,6 +254,15 @@ function ChatMessage({
         text={message.text}
         timeline={message.role === "assistant"}
       />
+      {message.role === "assistant" &&
+        !message.invalidated &&
+        message.historySources?.length > 0 && (
+          <HistorySources
+            sources={message.historySources}
+            call={call}
+            onUnavailable={onHistoryUnavailable}
+          />
+        )}
       {message.harnessTaskCard && (
         <TaskProgress task={message.harnessTaskCard} />
       )}
@@ -438,6 +474,9 @@ function ChatWorkspace({
   const [notice, setNotice] = useState("");
   const [executionState, setExecutionState] = useState(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [historySelection, setHistorySelection] = useState([]);
+  const submittedHistory = useRef(null);
+  const unavailableHistory = useRef(new Set());
   const [filmOpen, setFilmOpen] = useState(null);
   const [filmRevision, setFilmRevision] = useState(0);
   const filmSequence = useRef(0);
@@ -509,6 +548,14 @@ function ChatWorkspace({
   );
   const apply = useCallback((next) => {
     const previous = snapshot.current;
+    if (next.messages && unavailableHistory.current.size)
+      next = {
+        ...next,
+        messages: next.messages.map((m) =>
+          redactUnavailableHistory(m, unavailableHistory.current),
+        ),
+      };
+    if (previous?.thread?.id !== next.thread?.id) setHistorySelection([]);
     if (
       next.harnessUnavailable &&
       previous?.mcpAvailable &&
@@ -587,6 +634,11 @@ function ChatWorkspace({
   );
   const clearOriginalDraft = useCallback((record, receipt) => {
     if (record.request.body.retryOf) return;
+    if (submittedHistory.current?.requestId === record.requestId) {
+      const sent = submittedHistory.current.selection;
+      setHistorySelection((current) => (current === sent ? [] : current));
+      submittedHistory.current = null;
+    }
     const control = draftControl.current;
     if (!record.request.body.chatId) {
       if (control.newDraft.trim() === record.request.body.text)
@@ -727,6 +779,18 @@ function ChatWorkspace({
       }
     },
     [apply, refresh, valid],
+  );
+
+  const onHistoryUnavailable = useCallback(
+    (source) => {
+      unavailableHistory.current.add(historySourceKey(source));
+      setOlder(null);
+      if (snapshot.current) apply(snapshot.current);
+      void refresh(epoch.current).catch((err) => {
+        if (mounted.current) setReadError(err.message);
+      });
+    },
+    [apply, refresh],
   );
 
   useEffect(() => {
@@ -892,6 +956,11 @@ function ChatWorkspace({
       { safeStop: action === "cancel" },
     );
     if (!valid(version)) return;
+    if (action === "send" && payload.historyScope)
+      submittedHistory.current = {
+        requestId: record.requestId,
+        selection: historySelection,
+      };
     return dispatch(record, store, version);
   }
   async function dispatch(record, store, version) {
@@ -948,9 +1017,41 @@ function ChatWorkspace({
       await store.resolve(record.requestId, "acknowledged");
       return result;
     }
+    const body = record.request.body;
     const result = await call(record.request.path, {
       method: record.request.method,
-      body: record.request.body,
+      body,
+    }).catch(async (err) => {
+      if (
+        record.request.path !== chatApi + "/send" ||
+        !body.historyScope ||
+        ![400, 403, 404, 409].includes(err.status) ||
+        !valid(version)
+      )
+        throw err;
+      // A retry may be denied after an earlier send was accepted. Only
+      // release its durable identity once the origin confirms no receipt.
+      const query = new URLSearchParams({
+        bindingId: body.bindingId,
+        bindingRevision: body.bindingRevision,
+        requestId: record.requestId,
+      });
+      const receipt = await call(chatApi + "/request?" + query).catch(
+        () => null,
+      );
+      if (!valid(version)) throw err;
+      if (
+        receipt?.found &&
+        receipt.job?.userMessageId === receipt.message?.id &&
+        receipt.job?.chatId === receipt.thread?.id
+      )
+        return receipt;
+      if (receipt?.found === false) {
+        await store.resolve(record.requestId, "rejected");
+        submittedHistory.current = null;
+        setHistorySelection([]);
+      }
+      throw err;
     });
     if (!valid(version)) return;
     if (record.request.path === `${chatApi}/send`) {
@@ -1068,6 +1169,19 @@ function ChatWorkspace({
           ...(modelProfileId ? { modelProfileId } : {}),
           ...(retryJob ? { retryOf: retryJob.id } : { text }),
           ...(taskReply ? { taskReply } : {}),
+          ...(!retryJob &&
+            !taskReply &&
+            !submittedText &&
+            historySelection.length > 0 && {
+              historyScope: {
+                bindings: historySelection.map(
+                  ({ bindingId, bindingRevision }) => ({
+                    bindingId,
+                    bindingRevision,
+                  }),
+                ),
+              },
+            }),
         },
         version,
       );
@@ -1358,7 +1472,10 @@ function ChatWorkspace({
   const messages = [
     ...new Map(
       [...(older?.messages || []), ...(state?.messages || [])].map(
-        (message) => [message.id, message],
+        (message) => [
+          message.id,
+          redactUnavailableHistory(message, unavailableHistory.current),
+        ],
       ),
     ).values(),
   ];
@@ -1369,7 +1486,7 @@ function ChatWorkspace({
     !messages.some(
       (m) =>
         m.role === "assistant" &&
-        m.text === completedTask.result &&
+        (m.text === completedTask.result || m.invalidated) &&
         m.replyTo === completedTask.activeMessageId,
     )
   ) {
@@ -1903,6 +2020,8 @@ function ChatWorkspace({
                 renderMessage={(message) => (
                   <ChatMessage
                     accountScope={accountScope}
+                    call={call}
+                    onHistoryUnavailable={onHistoryUnavailable}
                     key={message.id}
                     onQuote={quoteReply}
                     onOpenMcp={(id) => setMcpOpen(id || true)}
@@ -1938,6 +2057,8 @@ function ChatWorkspace({
                 renderMessage={(message) => (
                   <ChatMessage
                     accountScope={accountScope}
+                    call={call}
+                    onHistoryUnavailable={onHistoryUnavailable}
                     key={message.id}
                     onQuote={quoteReply}
                     onOpenMcp={(id) => setMcpOpen(id || true)}
@@ -2071,12 +2192,24 @@ function ChatWorkspace({
             onAction={retentionAction}
           />
           <div className={embedded ? "agent-chat-composer" : undefined}>
-            {embedded && bindingId && (
+            {bindingId && (
               <div
                 className="agent-composer-context"
                 aria-label="本次聊天上下文"
               >
-                {!workspaceView && (
+                <HistoryScopePicker
+                  {...{ call, binding }}
+                  selection={historySelection}
+                  onChange={setHistorySelection}
+                  disabled={
+                    busy ||
+                    pendingJob ||
+                    pendingSend ||
+                    !state ||
+                    !!executionState?.active
+                  }
+                />
+                {embedded && !workspaceView && (
                   <>
                     <button type="button" onClick={onOpenSettings}>
                       <Folder size={13} />
@@ -2091,13 +2224,13 @@ function ChatWorkspace({
                     <FilmButton onClick={() => openFilm()} />
                   </>
                 )}
-                {state?.mcpAvailable && (
+                {embedded && state?.mcpAvailable && (
                   <button type="button" onClick={() => setMcpOpen(true)}>
                     <Wrench size={13} />
                     工具
                   </button>
                 )}
-                {state?.mcpAvailable && mcpOpen && (
+                {embedded && state?.mcpAvailable && mcpOpen && (
                   <McpToolsPanel
                     key={bindingId}
                     bindingId={bindingId}

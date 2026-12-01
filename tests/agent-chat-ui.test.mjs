@@ -371,6 +371,216 @@ async function mount(f, extra = {}) {
   return close;
 }
 
+const recallProjects = [
+  {
+    bindingId: "bound",
+    bindingRevision: 2,
+    projectTitle: "当前项目",
+    canvasTitle: "个人画布",
+  },
+  {
+    bindingId: "other",
+    bindingRevision: 7,
+    projectTitle: "报表",
+    canvasTitle: "工作画布",
+  },
+];
+
+test("查历史只在明确选择后发送项目授权，本轮送达后普通消息不携带范围", async () => {
+  const f = fixture({ existing: true });
+  f.terminalSend("succeeded");
+  const original = f.requestCloud;
+  let projectReads = 0;
+  f.requestCloud = (route, options) => {
+    if (route.endsWith("/history-projects")) {
+      projectReads++;
+      return Promise.resolve({ projects: recallProjects });
+    }
+    return original(route, options);
+  };
+  const close = await mount(f, { embedded: true });
+  try {
+    assert.equal(projectReads, 0);
+    await click("查历史");
+    const choices = [
+      ...document.querySelectorAll(".agent-history-projects input"),
+    ];
+    assert.equal(choices.length, 2);
+    assert.equal(choices[0].checked, true);
+    await act(async () => choices[1].click());
+    await click("用于本次提问");
+    await edit("聊天消息", "上次讨论了什么？");
+    await click("开始");
+    const first = f.calls.filter((c) => c.route.endsWith("/send"))[0];
+    assert.deepEqual(first.body.historyScope, {
+      bindings: [
+        { bindingId: "bound", bindingRevision: 2 },
+        { bindingId: "other", bindingRevision: 7 },
+      ],
+    });
+    assert.equal(first.body.bindingId, "bound");
+    assert.ok(button("查历史"));
+    await edit("聊天消息", "普通提问");
+    await click("开始");
+    assert.equal(
+      f.calls.filter((c) => c.route.endsWith("/send")).at(-1).body.historyScope,
+      undefined,
+    );
+    assert.equal(projectReads, 1);
+  } finally {
+    await close();
+  }
+});
+
+test("查历史发送回执丢失后沿用原请求与原范围，核对成功后清空选择", async () => {
+  const f = fixture({ existing: true }),
+    original = f.requestCloud;
+  let lost = true;
+  f.requestCloud = async (route, options) => {
+    if (route.endsWith("/history-projects"))
+      return { projects: recallProjects };
+    const value = await original(route, options);
+    if (route.endsWith("/send") && lost) {
+      lost = false;
+      throw Error("发送回执丢失");
+    }
+    return value;
+  };
+  const close = await mount(f);
+  try {
+    await click("查历史");
+    await click("用于本次提问");
+    await edit("聊天消息", "查聊天历史");
+    await click("发送");
+    const sends = () => f.calls.filter((c) => c.route.endsWith("/send"));
+    assert.equal(sends().length, 1);
+    assert.deepEqual(sends()[0].body.historyScope, {
+      bindings: [{ bindingId: "bound", bindingRevision: 2 }],
+    });
+    await click("刷新聊天与记忆");
+    assert.ok(
+      f.calls.some(
+        (c) =>
+          c.route.includes("/chat/request?") &&
+          c.route.includes(sends()[0].body.requestId),
+      ),
+    );
+    assert.equal(sends().length, 1);
+    assert.ok(button("查历史"));
+  } finally {
+    await close();
+  }
+});
+
+test("跨项目授权失效且服务端确认未受理后可重选项目，保留问题并不自动发送", async () => {
+  const f = fixture({ existing: true }),
+    original = f.requestCloud;
+  const attempts = [];
+  f.requestCloud = async (route, options) => {
+    if (route.endsWith("/history-projects"))
+      return { projects: recallProjects };
+    if (route.endsWith("/send")) {
+      attempts.push(options.body);
+      if (attempts.length === 1)
+        throw Object.assign(Error("历史项目授权已变化"), { status: 409 });
+    }
+    return original(route, options);
+  };
+  const close = await mount(f);
+  try {
+    await click("查历史");
+    await act(async () =>
+      document.querySelectorAll(".agent-history-projects input")[1].click(),
+    );
+    await click("用于本次提问");
+    await edit("聊天消息", "查上周讨论的方案");
+    await click("发送");
+    assert.match(document.body.textContent, /历史项目授权已变化/);
+    assert.equal(field("聊天消息").value, "查上周讨论的方案");
+    assert.equal(attempts.length, 1);
+    await click("查历史");
+    await click("用于本次提问");
+    await click("发送");
+    assert.notEqual(attempts[0].requestId, attempts[1].requestId);
+    assert.deepEqual(attempts[1].historyScope, {
+      bindings: [{ bindingId: "bound", bindingRevision: 2 }],
+    });
+  } finally {
+    await close();
+  }
+});
+
+test("点击结构化历史来源定位原消息且保留草稿，权限撤销立即移除原文", async () => {
+  const f = fixture({ existing: true }),
+    original = f.requestCloud;
+  const source = {
+    ...recallProjects[1],
+    chatId: "prior-chat",
+    messageId: "prior-b",
+    threadTitle: "上线安排",
+    createdAt: thread.createdAt,
+  };
+  let denied = false,
+    reads = 0;
+  f.requestCloud = async (route, options) => {
+    if (route.startsWith("/api/agent/chat/history-window?")) {
+      reads++;
+      const params = new URL(route, "https://fixture.test").searchParams;
+      assert.deepEqual(Object.fromEntries(params), {
+        bindingId: "other",
+        bindingRevision: "7",
+        chatId: "prior-chat",
+        messageId: "prior-b",
+      });
+      if (denied) throw Object.assign(Error("来源已不可用"), { status: 403 });
+      return {
+        source,
+        messages: [
+          { messageId: "prior-a", role: "user", text: "前一条消息" },
+          { messageId: "prior-b", role: "assistant", text: "有权查看的原文" },
+          { messageId: "prior-c", role: "user", text: "后一条消息" },
+        ],
+      };
+    }
+    const data = await original(route, options);
+    if (route.includes("/chat/state") && data.messages)
+      data.messages = data.messages.map((m) => ({
+        ...m,
+        historySources: [source],
+      }));
+    return data;
+  };
+  const close = await mount(f);
+  try {
+    await edit("聊天消息", "保留正在写的草稿");
+    const citation = document.querySelector(".agent-history-sources button");
+    assert.match(citation.textContent, /报表.*上线安排/);
+    assert.equal(reads, 0);
+    await act(async () => citation.click());
+    const dialog = field("历史原文");
+    assert.match(
+      dialog.querySelector('[aria-current="true"]').textContent,
+      /有权查看的原文/,
+    );
+    assert.match(dialog.textContent, /前一条消息.*后一条消息/);
+    await click("关闭历史原文");
+    assert.equal(field("聊天消息").value, "保留正在写的草稿");
+    assert.doesNotMatch(document.body.textContent, /有权查看的原文/);
+    await act(async () => citation.click());
+    denied = true;
+    await act(async () => window.dispatchEvent(new window.Event("focus")));
+    assert.equal(field("历史原文"), null);
+    assert.match(document.body.textContent, /来源已不可用/);
+    assert.doesNotMatch(document.body.textContent, /先整理项目的安装说明/);
+    assert.doesNotMatch(document.body.textContent, /有权查看的原文/);
+    await close.render({ userId: "bob" });
+    assert.equal(field("历史原文"), null);
+    assert.equal(f.calls.filter((c) => c.method === "POST").length, 0);
+  } finally {
+    await close();
+  }
+});
+
 test("批量规划进入新聊天并保留原草稿，确认卡使用原计划标识发送", async () => {
   const f = fixture({ existing: true }),
     original = f.requestCloud;

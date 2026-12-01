@@ -109,6 +109,7 @@ export default async function register(pi) {
   const endpoint = process.env.QINGDAN_MODEL_ENDPOINT;
   const nativeFetch = globalThis.fetch;
   const harness = process.env.QINGDAN_PI_HARNESS === "1";
+  const historyLookup = process.env.QINGDAN_PI_HISTORY === "1";
   let requests = 0;
   let contextApplied = false;
   const conversation = new Promise((resolve) => {
@@ -170,6 +171,7 @@ export default async function register(pi) {
       headers.get(chatClientHeader) !== chatClientName
     )
       throw new Error("本机 Pi 的模型端点或轻单客户端标识不匹配。");
+    const history = historyLookup ? await harnessEvent("request") : null;
     if (harness) {
       let body;
       try {
@@ -185,6 +187,39 @@ export default async function register(pi) {
       ++requests > (process.env.QINGDAN_PI_MAINTENANCE === "1" ? 2 : 7)
     )
       throw new Error("本轮模型调用已达上限。");
+    if (history && (history.needsTool || requests === 7)) {
+      const body = JSON.parse(init.body);
+      if (history.first) {
+        body.tools = body.tools
+          .filter((t) => (t.function ?? t).name === "search_chat_history")
+          .map((t) => {
+            const spec = t.function ?? t;
+            const parameters = {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                query: { type: "string", minLength: 1, maxLength: 160 },
+              },
+              required: ["query"],
+            };
+            const minimal = {
+              ...spec,
+              description: "只传简短的主题关键词 query。服务端已限定可读项目。",
+              parameters,
+            };
+            return t.function ? { ...t, function: minimal } : minimal;
+          });
+      }
+      if (requests === 7) {
+        if (history.needsTool) throw Error("查证轮次内未取得所需原文。");
+        body.tool_choice = "none";
+      } else if (requests === 6 && history.hasHits) {
+        body.tool_choice = Array.isArray(body.messages)
+          ? { type: "function", function: { name: "read_chat_history" } }
+          : { type: "function", name: "read_chat_history" };
+      } else body.tool_choice = "required";
+      init = { ...init, body: JSON.stringify(body) };
+    }
     const response = await nativeFetch(input, { ...init, redirect: "error" });
     if (!response.ok) {
       const reader = response.clone().body?.getReader();
@@ -279,6 +314,8 @@ export default async function register(pi) {
         message: event.message,
       });
     });
+  }
+  if (harness || historyLookup) {
     pi.on("agent_before_settle", async (event) => {
       if (event.outcome !== "completed") return;
       const decision = await harnessEvent("boundary");

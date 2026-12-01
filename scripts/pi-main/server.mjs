@@ -189,7 +189,9 @@ export async function openMainPi({
         (key) => value.scope?.[key] !== scope[key],
       ) ||
       digest(value.scope.projectSource ?? null) !==
-        digest(scope.projectSource ?? null)
+        digest(scope.projectSource ?? null) ||
+      digest(value.scope.historyScope ?? null) !==
+        digest(scope.historyScope ?? null)
     )
       throw fail("任务上下文已变化。", 409);
     remember(value);
@@ -260,6 +262,41 @@ export async function openMainPi({
     taskHarness: true,
     requirePlanConfirmation: true,
     preloadSelected: true,
+    historyLookup: async (scope, action, args, signal) => {
+      const response = await fetchImpl(
+        new URL("/api/internal/pi/history", upstream),
+        {
+          method: "POST",
+          redirect: "error",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + secret,
+          },
+          body: JSON.stringify({ ...args, jobId: scope.grantJobId, action }),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+        },
+      );
+      if (!response.ok) {
+        const rejected = await response.json().catch(() => ({}));
+        const error = fail(
+          "历史查证请求失败，请核对当前可读范围后重试。",
+          response.status,
+        );
+        if (
+          (response.status === 400 &&
+            ["历史请求格式无效。", "日期区间无效。"].includes(
+              rejected.error,
+            )) ||
+          (response.status === 409 && rejected.error === "历史搜索游标已失效。")
+        )
+          error.code = "HISTORY_QUERY_INVALID";
+        throw error;
+      }
+      const result = await response.json();
+      if (!Array.isArray(action === "search" ? result.items : result.messages))
+        throw fail("历史查证服务未返回有效结果。", 502);
+      return result;
+    },
     onTaskCompleted: async (report) => {
       if (validateContext) return; // Isolated embedded fixtures have no cloud callback.
       const response = await fetchImpl(

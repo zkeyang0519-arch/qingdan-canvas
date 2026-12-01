@@ -72,6 +72,18 @@ function guardedAgent(
 // Keep deployed namespace class names and migration history unchanged.
 export class RunnerHub extends guardedAgent(DevelopmentRunnerHub) {}
 export class AgentChatRouter extends guardedAgent(DevelopmentAgentChatRouter) {
+  piHistoryResult(
+    ...args: Parameters<DevelopmentAgentChatRouter["piHistoryResult"]>
+  ) {
+    return this.active
+      ? (this.active as DevelopmentAgentChatRouter).piHistoryResult(...args)
+      : { error: "Agent 尚未在此环境开放。", status: 404 };
+  }
+  piHistoryCheckResult(jobId: string) {
+    return this.active
+      ? (this.active as DevelopmentAgentChatRouter).piHistoryCheckResult(jobId)
+      : { error: "Agent 尚未在此环境开放。", status: 404 };
+  }
   piRetentionResult(
     ...args: Parameters<DevelopmentAgentChatRouter["piRetentionResult"]>
   ) {

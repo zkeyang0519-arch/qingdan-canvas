@@ -19,9 +19,26 @@ export async function chatRoute(
     401,
   );
   const action = url.pathname.slice("/api/agent/chat/".length);
+  if (action === "history-projects") {
+    check(request.method === "GET", "方法不支持。", 405);
+    const rows = await env.DB.prepare(
+      `SELECT DISTINCT b.binding_id AS bindingId, b.revision AS bindingRevision,
+        coalesce(nullif(json_extract(w.value,'$.name'),''), b.section_id) AS projectTitle,
+        r.name AS canvasTitle FROM agent_bindings b
+        JOIN rooms r ON r.id=b.canvas_id AND r.owner_id=b.owner_id
+        JOIN agent_devices d ON d.runner_id=b.runner_id AND d.owner_id=b.owner_id
+        JOIN json_each(d.workspaces_json) w ON json_extract(w.value,'$.workspaceId')=b.workspace_id
+        WHERE b.owner_id=? AND b.enabled=1 AND d.revoked_at IS NULL
+        ORDER BY canvasTitle,projectTitle,bindingId`,
+    )
+      .bind(user.id)
+      .all();
+    return json({ projects: rows.results });
+  }
   check(
     [
       "state",
+      "history-window",
       "request",
       "new",
       "send",
@@ -38,6 +55,7 @@ export async function chatRoute(
   );
   const readOnly =
     action === "state" ||
+    action === "history-window" ||
     action === "request" ||
     (action === "models" && request.method === "GET");
   check(
@@ -58,6 +76,9 @@ export async function chatRoute(
         ...(url.searchParams.get("chatId")
           ? { chatId: url.searchParams.get("chatId") }
           : {}),
+        ...(action === "history-window" && {
+          messageId: url.searchParams.get("messageId"),
+        }),
         ...(url.searchParams.get("bindingRevision")
           ? {
               bindingRevision: Number(url.searchParams.get("bindingRevision")),

@@ -1,0 +1,58 @@
+.agent-history-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.agent-history-projects {
+  border: 0;
+  padding: 0;
+  margin: 0 0 1rem;
+}
+.agent-history-projects legend {
+  margin-bottom: 0.5rem;
+}
+.agent-history-projects label {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.45rem 0;
+}
+.agent-history-projects input[type="checkbox"] {
+  width: auto;
+}
+.agent-history-projects small {
+  display: block;
+  color: #52634f;
+}
+.agent-history-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  margin-top: 0.5rem;
+  font-size: 0.8rem;
+}
+.agent-history-sources button {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.agent-history-window {
+  list-style: none;
+  padding: 0;
+}
+.agent-history-window li {
+  padding: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+.agent-history-window li[aria-current="true"] {
+  border-inline-start: 3px solid #57724b;
+  background: #f0f5ed;
+}
+.agent-history-window small {
+  margin-left: 0.6rem;
+}
+.agent-history-window p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0.35rem 0 0;
+}

@@ -65,9 +65,28 @@ test(
       );
     });
     await new Promise((resolve) => second.listen(0, "127.0.0.1", resolve));
+    let historyTarget,
+      historyCalls = 0;
     const primary = await openResponsesFixture((request, n) => {
       assert.equal(request.body.model, "model-a");
       assert.equal(request.headers.authorization, "Bearer fake-primary-key");
+      if (request.body.tools?.some((t) => t.name === "search_chat_history")) {
+        historyCalls++;
+        if (historyCalls === 1)
+          return callItem(
+            "search_chat_history",
+            { query: "查询当前工具能力" },
+            "find-main",
+          );
+        if (historyCalls === 2) {
+          assert.match(
+            JSON.stringify(request.body.input),
+            /查询当前工具能力并给我一个待办/,
+          );
+          return callItem("read_chat_history", historyTarget, "read-main");
+        }
+        return textItem("当时你要求查询当前工具能力，并给出一个待办。");
+      }
       assert.ok(
         request.body.tools.some((tool) => tool.name === "mcp__codex__query"),
       );
@@ -222,7 +241,11 @@ test(
           "https://app.test" + new URL(url).pathname,
           init,
         );
-        if (!response.ok) return response;
+        if (
+          !response.ok ||
+          new URL(url).pathname !== "/api/internal/pi/context"
+        )
+          return response;
         const context = await response.json();
         assert.equal(
           context.model.baseUrl,
@@ -388,6 +411,9 @@ test(
       db.prepare(
         "INSERT INTO agent_bindings VALUES('binding','alice','canvas','ungrouped','runner','workspace',1,1)",
       ),
+      db.prepare(
+        "INSERT INTO agent_bindings VALUES('history-reader','alice','canvas','reader','runner','workspace',1,1)",
+      ),
     ]);
     async function call(route, input, user = "alice") {
       const response = await mf.dispatchFetch("https://app.test" + route, {
@@ -494,9 +520,9 @@ test(
       (await call("/api/internal/pi/context", { jobId: "fake" })).status,
       403,
     );
-    async function settle() {
+    async function settle(read = state) {
       for (let n = 0; n < 150; n++) {
-        const value = await state();
+        const value = await read();
         if (["succeeded", "failed"].includes(value.job?.status)) return value;
         await new Promise((r) => setTimeout(r, 40));
       }
@@ -543,6 +569,52 @@ test(
       "completed Pi task uses the original existing model for one bounded review",
     );
     assert.equal((await state()).retention.jobs[0].status, "skipped");
+    const original = first.messages.find(
+      (m) => m.role === "user" && m.text === "查询当前工具能力并给我一个待办",
+    );
+    historyTarget = {
+      bindingId: "binding",
+      chatId: thread.id,
+      messageId: original.id,
+    };
+    const reader = await call("/api/agent/chat/send", {
+      requestId: "main-history-review",
+      bindingId: "history-reader",
+      bindingRevision: 1,
+      historyScope: {
+        bindings: [{ bindingId: "binding", bindingRevision: 1 }],
+      },
+      text: "请查历史聊天：我上次对工具能力提出了什么要求？",
+    });
+    const readerState = () =>
+      call(
+        "/api/agent/chat/state?bindingId=history-reader&chatId=" +
+          reader.thread.id,
+      );
+    const history = await settle(readerState);
+    assert.equal(history.job.status, "succeeded", JSON.stringify(history.job));
+    assert.equal(historyCalls, 3);
+    const citation = history.messages.at(-1).historySources[0];
+    assert.equal(citation.messageId, original.id);
+    const sourceQuery = new URLSearchParams({
+      ...historyTarget,
+      bindingRevision: "1",
+    });
+    assert.equal(
+      (await call("/api/agent/chat/history-window?" + sourceQuery)).source
+        .messageId,
+      original.id,
+    );
+    assert.equal(
+      (
+        await call(
+          "/api/agent/chat/history-window?" + sourceQuery,
+          undefined,
+          "bob",
+        )
+      ).status,
+      403,
+    );
     await call("/api/agent/chat/models", { action: "default", id: b.added });
     assert.equal((await state()).thread.modelProfileId, a.added);
     await call("/api/agent/chat/select-model", {
@@ -595,5 +667,18 @@ test(
       1,
       "Pi 故障不能退回直接调用模型的无工具路径",
     );
+    await db
+      .prepare(
+        "UPDATE agent_bindings SET enabled=0,revision=revision+1 WHERE binding_id='binding'",
+      )
+      .run();
+    assert.equal(
+      (await call("/api/agent/chat/history-window?" + sourceQuery)).status,
+      403,
+    );
+    const derived = (await readerState()).messages.at(-1);
+    assert.equal(derived.invalidated, true);
+    assert.doesNotMatch(JSON.stringify(derived), /当时你要求查询当前工具能力/);
+    assert.deepEqual(derived.historySources, []);
   },
 );
