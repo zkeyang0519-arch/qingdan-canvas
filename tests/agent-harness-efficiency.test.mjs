@@ -21,6 +21,7 @@ import { taskCard } from "../runner/harness/verification.mjs";
 import {
   openResponsesFixture,
   callItem,
+  textItem,
 } from "./fixtures/pi-local-responses.mjs";
 
 const baseScope = {
@@ -234,10 +235,8 @@ function turn(chat, scope, text, taskReply) {
   );
 }
 
-test(
-  "真实 Pi 只规划一次，确认后宿主执行固定步骤并轮询交付，累计预算仍不限",
-  { timeout: 25000 },
-  async (t) => {
+function verifyImageWorkflow(repair) {
+  return async (t) => {
     const dir = await scratch(t);
     const prompt = '雨后街灯，中文、引号 " 与换行\n均按原稿采用。';
     const calls = [];
@@ -274,9 +273,36 @@ test(
         },
       };
     });
-    const fixture = await openResponsesFixture((_request, n) => {
-      assert.equal(n, 1, "固定执行与等待不应请求主模型");
-      return callItem("update_task", imagePlan());
+    const fixture = await openResponsesFixture((request, n) => {
+      const plan = imagePlan();
+      if (repair) {
+        plan.requirements[1].resource = { type: "image" };
+        plan.requirements[2].resource = { model: "test-image" };
+        plan.steps[3].requirementIds.push("draft");
+        plan.steps[3].dependsOn.push("draft");
+        const change = plan.steps[1].execution.args.changes[0];
+        change.type = "image";
+        change.data.model = "test-image";
+      }
+      if (repair && n === 1) {
+        plan.steps.unshift({
+          id: "inspect",
+          description: "发现接口",
+          tools: ["functions.find_capabilities"],
+          requirementIds: ["node"],
+        });
+        plan.steps[1].dependsOn = ["inspect"];
+      } else if (repair) {
+        assert.equal(n, 2);
+        assert.match(JSON.stringify(request.body.input), /planRepair/);
+        assert.ok(request.body.tools.some((s) => s.name === createName));
+        return callItem(
+          "update_task",
+          { replaceSteps: true, steps: plan.steps },
+          "fixed",
+        );
+      } else assert.equal(n, 1, "固定执行与等待不应请求主模型");
+      return callItem("update_task", plan);
     });
     const chat = await openPiChat({
       directory: dir,
@@ -301,7 +327,7 @@ test(
       assert.equal(response.status, 200, JSON.stringify(await response.json()));
       await until(() => chat.task(scope).status === "completed");
       const card = chat.task(scope);
-      assert.equal(fixture.requests.length, 1);
+      assert.equal(fixture.requests.length, repair ? 2 : 1);
       assert.equal(calls.filter((c) => c.name === generateName).length, 1);
       assert.equal(polls, 3);
       assert.ok(card.steps.every((s) => s.status === "done"));
@@ -318,8 +344,280 @@ test(
       await chat.close();
       await fixture.close();
     }
-  },
+  };
+}
+
+test(
+  "真实 Pi 只规划一次，确认后宿主执行固定步骤并轮询交付，累计预算仍不限",
+  { timeout: 25000 },
+  verifyImageWorkflow(false),
 );
+test(
+  "真实 Pi 修订误含控制工具的草案一次，确认后交付本次原稿和图片",
+  { timeout: 25000 },
+  verifyImageWorkflow(true),
+);
+
+test("新建节点按实时能力预检，错误的工具名只给一次修订且不批准业务调用", async (t) => {
+  const dir = await scratch(t);
+  const mcp = fakeMcp(imageSpecs, () => assert.fail("未确认时不能执行"));
+  const good = {
+    requirements: [
+      {
+        id: "node",
+        description: "新建节点",
+        operation: "node.create",
+        check: "tool_result",
+      },
+    ],
+    steps: [
+      {
+        id: "node",
+        description: "新建图片节点",
+        operation: "node.create",
+        requirementIds: ["node"],
+      },
+    ],
+  };
+  const caps = new HarnessCapabilities(mcp, baseScope, []);
+  try {
+    const task = { ...good, evidence: [], artifacts: [] };
+    assert.equal(caps.assessPlan(task).ready, true);
+    const unrelated = Array.from({ length: 18 }, (_, i) => ({
+      ...imageSpecs[0],
+      name: "mcp__waao__other_" + i,
+      description: "画布 写作 提示词 新建 节点 提交 生成 图片 就绪",
+    }));
+    caps.preload(
+      { specs: [...unrelated, ...imageSpecs] },
+      "写一句提示词，再新建图片节点，提交生成，等图片就绪",
+    );
+    const active = caps.activeSpecs().map((s) => s.name);
+    assert.ok(active.length <= 6);
+    for (const s of imageSpecs) assert.ok(active.includes(s.name), s.name);
+    const absent = new HarnessCapabilities(
+      fakeMcp(
+        imageSpecs.filter((s) => s.name !== createName),
+        () => {},
+      ),
+      baseScope,
+      [],
+    );
+    try {
+      const assessment = absent.assessPlan(task);
+      assert.equal(assessment.ready, false);
+      assert.equal(assessment.repairTools, undefined);
+    } finally {
+      await absent.close();
+    }
+  } finally {
+    await caps.close();
+  }
+  const broken = {
+    ...good,
+    steps: [{ ...good.steps[0], tools: ["mcp__waao__imaginary_node_create"] }],
+  };
+  const fixture = await openResponsesFixture((_r, n) => {
+    assert.ok(n <= 2);
+    return callItem("update_task", broken, "bad" + n);
+  });
+  const chat = await openPiChat({
+    directory: dir,
+    settings: fixture.settings,
+    tools: { references: () => [] },
+    mcp,
+    taskHarness: true,
+    requirePlanConfirmation: true,
+    preloadSelected: true,
+  });
+  try {
+    assert.equal((await turn(chat, baseScope, "请新建图片节点")).status, 200);
+    assert.equal(fixture.requests.length, 2);
+    const card = chat.task(baseScope);
+    assert.equal(card.status, "blocked");
+    assert.equal(card.plan.canConfirm, false);
+  } finally {
+    await chat.close();
+    await fixture.close();
+  }
+  // The same message after reopening cannot earn another repair attempt.
+  const store = new TaskStore(dir);
+  const resumedCaps = new HarnessCapabilities(mcp, baseScope, []);
+  const run = new TaskRun({
+    store,
+    scope: baseScope,
+    input: input("请新建图片节点"),
+    jobId: "retry",
+    signal: new AbortController().signal,
+    capabilities: resumedCaps,
+    requirePlanConfirmation: true,
+  });
+  try {
+    assert.equal(run.shouldYield(), true);
+  } finally {
+    run.close();
+    await resumedCaps.close();
+    store.close();
+  }
+});
+
+test("创建回执必须对应本次输入的节点，错误的 ref 不能证明采用稿或模型", () => {
+  const args = {
+    canvas_id: "canvas",
+    changes: [
+      {
+        ref: "mine",
+        op: "create",
+        type: "image",
+        data: { prompt: "本次原稿", model: "target" },
+      },
+    ],
+  };
+  const requirement = {
+    id: "node",
+    description: "新建节点",
+    check: "tool_result",
+    operation: "node.create",
+    tool: createName,
+    inputArtifactId: "adopted",
+    resource: { type: "image", model: "target" },
+  };
+  const check = (ref, resource) => {
+    const e = normalizeEvidence(
+      createName,
+      args,
+      { structuredContent: { created: [{ ref, node_id: "new" }] } },
+      { id: "ev", taskId: "t" },
+    );
+    const task = {
+      id: "t",
+      schemaVersion: 3,
+      evidence: [e],
+      artifacts: [{ id: "adopted", text: "本次原稿" }],
+      steps: [],
+      requirements: [requirement],
+    };
+    return requirementProof(task, { ...requirement, resource }, ["ev"])
+      .accepted;
+  };
+  assert.equal(check("mine", requirement.resource), true);
+  assert.equal(check("mine", { model: "other" }), false);
+  assert.equal(check("foreign", {}), false);
+});
+
+test("局部状态更新保留已完成的前置步骤、回执和原确认，无需重做改稿", async (t) => {
+  const store = new TaskStore(await scratch(t));
+  const mcp = fakeMcp(imageSpecs, () => ({}));
+  let scope = baseScope,
+    caps = new HarnessCapabilities(mcp, scope, []);
+  const start = (reply) =>
+    new TaskRun({
+      store,
+      scope,
+      input: input(reply ? "确认" : "请改写旁白", reply),
+      jobId: randomUUID(),
+      signal: new AbortController().signal,
+      capabilities: caps,
+      requirePlanConfirmation: true,
+    });
+  let run = start();
+  try {
+    const draft = imagePlan().steps[0];
+    await run.control("update_task", {
+      requirements: [imagePlan().requirements[0]],
+      steps: [
+        draft,
+        {
+          id: "deliver",
+          description: "交付稿件正文",
+          dependsOn: ["draft"],
+          requirementIds: ["draft"],
+        },
+      ],
+    });
+    const reply = { taskId: run.task.id, questionId: run.task.plan.questionId };
+    run.close();
+    await caps.close();
+    scope = { ...baseScope, userMessageId: "u2", visible: ["u1"] };
+    caps = new HarnessCapabilities(mcp, scope, []);
+    run = start(reply);
+    let writes = 0;
+    const invoke = async () => {
+      writes++;
+      return { structuredContent: { text: "雨停了，街灯照着积水。" } };
+    };
+    await run.runPrepared(invoke);
+    const evidence = [...run.task.steps[0].evidenceIds],
+      revision = run.task.plan.revision;
+    assert.ok(evidence.length);
+    await run.control("update_task", {
+      steps: [{ id: "deliver", status: "running" }],
+      activeStepId: "deliver",
+    });
+    assert.deepEqual(
+      run.task.steps.map((s) => s.id),
+      ["draft", "deliver"],
+    );
+    assert.deepEqual(run.task.steps[0].evidenceIds, evidence);
+    assert.equal(run.task.plan.revision, revision);
+    assert.equal(run.task.plan.status, "approved");
+    await run.runPrepared(invoke);
+    assert.equal(run.finishKnown("", true), true);
+    assert.match(run.task.finalText, /街灯照着积水/);
+    assert.equal(writes, 1);
+  } finally {
+    run.close();
+    await caps.close();
+    store.close();
+  }
+});
+
+test("普通问答只发一次无工具请求，任务中的同一句话沿用原卡片", async (t) => {
+  const dir = await scratch(t);
+  const mcp = fakeMcp(imageSpecs, () => assert.fail("未确认时不能执行"));
+  const fixture = await openResponsesFixture((request, n) => {
+    if (n === 1) {
+      assert.equal(request.body.tools?.length || 0, 0);
+      assert.doesNotMatch(
+        JSON.stringify(request.body),
+        /持续任务主控|轻单保存的任务检查点/,
+      );
+      return textItem("晚上八点。");
+    }
+    assert.ok(request.body.tools.some((t) => t.name === "update_task"));
+    return n === 2
+      ? callItem("update_task", imagePlan())
+      : textItem("原计划等待确认。");
+  });
+  const chat = await openPiChat({
+    directory: dir,
+    settings: fixture.settings,
+    tools: { references: () => [] },
+    mcp,
+    taskHarness: true,
+    requirePlanConfirmation: true,
+    preloadSelected: true,
+  });
+  try {
+    const question = "20:00 是晚上几点？只回答时间。";
+    assert.equal(
+      (await (await turn(chat, baseScope, question)).json()).text,
+      "晚上八点。",
+    );
+    assert.equal(fixture.requests.length, 1);
+    const scope = { ...baseScope, chatId: "open-task" };
+    await turn(chat, scope, "生成雨夜图片");
+    const card = chat.task(scope);
+    assert.equal(card.status, "waiting_plan");
+    const next = { ...scope, userMessageId: "u2", visible: ["u1"] };
+    await turn(chat, next, question);
+    assert.equal(chat.task(next).id, card.id);
+    assert.equal(fixture.requests.length, 3);
+  } finally {
+    await chat.close();
+    await fixture.close();
+  }
+});
 
 test("长时间轮询始终绑定原提交，其他服务和旧任务不能借用这份来源", () => {
   const task = {

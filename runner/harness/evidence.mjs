@@ -78,22 +78,43 @@ export function normalizeEvidence(
       .filter((k) => data[k] || args?.[k])
       .map((k) => [k, data[k] || args[k]]),
   );
+  if (["generation.submit", "generation.status"].includes(operation)) {
+    const model =
+      data.model ??
+      (operation === "generation.submit" ? args?.model : undefined);
+    if (typeof model === "string") resource.model = model;
+  }
   if (
     Array.isArray(data.created) &&
     data.created.length === 1 &&
     data.created[0].node_id
   )
     resource.node_id = data.created[0].node_id;
-  const resources = (data.created || [])
+  const resources = (Array.isArray(data.created) ? data.created : [])
     .filter((item) => item.node_id)
     .map((item) => {
+      const changes = Array.isArray(args?.changes) ? args.changes : [];
+      const matching = changes.filter(
+        (c) => c.op === "create" && item.ref && c.ref === item.ref,
+      );
       const change =
-        args?.changes?.find((c) => c.ref === item.ref) ||
-        (data.created.length === 1 && args?.changes?.length === 1
-          ? args.changes[0]
-          : null);
+        matching.length === 1
+          ? matching[0]
+          : data.created.length === 1 &&
+              changes.length === 1 &&
+              changes[0].op === "create" &&
+              (!item.ref || !changes[0].ref)
+            ? changes[0]
+            : null;
+      const nodeType = item.type ?? change?.type;
+      const model = item.model ?? change?.data?.model;
       return {
-        resource: { ...resource, node_id: item.node_id },
+        resource: {
+          ...resource,
+          node_id: item.node_id,
+          ...(typeof nodeType === "string" && { node_type: nodeType }),
+          ...(typeof model === "string" && { model }),
+        },
         inputHash: change?.data?.prompt ? digest(change.data.prompt) : null,
       };
     });
@@ -131,11 +152,15 @@ export function normalizeEvidence(
       !!(resource.generation_id || resource.task_id),
     inputHash: snapshotPrompt
       ? digest(snapshotPrompt)
-      : args?.prompt
-        ? digest(args.prompt)
-        : args?.changes?.length === 1 && args.changes[0].data?.prompt
-          ? digest(args.changes[0].data.prompt)
-          : null,
+      : operation === "node.create" && Array.isArray(data.created)
+        ? resources.length === 1
+          ? resources[0].inputHash
+          : null
+        : args?.prompt
+          ? digest(args.prompt)
+          : args?.changes?.length === 1 && args.changes[0].data?.prompt
+            ? digest(args.changes[0].data.prompt)
+            : null,
     resultKind: !ok
       ? "failed"
       : mediaReady

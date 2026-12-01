@@ -27,7 +27,12 @@ const requirement = z.strictObject({
     .describe(
       "业务操作类型。Codex 返回稿件是 draft.create；generation.submit 仅指异步图片/视频生成受理，generation.status 指其状态结果。宿主对已知工具使用固定业务语义。",
     ),
-  resource: z.record(z.string(), z.string()).optional(),
+  resource: z
+    .record(z.string(), z.string())
+    .optional()
+    .describe(
+      "只填能从业务回执核对的已知值，如 canvas_id、node_id、task_id、node_type、model。新建对象的动态编号由宿主沿回执关联。",
+    ),
   inputArtifactId: text.optional(),
 });
 const gap = z.strictObject({
@@ -71,9 +76,9 @@ export const controlSchemas = {
       .array(
         z.strictObject({
           id,
-          description: text,
+          description: text.optional(),
           title: z.string().trim().min(1).max(60).optional(),
-          status: z.enum(["pending", "running", "waiting", "done"]),
+          status: z.enum(["pending", "running", "waiting", "done"]).optional(),
           operation: requirement.shape.operation,
           requirementIds: z.array(id).max(MAX_TASK_PLAN_ITEMS).optional(),
           dependsOn: z.array(id).max(MAX_TASK_PLAN_ITEMS).optional(),
@@ -93,6 +98,12 @@ export const controlSchemas = {
       )
       .max(MAX_TASK_PLAN_ITEMS)
       .optional(),
+    replaceSteps: z
+      .boolean()
+      .optional()
+      .describe(
+        "仅在显式重写整份步骤清单时设为 true；默认按 id 更新。新步骤需要 description。",
+      ),
     gaps: z.array(gap).max(24).optional(),
     progress: text.optional(),
     activeStepId: id
@@ -173,7 +184,7 @@ const descriptions = {
   propose_reply:
     "准备供用户审核保存的待办或记忆候选，不直接保存、不授权执行。随后用自然语言说明建议。",
   update_task:
-    "开始或更新持续任务。明确验收条件、计划和信息缺口；已有要求不可删除。纯问答不必创建任务。",
+    "开始或更新持续任务。步骤按 id 合并，报进度只传变化的字段。已有要求不可删除。",
   search_context:
     "搜索本轮获准可见的项目资料、记忆、历史、稿件和任务回执，返回可读取的资料编号。",
   read_context: "按资料编号分段读取真实内容；先查已有资料再向用户提问。",
@@ -198,6 +209,7 @@ export const controlSpecs = Object.entries(controlSchemas).map(
 );
 export const harnessPrompt = [
   "你是持续任务主控。工具回执只是证据；本轮回答结束不表示用户任务完成。",
+  "规划前先核对本轮的真实业务工具名和参数。find_capabilities、request_capability 等控制工具直接在规划时调用，不写进业务步骤。计划预检反馈修订机会时，保留原验收目标，用 update_task 修正；删除或重排步骤用 replaceSteps:true 并传完整步骤。",
   "用户要求整理待办或提出记忆候选时，使用 propose_reply 保留原聊天的保存入口。候选需要用户确认保存，不得说成已经写入清单或记忆。",
   "本轮实际工具定义与 find_capabilities 返回的实时目录是能力依据。历史项目摘要中的“工具未启用”“未验证”“线上关闭”只是当时记录，不能据此断言当前没有工具；涉及能力状态时先查询实时目录。",
   "普通问答直接回答。requirePlanConfirmation 为 true 时，交办任务先用 update_task 写明目标、验收条件和具名子任务，待办逐项纳入计划。每步用 requirementIds 关联验收项，dependsOn 明确前置步骤，独立步骤填 []。确认前只可读上下文、发现和加载工具。宿主检查实际能力和参数后交付计划卡；用户确认一次后持续推进，不逐步追问。目标、路径或参数实质变化才修改计划并重新确认，状态变化不重写计划。",

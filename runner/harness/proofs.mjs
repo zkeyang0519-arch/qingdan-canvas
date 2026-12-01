@@ -200,7 +200,10 @@ export function requirementProof(task, requirement, ids, { answer } = {}) {
       };
       if (
         Object.entries(requirement.resource || {}).some(
-          ([k, v]) => resource[k] !== v,
+          ([k, v]) =>
+            (k === "type" && expected === "node.create"
+              ? (resource.node_type ?? resource.type)
+              : resource[k]) !== v,
         )
       )
         return false;
@@ -278,6 +281,39 @@ export function verifyStep(task, step, ids) {
       { answer: step.answer },
     ),
   );
+  // A final step may deliver a verified draft alongside a new image. Only
+  // carry a distinct requirement after this step proves its own operation.
+  const provedHere =
+    requirements.length > 1 &&
+    step.dependsOn?.length &&
+    results.some((r) => !r.accepted) &&
+    task.evidence.some(
+      (e) =>
+        e.ok &&
+        e.stepId === step.id &&
+        e.operation === operation &&
+        results.some((r) => r.accepted && r.evidenceIds.includes(e.id)),
+    );
+  if (provedHere) {
+    for (const [i, requirement] of requirements.entries()) {
+      if (
+        results[i].accepted ||
+        requirement.check !== "tool_result" ||
+        expectedOperation(requirement) === operation
+      )
+        continue;
+      const parents = task.steps.filter(
+        (p) =>
+          step.dependsOn.includes(p.id) &&
+          p.status === "done" &&
+          p.verification?.accepted &&
+          stepRequirements(task, p).some((r) => r.id === requirement.id),
+      );
+      const receipts = parents.flatMap((p) => p.evidenceIds || []);
+      if (requirementProof(task, requirement, receipts).accepted)
+        results[i] = { accepted: true, failures: [], evidenceIds: [] };
+    }
+  }
   return {
     accepted: results.every((r) => r.accepted),
     failures: results.flatMap((r) => r.failures),

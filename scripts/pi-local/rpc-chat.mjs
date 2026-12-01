@@ -8,6 +8,7 @@ import {
   chatClientName,
   modelToolError,
   modelToolResult,
+  answerPrompt,
   systemPrompt,
   toolSpecs,
 } from "./chat-contract.mjs";
@@ -667,21 +668,20 @@ export async function openPiChat({
       });
     let messages;
     let remoteSpecs = remote?.specs || [];
-    const localSpecs = filterLocalTools(
+    const availableLocalSpecs = filterLocalTools(
       remote?.waaoAccess && !remote.waaoAccess.enabled
         ? toolSpecs.filter((tool) => tool.name !== "waao")
         : toolSpecs,
       scope,
     );
     const capabilities = taskStore
-      ? new HarnessCapabilities(mcp, scope, localSpecs)
+      ? new HarnessCapabilities(mcp, scope, availableLocalSpecs)
       : null;
     if (capabilities)
       capabilities.maxSchemaTokens = Math.min(
         12000,
         Math.max(2000, Math.floor((connection.contextWindow || 65536) / 3)),
       );
-    if (preloadSelected) capabilities?.preload(remote, input.text);
     let harness;
     try {
       if (taskStore)
@@ -697,6 +697,8 @@ export async function openPiChat({
           capabilities,
           requirePlanConfirmation,
         });
+      if (preloadSelected && !harness?.plainAnswer)
+        capabilities?.preload(remote, input.text);
       if (harness)
         harness.inputBudget = contextBudget(
           connection.contextWindow || 65536,
@@ -716,6 +718,7 @@ export async function openPiChat({
       await remote?.close();
       throw error;
     }
+    const localSpecs = harness?.plainAnswer ? [] : availableLocalSpecs;
     messages = conversationText(
       harness?.baseTranscript.length ? { ...input, history: [] } : input,
       [...references, ...(remote?.retryReceipts ?? [])],
@@ -743,11 +746,12 @@ export async function openPiChat({
       [
         ...localSpecs.map((spec) => spec.name),
         ...remoteSpecs.map((spec) => spec.name),
-        ...(harness ? ["mcp__*", "qd_recipe_*"] : []),
+        ...(harness && !harness.plainAnswer ? ["mcp__*", "qd_recipe_*"] : []),
       ].join(","),
       "--system-prompt",
-      systemPrompt +
-        (harness ? "\n" + harnessPrompt : "") +
+      (harness?.plainAnswer
+        ? answerPrompt
+        : systemPrompt + (harness ? "\n" + harnessPrompt : "")) +
         (sample ? "\n本机 Codex 使用联调样例。" : "") +
         (scope.retry
           ? "\n这是原消息的重试。先复用本轮已有的稿件、图片和工具回执，已提交的工作不要再次执行。"
@@ -811,6 +815,7 @@ export async function openPiChat({
         );
         if (harness.shouldYield()) return deliver("");
         if (prepared && harness.finishKnown("", true)) return deliver("");
+        if (prepared) await capabilities.prepare(harness.task);
       }
       const text = await rpcTurn({
         args,

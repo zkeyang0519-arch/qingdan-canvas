@@ -1,6 +1,49 @@
 import { requirementTools, operationOf, externalWaitFor } from "./evidence.mjs";
 import { requirementProof, stepRequirements } from "./proofs.mjs";
 import { digest } from "./task-store.mjs";
+import { controlSchemas } from "./contracts.mjs";
+import { validatePreparedSteps } from "./prepared-steps.mjs";
+
+// Planning tests what an adapter can do. Evidence still classifies each
+// actual invocation from its arguments and receipt in operationOf().
+export function supportsOperation(entry, operation) {
+  if (
+    entry.name === "mcp__waao__canvas_apply_changes" &&
+    operation === "node.create"
+  )
+    return true;
+  if (entry.name === "codex" && operation === "image.create") return true;
+  if (
+    entry.name === "waao" &&
+    ["generation.submit", "generation.status"].includes(operation)
+  )
+    return true;
+  return operationOf(entry.name, {}, entry.readOnly) === operation;
+}
+
+const isControl = (name) =>
+  typeof name === "string" &&
+  Object.hasOwn(controlSchemas, name.replace(/^functions\./, ""));
+
+function unavailableTool(tool, entry, stepIds, requirementId) {
+  const code = !entry
+    ? "CAPABILITY_UNAVAILABLE"
+    : entry.state === "service_disabled"
+      ? "SERVICE_DISABLED"
+      : ["authorization", "not_authorized"].includes(entry.state)
+        ? "AUTHORIZATION_REQUIRED"
+        : "SERVICE_UNAVAILABLE";
+  return {
+    code,
+    tool,
+    serverId: entry?.serverId,
+    requirementId,
+    stepIds,
+    message: !entry
+      ? `当前工具目录没有 ${tool}。登录成功不代表提供这个接口，须调整执行路径后再确认计划。`
+      : `${tool} 当前${code === "SERVICE_DISABLED" ? "未在此项目开启" : code === "AUTHORIZATION_REQUIRED" ? "需要完成服务授权" : "不可用"}。`,
+  };
+}
 
 export function assessPlan(task, catalog) {
   const issues = [],
@@ -19,7 +62,9 @@ export function assessPlan(task, catalog) {
         ),
       ),
     ];
-    let required = explicit.length ? explicit : requirementTools(requirement);
+    let required = (
+      explicit.length ? explicit : requirementTools(requirement)
+    ).filter((name) => !isControl(name));
     // Already accepted jobs only need their state query, never another submit.
     const submitted =
       requirement.check === "media_ready" &&
@@ -32,21 +77,21 @@ export function assessPlan(task, catalog) {
       );
     if (submitted) required = [externalWaitFor(submitted).name];
     if (!required.length) {
-      if (
-        requirement.operation &&
-        !catalog.some(
-          (c) =>
-            c.state === "ready" &&
-            operationOf(c.name, {}, c.readOnly) === requirement.operation,
-        )
-      )
+      if (!requirement.operation) continue;
+      const candidates = catalog.filter((c) =>
+        supportsOperation(c, requirement.operation),
+      );
+      if (candidates.some((c) => c.state === "ready")) continue;
+      if (!candidates.length) {
         issues.push({
           code: "CAPABILITY_UNAVAILABLE",
           requirementId: requirement.id,
           stepIds: steps.map((s) => s.id),
           message: `当前连接没有提供“${requirement.description}”所需的能力，请先调整执行路径。`,
         });
-      continue;
+        continue;
+      }
+      required = candidates.map((c) => c.name);
     }
     const available = required.filter(
       (name) => names.get(name)?.state === "ready",
@@ -58,28 +103,36 @@ export function assessPlan(task, catalog) {
       : available.length
         ? []
         : required;
-    for (const tool of missing) {
-      const entry = names.get(tool);
-      const code = !entry
-        ? "CAPABILITY_UNAVAILABLE"
-        : entry.state === "service_disabled"
-          ? "SERVICE_DISABLED"
-          : ["authorization", "not_authorized"].includes(entry.state)
-            ? "AUTHORIZATION_REQUIRED"
-            : "SERVICE_UNAVAILABLE";
-      issues.push({
-        code,
-        tool,
-        serverId: entry?.serverId,
-        requirementId: requirement.id,
-        stepIds: steps.map((s) => s.id),
-        message: !entry
-          ? `当前工具目录没有 ${tool}。登录成功不代表提供这个接口，须调整执行路径后再确认计划。`
-          : `${tool} 当前${code === "SERVICE_DISABLED" ? "未在此项目开启" : code === "AUTHORIZATION_REQUIRED" ? "需要完成服务授权" : "不可用"}。`,
-      });
-    }
+    for (const tool of missing)
+      issues.push(
+        unavailableTool(
+          tool,
+          names.get(tool),
+          steps.map((s) => s.id),
+          requirement.id,
+        ),
+      );
   }
   for (const step of task.steps) {
+    for (const tool of new Set(
+      [...(step.tools || []), step.execution?.tool].filter(Boolean),
+    )) {
+      if (isControl(tool))
+        issues.push({
+          code: "PLAN_CONTROL_TOOL",
+          stepIds: [step.id],
+          tool,
+          message:
+            tool +
+            " 是规划控制工具，请在规划时直接使用，并从业务步骤和依赖中移除。",
+        });
+      else if (
+        step.status !== "done" &&
+        names.get(tool)?.state !== "ready" &&
+        stepRequirements(task, step).every((r) => r.check === "answer")
+      )
+        issues.push(unavailableTool(tool, names.get(tool), [step.id]));
+    }
     for (const parent of step.dependsOn || [])
       if (parent === step.id || !task.steps.some((s) => s.id === parent))
         issues.push({
@@ -94,6 +147,24 @@ export function assessPlan(task, catalog) {
           stepIds: [step.id],
           message: "步骤引用的验收项不存在。",
         });
+  }
+  for (const requirement of task.requirements) {
+    for (const tool of requirementTools(requirement).filter(isControl))
+      issues.push({
+        code: "PLAN_CONTROL_TOOL",
+        requirementId: requirement.id,
+        tool,
+        message: tool + " 不能提供业务回执，请为验收项选择实际业务工具。",
+      });
+  }
+  try {
+    validatePreparedSteps(task);
+  } catch (error) {
+    issues.push({
+      code: "PLAN_ARGUMENTS_INVALID",
+      stepIds: [],
+      message: error.message,
+    });
   }
   const visiting = new Set(),
     visited = new Set();

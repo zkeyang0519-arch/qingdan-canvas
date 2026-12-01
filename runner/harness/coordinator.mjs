@@ -50,6 +50,8 @@ import {
 } from "./blockers.mjs";
 import {
   needsTaskPlan,
+  isStandaloneQuestion,
+  updatePlanSteps,
   planApproved,
   reviewPlan,
   acceptPlan,
@@ -109,6 +111,12 @@ export class TaskRun {
     store.claim(scope, this.owner);
     capabilities.recipes = store.recipes(scope);
     this.task = store.latest(scope, true);
+    this.plainAnswer =
+      requirePlanConfirmation &&
+      !this.task &&
+      !input.taskReply &&
+      !scope.retry &&
+      isStandaloneQuestion(input.text);
     if (this.task) {
       this.task.requirePlanConfirmation ||= requirePlanConfirmation;
       this.task.activities ||= [];
@@ -415,6 +423,7 @@ export class TaskRun {
   }
   shouldYield() {
     if (!this.task || this.task.schemaVersion < 3) return false;
+    if (this.canRepairDraft()) return false;
     if (this.userInputNeedsReview || this.pendingAnswerReview) return false;
     if (
       [
@@ -429,6 +438,15 @@ export class TaskRun {
     return (
       ["waiting_user", "waiting_auth"].includes(this.task.status) &&
       !readySteps(this.task).length
+    );
+  }
+  canRepairDraft() {
+    const task = this.task;
+    return (
+      task?.status === "blocked" &&
+      task.plan?.status === "pending" &&
+      Array.isArray(task.feasibility?.repairTools) &&
+      task.lastPlanRepairMessageId !== this.scope.userMessageId
     );
   }
   async runPrepared(invoke, beforeStep) {
@@ -561,15 +579,26 @@ export class TaskRun {
     return this.task;
   }
   context() {
+    if (this.plainAnswer) return null;
     const state = modelState(this.task);
     return this.requirePlanConfirmation
-      ? { ...state, requirePlanConfirmation: true }
+      ? {
+          ...state,
+          requirePlanConfirmation: true,
+          ...(this.canRepairDraft() && {
+            planRepair: {
+              instruction:
+                "在这一次回复中用 update_task 修正 blockers 中的计划错误。沿用验收目标；若需去掉错误步骤，用 replaceSteps:true 提交完整步骤和依赖。不得执行业务操作。",
+              availableBusinessTools: this.task.feasibility.repairTools,
+            },
+          }),
+        }
       : state;
   }
-  refreshFeasibility(task = this.task) {
+  refreshFeasibility(task = this.task, assessment) {
     if (!task || task.schemaVersion < 3 || !this.capabilities.assessPlan)
       return;
-    task.feasibility = this.capabilities.assessPlan(task);
+    task.feasibility = assessment ?? this.capabilities.assessPlan(task);
     for (const b of task.blockers || [])
       if (b.origin === "plan") b.resolved = true;
     for (const issue of task.feasibility.issues)
@@ -640,7 +669,9 @@ export class TaskRun {
     }
   }
   specs() {
-    return [...controlSpecs, ...this.capabilities.activeSpecs()];
+    return this.plainAnswer
+      ? []
+      : [...controlSpecs, ...this.capabilities.activeSpecs()];
   }
   progressSignature() {
     const task = this.task;
@@ -723,6 +754,8 @@ export class TaskRun {
       }
       this.runRequests++;
       if (this.task) {
+        if (this.canRepairDraft())
+          this.task.lastPlanRepairMessageId = this.scope.userMessageId;
         this.task.budget.requests++;
         const trace = {
           request: this.task.budget.requests,
@@ -791,6 +824,11 @@ export class TaskRun {
           .map((i) => i.message)
           .join("\n");
         this.save("plan_blocked");
+        if (this.canRepairDraft())
+          return {
+            continue: true,
+            message: this.context().planRepair.instruction,
+          };
         return { continue: false };
       }
       if (
@@ -1085,6 +1123,8 @@ export class TaskRun {
     if (terminal.has(task.status)) throw Error("任务已经结束，请交付结果。");
     if (name === "update_task") {
       const task = structuredClone(this.task);
+      if (args.replaceSteps && !args.steps?.length)
+        throw Error("显式重写计划时须提供完整的非空步骤清单。");
       if (!Object.keys(args).length)
         throw Error("请提供本次需要更新的目标、要求、步骤或进展。");
       if (args.requirements) task.mode = "persistent";
@@ -1114,10 +1154,26 @@ export class TaskRun {
       if (args.goal && task.requirements.length && args.goal !== task.goal)
         throw Error("已开始任务的目标不可缩减，请沿用原目标并更新步骤。");
       if (args.goal) task.goal = args.goal;
+      const invalidTools = new Set(
+        task.plan?.status === "pending" && !task.evidence.length
+          ? task.feasibility?.issues
+              .filter((i) =>
+                ["CAPABILITY_UNAVAILABLE", "PLAN_CONTROL_TOOL"].includes(
+                  i.code,
+                ),
+              )
+              .map((i) => i.tool)
+          : [],
+      );
       for (const req of args.requirements || []) {
         const prior = task.requirements.find((r) => r.id === req.id);
         const priorTools = prior ? requirementTools(prior) : [];
         const nextTools = requirementTools(req);
+        const repairingBinding =
+          priorTools.some((tool) => invalidTools.has(tool)) &&
+          priorTools.every(
+            (tool) => nextTools.includes(tool) || invalidTools.has(tool),
+          );
         if (
           prior &&
           (prior.check !== req.check ||
@@ -1127,12 +1183,22 @@ export class TaskRun {
             ) ||
             (priorTools.length > 0 &&
               (!nextTools.length ||
-                nextTools.some((tool) => !priorTools.includes(tool)))) ||
+                (!repairingBinding &&
+                  nextTools.some((tool) => !priorTools.includes(tool))))) ||
             Object.entries(prior.resource || {}).some(
               ([key, value]) => req.resource?.[key] !== value,
             ))
         )
           throw Error("已有验收要求不可改写；可以补充新的要求。");
+        // Older plan digests omit requirement bindings. Invalidate only when
+        // the binding actually changes, so existing approvals still resume.
+        if (
+          prior &&
+          task.plan &&
+          digest([priorTools, prior.resource, prior.inputArtifactId]) !==
+            digest([nextTools, req.resource, req.inputArtifactId])
+        )
+          delete task.plan.digest;
       }
       task.requirements = [
         ...new Map(
@@ -1148,28 +1214,9 @@ export class TaskRun {
       )
         throw Error("任务验收项过多，请先完成当前任务。");
       if (args.steps)
-        task.steps = args.steps.map((step, index) => {
-          const prior = task.steps.find((s) => s.id === step.id);
-          const next = {
-            ...prior,
-            ...step,
-            ...(task.schemaVersion >= 3 &&
-            step.dependsOn === undefined &&
-            !prior?.dependsOn
-              ? { dependsOn: index ? [args.steps[index - 1].id] : [] }
-              : {}),
-          };
-          if (
-            prior?.execution &&
-            step.execution &&
-            digest(prior.execution) !== digest(step.execution)
-          )
-            delete next.executionAttempt;
-          return next;
-        });
-      if (new Set(task.steps.map((s) => s.id)).size !== task.steps.length)
-        throw Error("每个子任务必须有独立的步骤标识。");
-      if (task.schemaVersion >= 3) validatePreparedSteps(task);
+        updatePlanSteps(task, args.steps, args.replaceSteps === true);
+      if (task.schemaVersion >= 3 && !this.capabilities.assessPlan)
+        validatePreparedSteps(task);
       if (args.activeStepId) {
         if (!task.steps.some((s) => s.id === args.activeStepId))
           throw Error("当前子任务不在计划中。");
@@ -1190,8 +1237,7 @@ export class TaskRun {
         : "running";
       reconcileSteps(task);
       if (task.schemaVersion >= 3) {
-        await this.capabilities.prepare?.(task);
-        this.refreshFeasibility(task);
+        this.refreshFeasibility(task, await this.capabilities.prepare?.(task));
       }
       reviewPlan(task);
       this.task = task;

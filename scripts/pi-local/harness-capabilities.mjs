@@ -2,7 +2,11 @@ import { createMcpToolName } from "@earendil-works/pi-mcp";
 import { z } from "zod";
 import { recipeSpec } from "../../runner/harness/recipes.mjs";
 import { rankSearch } from "../../runner/harness/tool-search.mjs";
-import { assessPlan } from "../../runner/harness/feasibility.mjs";
+import {
+  assessPlan,
+  supportsOperation,
+} from "../../runner/harness/feasibility.mjs";
+import { expectedOperation } from "../../runner/harness/evidence.mjs";
 import { estimateTokens } from "../../runner/harness/context-pack.mjs";
 import { stepRequirements } from "../../runner/harness/proofs.mjs";
 import { readySteps } from "../../runner/harness/blockers.mjs";
@@ -48,7 +52,8 @@ export class HarnessCapabilities {
       this.active.delete(this.active.values().next().value);
   }
   assessPlan(task) {
-    const result = assessPlan(task, this.catalog());
+    const catalog = this.catalog();
+    const result = assessPlan(task, catalog);
     for (const step of task.steps.filter((s) => s.execution)) {
       const check = this.validateArgs(
         step.execution.tool,
@@ -64,6 +69,51 @@ export class HarnessCapabilities {
         });
     }
     result.ready = !result.issues.length;
+    if (!result.ready) {
+      const available = catalog.filter((c) => c.state === "ready");
+      const repairable = result.issues.every((issue) => {
+        if (issue.code.startsWith("PLAN_")) return true;
+        if (issue.code !== "CAPABILITY_UNAVAILABLE" || !issue.tool)
+          return false;
+        const requirement = task.requirements.find(
+          (r) => r.id === issue.requirementId,
+        );
+        const relatedSteps = task.steps.filter((s) =>
+          issue.stepIds?.includes(s.id),
+        );
+        const operations = [
+          ...relatedSteps,
+          ...(requirement ? [requirement] : []),
+        ]
+          .map(expectedOperation)
+          .filter(Boolean);
+        return available.some(
+          (c) =>
+            c.name === issue.tool.replace(/^functions\./, "") ||
+            operations.some((op) => supportsOperation(c, op)),
+        );
+      });
+      if (repairable) {
+        const operations = new Set(
+          [...task.steps, ...task.requirements]
+            .map(expectedOperation)
+            .filter(Boolean),
+        );
+        const exact = result.issues
+          .map((issue) => issue.tool?.replace(/^functions\./, ""))
+          .filter((name) => available.some((c) => c.name === name));
+        const related = [...operations].flatMap((op) =>
+          available
+            .filter((c) => supportsOperation(c, op))
+            .slice(0, 2)
+            .map((c) => c.name),
+        );
+        result.repairTools = [...new Set([...exact, ...related])].slice(
+          0,
+          this.maxActive,
+        );
+      }
+    }
     return result;
   }
   definition(name) {
@@ -95,7 +145,7 @@ export class HarnessCapabilities {
         for (const key of s.required || [])
           if (!Object.hasOwn(v, key)) missing.push(p + key);
         for (const [k, x] of Object.entries(v))
-          visit(x, s.properties?.[k], p + k + ".");
+          visit(x, Array.isArray(v) ? s.items : s.properties?.[k], p + k + ".");
       };
       visit(args, schema);
       return missing.length
@@ -139,15 +189,31 @@ export class HarnessCapabilities {
         ].filter(Boolean),
       ),
     ];
+    const available = this.catalog().filter((c) => c.state === "ready");
     if (
       !names.length &&
       task.requirements.length &&
       task.requirements.every((r) => r.check === "answer")
     )
       this.active.clear();
+    if (
+      !names.length &&
+      current &&
+      required?.some((r) => r.check !== "answer")
+    ) {
+      const op = expectedOperation(current);
+      names.push(
+        ...available
+          .filter((c) => supportsOperation(c, op))
+          .slice(0, 2)
+          .map((c) => c.name),
+      );
+    }
     for (const name of names.slice(-this.maxActive))
-      if (this.catalog().some((c) => c.name === name && c.state === "ready"))
-        await this.request(name);
+      if (available.some((c) => c.name === name)) await this.request(name);
+    const result = this.assessPlan(task);
+    if (!result.repairTools?.length) return result;
+    for (const name of result.repairTools) await this.request(name);
     return this.assessPlan(task);
   }
   async discover(query) {
@@ -169,10 +235,34 @@ export class HarnessCapabilities {
   preload(remote, query = "") {
     const all = remote?.specs || [];
     // Small catalogs retain the direct-call path; large catalogs are discovered.
-    const selected =
-      all.length <= this.maxActive
-        ? all
-        : rankSearch(all, query, (s) => s.name + " " + s.description, 6);
+    let selected = all;
+    if (all.length > this.maxActive) {
+      const ranked = rankSearch(
+        all,
+        query,
+        (s) => s.name + " " + s.description,
+      );
+      const operations = new Set(
+        query
+          .split(/[，。、；,.!?！？\n]+/u)
+          .map((description) => expectedOperation({ description }))
+          .filter(Boolean),
+      );
+      if (operations.has("generation.submit"))
+        operations.add("generation.status");
+      // Long tool descriptions often match several unrelated words. Reserve
+      // a slot for each requested operation before filling the six slots.
+      const preferred = [...operations]
+        .map(
+          (op) =>
+            ranked.find((s) => supportsOperation(s, op)) ||
+            all.find((s) => supportsOperation(s, op)),
+        )
+        .filter(Boolean);
+      selected = [...new Set([...preferred, ...ranked])].slice(0, 6);
+      // Evict less relevant definitions first if the schema budget is tight.
+      selected.reverse();
+    }
     for (const spec of selected) {
       this.loaded.set(spec.name, { remote, spec });
       this.activate(spec.name);
