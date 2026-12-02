@@ -125,6 +125,30 @@ export class ChatHistoryTurn {
     if (action === "search" && result.nextCursor)
       this.cursors.set(result.nextCursor, searchKey(args));
     this.lookups++;
+    if (action === "search" && result.verifiedOriginals !== undefined) {
+      const originals = result.verifiedOriginals;
+      // A preview only counts as a read when the Worker supplies the complete
+      // page of authorized originals. Keep ordinary snippet-only searches usable.
+      if (
+        !args.cursor &&
+        !result.nextCursor &&
+        rows.length > 0 &&
+        Array.isArray(originals) &&
+        originals.length === rows.length &&
+        originals.every(
+          (o, i) =>
+            o?.source &&
+            sourceKey(o.source) === sourceKey(rows[i]) &&
+            o.source.bindingRevision === rows[i].bindingRevision &&
+            !o.truncated &&
+            hasText(o.text),
+        )
+      ) {
+        this.readOriginal = true;
+        return { verifiedOriginals: originals, nextCursor: null };
+      }
+      return { items: rows, nextCursor: result.nextCursor ?? null };
+    }
     return result;
   }
 }

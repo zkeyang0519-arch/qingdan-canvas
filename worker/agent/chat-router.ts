@@ -111,8 +111,16 @@ const schemas = {
       bindingRevision: rev.optional(),
       chatId: id.optional(),
       beforeSequence: rev.optional(),
+      waitForJobId: id.optional(),
     })
-    .refine((v) => !v.chatId || !!v.bindingId),
+    .refine(
+      (v) =>
+        (!v.chatId || !!v.bindingId) &&
+        (!v.waitForJobId ||
+          (!!v.chatId &&
+            !!v.bindingRevision &&
+            v.beforeSequence === undefined)),
+    ),
   "history-window": z.strictObject(source),
   new: z.strictObject({
     requestId: id,
@@ -599,6 +607,31 @@ export class AgentChatRouter extends DurableObject<Env> {
           ).catch(() => {});
         await this.schedule();
         return json({ job });
+      }
+      if (action === "state" && input.waitForJobId && p) {
+        const job = this.store.getJob(input.waitForJobId);
+        const work = this.running.get(input.waitForJobId);
+        if (
+          work &&
+          job?.bindingId === p.bindingId &&
+          job.chatId === input.chatId &&
+          (job.status === "queued" || job.status === "running")
+        ) {
+          let timer: ReturnType<typeof setTimeout> | null = null;
+          try {
+            await Promise.race([
+              work,
+              new Promise<void>((resolve) => {
+                timer = setTimeout(resolve, 600);
+              }),
+            ]);
+          } finally {
+            clearTimeout(timer);
+          }
+          // Both grants can change while the caller waits.
+          await this.identity(identity);
+          await authorizeExecution(this.env, p);
+        }
       }
       const project = ["state", "send", "remember", "save-tasks"].includes(
         action,
@@ -1146,22 +1179,7 @@ export class AgentChatRouter extends DurableObject<Env> {
         409,
       );
     }
-    for (const ref of refs)
-      check(
-        this.store.contextMessage(
-          ref.source.bindingId,
-          ref.source.chatId,
-          ref.source.messageId,
-        ) &&
-          (!ref.titleMessageId ||
-            this.store.contextMessage(
-              ref.source.bindingId,
-              ref.source.chatId,
-              ref.titleMessageId,
-            )),
-        "历史来源已失效。",
-        409,
-      );
+    check(this.store.allHistorySourcesVisible(refs), "历史来源已失效。", 409);
   }
   private async invalidHistorySubjects(
     p: ExecutionPrincipal,
@@ -1365,7 +1383,7 @@ export class AgentChatRouter extends DurableObject<Env> {
         : allowed;
       check(pins.length, "历史来源不可用。", 403);
       await Promise.all(pins.map((p) => authorizeExecution(this.env, p)));
-      let refs: HistoryDisclosure[], result;
+      let refs: HistoryDisclosure[], result, citedIds: string[];
       if (q.action === "search") {
         const found = await this.history.search(
           q,
@@ -1374,7 +1392,14 @@ export class AgentChatRouter extends DurableObject<Env> {
           this.historyReader(pins),
         );
         refs = found.refs;
-        result = { items: found.items, nextCursor: found.nextCursor };
+        citedIds = found.verifiedOriginals.map((o) => o.source.messageId);
+        result = {
+          items: found.items,
+          nextCursor: found.nextCursor,
+          ...(citedIds.length && {
+            verifiedOriginals: found.verifiedOriginals,
+          }),
+        };
       } else {
         check(q.messageId !== job.userMessageId, "历史来源不可用。", 404);
         const w = await this.historyWindow(
@@ -1385,6 +1410,7 @@ export class AgentChatRouter extends DurableObject<Env> {
           { offset: q.offset },
         );
         refs = w.refs.filter((r) => r.source.messageId !== job.userMessageId);
+        citedIds = [q.messageId];
         result = {
           messages: w.messages.filter((m) => m.messageId !== job.userMessageId),
           source: w.source,
@@ -1396,23 +1422,11 @@ export class AgentChatRouter extends DurableObject<Env> {
         check(
           this.store.getJob(q.jobId)?.status === "running" &&
             this.store.getMemoryEpoch() === job.memoryEpoch &&
-            refs.every(
-              (r) =>
-                !!this.store.contextMessage(
-                  r.source.bindingId,
-                  r.source.chatId,
-                  r.source.messageId,
-                ),
-            ),
+            this.store.allHistorySourcesVisible(refs),
           "历史来源已失效。",
           409,
         );
-        this.history.record(
-          job.userMessageId,
-          q.jobId,
-          refs,
-          q.action === "read" ? q.messageId : undefined,
-        );
+        this.history.record(job.userMessageId, q.jobId, refs, citedIds);
       });
       return result;
     } catch (error) {

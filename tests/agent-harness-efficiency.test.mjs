@@ -575,6 +575,17 @@ test("局部状态更新保留已完成的前置步骤、回执和原确认，�
 test("普通问答只发一次无工具请求，任务中的同一句话沿用原卡片", async (t) => {
   const dir = await scratch(t);
   const mcp = fakeMcp(imageSpecs, () => assert.fail("未确认时不能执行"));
+  let probes = 0,
+    scans = 0;
+  const list = mcp.list.bind(mcp);
+  mcp.list = (...args) => {
+    scans++;
+    return list(...args);
+  };
+  mcp.readyForTurn = async () => {
+    probes++;
+  };
+  const authChecks = [];
   const fixture = await openResponsesFixture((request, n) => {
     if (n === 1) {
       assert.equal(request.body.tools?.length || 0, 0);
@@ -594,6 +605,9 @@ test("普通问答只发一次无工具请求，任务中的同一句话沿用�
     settings: fixture.settings,
     tools: { references: () => [] },
     mcp,
+    beforeExecute: async (_scope, action) => {
+      authChecks.push(action);
+    },
     taskHarness: true,
     requirePlanConfirmation: true,
     preloadSelected: true,
@@ -605,6 +619,9 @@ test("普通问答只发一次无工具请求，任务中的同一句话沿用�
       "晚上八点。",
     );
     assert.equal(fixture.requests.length, 1);
+    assert.equal(probes, 0);
+    assert.equal(scans, 0);
+    assert.deepEqual(authChecks, ["model_request"]);
     const scope = { ...baseScope, chatId: "open-task" };
     await turn(chat, scope, "生成雨夜图片");
     const card = chat.task(scope);
@@ -613,8 +630,53 @@ test("普通问答只发一次无工具请求，任务中的同一句话沿用�
     await turn(chat, next, question);
     assert.equal(chat.task(next).id, card.id);
     assert.equal(fixture.requests.length, 3);
+    assert.equal(probes, 2);
+    assert.ok(scans > 0);
   } finally {
     await chat.close();
+    await fixture.close();
+  }
+});
+
+test("等待工具期间持有聊天租约，失败后释放；无工具回答仍复核模型访问", async (t) => {
+  const dir = await scratch(t);
+  const competing = new TaskStore(dir);
+  const mcp = fakeMcp(imageSpecs, () => assert.fail("未确认时不能执行"));
+  mcp.readyForTurn = async () => {
+    assert.throws(() => competing.claim(baseScope, "other"), /正在运行/);
+    throw Error("测试连接暂不可用");
+  };
+  const fixture = await openResponsesFixture(() => textItem("晚上八点。"));
+  let granted = false;
+  let checks = 0;
+  const chat = await openPiChat({
+    directory: dir,
+    settings: fixture.settings,
+    tools: { references: () => [] },
+    mcp,
+    taskHarness: true,
+    requirePlanConfirmation: true,
+    beforeExecute: async () => {
+      checks++;
+      if (!granted) throw Error("测试授权已撤销");
+    },
+  });
+  try {
+    const failed = await turn(chat, baseScope, "生成雨夜图片");
+    assert.equal(failed.status, 502);
+    assert.match((await failed.json()).error, /测试连接暂不可用/);
+    const denied = await turn(chat, baseScope, "你好");
+    assert.equal(denied.status, 502);
+    assert.equal(checks, 1);
+    assert.equal(fixture.requests.length, 0);
+    granted = true;
+    const fresh = { ...baseScope, chatId: "granted" };
+    assert.equal((await turn(chat, fresh, "你好")).status, 200);
+    assert.equal(checks, 2);
+    assert.equal(fixture.requests.length, 1);
+  } finally {
+    await chat.close();
+    competing.close();
     await fixture.close();
   }
 });

@@ -110,7 +110,7 @@ export class HistoryLedger {
     subject: string,
     jobId: string,
     refs: HistoryDisclosure[],
-    center?: string,
+    citedIds: string[] = [],
   ) {
     for (const ref of refs)
       this.sql.exec(
@@ -118,7 +118,7 @@ export class HistoryLedger {
         subject,
         ref.source.messageId,
         JSON.stringify(ref),
-        ref.source.messageId === center ? jobId : null,
+        citedIds.includes(ref.source.messageId) ? jobId : null,
       );
   }
   window(bindingId: string, chatId: string, sequence: number) {
@@ -213,6 +213,7 @@ export class HistoryLedger {
       filters.join(" AND ") +
       " ORDER BY rowid DESC LIMIT 48";
     const items: (HistorySource & { snippet: string })[] = [],
+      shortOriginals: { source: HistorySource; text: string }[] = [],
       refs: HistoryDisclosure[] = [];
     let lastVisible = boundary,
       more = false;
@@ -241,6 +242,13 @@ export class HistoryLedger {
           ...hit.ref.source,
           snippet: hit.m.text.slice(pos, pos + 220),
         });
+        if (
+          !q.cursor &&
+          items.length <= 3 &&
+          hit.m.text.trim() &&
+          hit.m.text.length <= 600
+        )
+          shortOriginals.push({ source: hit.ref.source, text: hit.m.text });
         refs.push(hit.ref, ...(hit.parents ?? []));
         lastVisible = row.n;
       }
@@ -258,6 +266,14 @@ export class HistoryLedger {
         q.jobId,
       );
     }
-    return { items, refs, nextCursor };
+    // Only attach the complete small result set. A large or paginated search
+    // keeps its original snippet/read workflow and never cites unread rows.
+    const verifiedOriginals =
+      !more &&
+      shortOriginals.length === items.length &&
+      shortOriginals.reduce((n, o) => n + o.text.length, 0) <= 1200
+        ? shortOriginals
+        : [];
+    return { items, refs, nextCursor, verifiedOriginals };
   }
 }

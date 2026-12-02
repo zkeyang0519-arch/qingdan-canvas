@@ -908,6 +908,47 @@ test("embedded project summary opens on demand without starting a native summary
   }
 });
 
+test("已知作业立即等候完成，单个在途读取即可显示回复", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const f = fixture(),
+    original = f.requestCloud;
+  const waits = [];
+  f.requestCloud = async (route, options) => {
+    if (route.includes("waitForJobId=")) {
+      await new Promise((resolve) =>
+        waits.push({ signal: options.signal, resolve }),
+      );
+    }
+    return original(route, options);
+  };
+  const close = await mount(f, { embedded: true });
+  try {
+    await edit("聊天消息", "检查说明");
+    await click("开始");
+    const pending = waits.filter((w) => !w.signal.aborted);
+    assert.equal(pending.length, 1);
+    await act(async () => t.mock.timers.tick(2100));
+    assert.equal(waits.filter((w) => !w.signal.aborted).length, 1);
+    f.complete();
+    await act(async () => pending[0].resolve());
+    assert.match(document.body.textContent, /先整理项目的安装说明/);
+    // Same response must retire the old send receipt before switching chats,
+    // even though /request returned a running job before the wait.
+    assert.doesNotMatch(
+      document.body.textContent,
+      /原消息已保留，可核对处理结果/,
+    );
+    await click("新聊天");
+    assert.doesNotMatch(
+      document.body.textContent,
+      /原消息已保留，可核对处理结果/,
+    );
+  } finally {
+    await close();
+    for (const w of waits) w.resolve();
+  }
+});
+
 test("step 6 polls a queued chat and saves an edited proposal once using the same request ID on retry", async () => {
   const f = fixture(),
     close = await mount(f);
@@ -1165,6 +1206,51 @@ test("a new chat keeps the prior project conversation selectable", async () => {
     assert.match(document.body.textContent, /先整理项目的安装说明/);
     assert.ok(f.calls.some((call) => call.route.includes("chatId=chat")));
   } finally {
+    await close();
+  }
+});
+
+test("新聊天等候自身状态时立即清除上一聊天的任务卡和补发结果", async () => {
+  const f = fixture({ existing: true }),
+    original = f.requestCloud;
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  let held = false;
+  f.requestCloud = async (route, options) => {
+    if (!route.startsWith("/api/agent/chat/state?"))
+      return original(route, options);
+    const target = new URL(route, "https://fixture.test").searchParams.get(
+      "chatId",
+    );
+    if (target === "new-chat") {
+      held = true;
+      await gate;
+    }
+    const data = await original(route, options);
+    if (data.thread?.id === "chat")
+      data.harnessTask = {
+        id: "old-chat-card",
+        status: "completed",
+        activeMessageId: "old-message",
+        result: "旧聊天的独有交付文本",
+        steps: [],
+        activities: [],
+        questions: [],
+      };
+    return data;
+  };
+  const close = await mount(f);
+  try {
+    assert.match(document.body.textContent, /旧聊天的独有交付文本/);
+    await click("新聊天");
+    assert.equal(held, true);
+    assert.doesNotMatch(document.body.textContent, /旧聊天的独有交付文本/);
+    await act(async () => release());
+    assert.equal(field("聊天历史").value, "new-chat");
+  } finally {
+    release();
     await close();
   }
 });

@@ -948,6 +948,7 @@ test("历史检索页只为额外可见命中发游标，并限定日期和原�
     [recent.message.id],
   );
   assert.ok(one.nextCursor);
+  assert.deepEqual(one.verifiedOriginals, []);
   assert.equal(one.refs.length, 1);
   const two = await f.history.search(
     { ...args, cursor: one.nextCursor },
@@ -960,6 +961,7 @@ test("历史检索页只为额外可见命中发游标，并限定日期和原�
     [old.message.id],
   );
   assert.equal(two.nextCursor, null);
+  assert.deepEqual(two.verifiedOriginals, []);
   await assert.rejects(
     f.history.search(
       { ...args, query: "苹果", cursor: one.nextCursor },
@@ -976,6 +978,10 @@ test("历史检索页只为额外可见命中发游标，并限定日期和原�
     async (b, c, id) => (id === old.message.id ? null : allow(b, c, id)),
   );
   assert.equal(cut.nextCursor, null);
+  assert.deepEqual(
+    cut.verifiedOriginals.map((o) => o.text),
+    [recent.message.text],
+  );
   const outside = await f.history.search(
     { ...args, dateFrom: "2026-11-06", dateTo: "2026-11-06" },
     ["A"],
@@ -1026,6 +1032,56 @@ test("历史检索页只为额外可见命中发游标，并限定日期和原�
   }
 });
 
+test("短小的完整历史结果只带已核原文，宽泛结果和超长来源仍按需读取", async (t) => {
+  const f = await fixture(t);
+  const request = {
+    action: "search",
+    query: "排期",
+    jobId: f.begin("C", "查证").job.id,
+  };
+  const found = (query = request.query) =>
+    f.history.search(
+      { ...request, query },
+      ["A", "B"],
+      "current",
+      async (bindingId, chatId, messageId) => {
+        const m = f.store.contextMessage(bindingId, chatId, messageId);
+        return m
+          ? {
+              m,
+              ref: {
+                source: { bindingId, chatId, messageId },
+                principal: { bindingId },
+              },
+            }
+          : null;
+      },
+    );
+  function seed(bindingId, text) {
+    const turn = f.begin(bindingId, text);
+    f.finish(turn);
+  }
+  seed("A", "排期" + "甲".repeat(250) + "结尾");
+  seed("B", "排期乙");
+  seed("D", "排期范围外");
+  const small = await found();
+  assert.equal(small.items.length, 2);
+  assert.equal(small.verifiedOriginals[1].text.endsWith("结尾"), true);
+  assert.ok(!small.items[1].snippet.endsWith("结尾"));
+  assert.ok(
+    small.verifiedOriginals.every(
+      (o, i) => o.source.messageId === small.items[i].messageId,
+    ),
+  );
+  seed("A", "排期三");
+  seed("A", "排期四");
+  assert.deepEqual((await found()).verifiedOriginals, []);
+  seed("A", "长原话" + "一".repeat(600));
+  assert.deepEqual((await found("长原话")).verifiedOriginals, []);
+  for (let i = 0; i < 3; i++) seed("A", "合计过长" + "一".repeat(400) + i);
+  assert.deepEqual((await found("合计过长")).verifiedOriginals, []);
+});
+
 test("被采信的跨聊天摘要、窗口邻文和标题参与遗忘，普通上下文及任务归档不重放历史轮次", async (t) => {
   const f = await fixture(t);
   const a = f.begin("A", "原始标题私有事实");
@@ -1055,9 +1111,18 @@ test("被采信的跨聊天摘要、窗口邻文和标题参与遗忘，普通�
     b.message.id,
     running.id,
     [pack(center.message), pack(neighbor.message)],
-    center.message.id,
+    [center.message.id],
   );
   const citations = f.history.citations(running.id);
+  const refs = [pack(center.message), pack(neighbor.message)];
+  assert.equal(f.store.allHistorySourcesVisible(refs), true);
+  assert.equal(
+    f.store.allHistorySourcesVisible([
+      ...refs,
+      { ...refs[0], source: { ...refs[0].source, bindingId: "B" } },
+    ]),
+    false,
+  );
   assert.deepEqual(
     citations.map((c) => c.messageId),
     [center.message.id],
@@ -1099,4 +1164,5 @@ test("被采信的跨聊天摘要、窗口邻文和标题参与遗忘，普通�
   });
   assert.equal(f.store.contextMessage("B", b.thread.id, reply.id), null);
   assert.ok(f.store.contextMessage("A", center.thread.id, center.message.id));
+  assert.equal(f.store.allHistorySourcesVisible(refs), false);
 });

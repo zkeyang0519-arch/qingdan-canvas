@@ -685,11 +685,52 @@ test(
     assert.equal(lateCancelledState.job.status, "cancelled");
     assert.equal(lateCancelledState.messages.length, 1);
     assert.equal((await call("/fixture/chat-stream-state")).calls, 1);
+    await call("/fixture/hold", {});
+    const notified = await call("/api/agent/chat/send", {
+      requestId: "wait-state",
+      bindingId: "binding-a",
+      text: "检查待办完成",
+    });
+    const watch = (job) =>
+      call(
+        "/api/agent/chat/state?" +
+          new URLSearchParams({
+            bindingId: "binding-a",
+            bindingRevision: "1",
+            chatId: job.chatId,
+            waitForJobId: job.id,
+          }),
+      );
+    await until(
+      async () =>
+        (await state("binding-a", notified.thread.id)).job.status === "running",
+    );
+    const pendingRead = watch(notified.job);
+    await new Promise((r) => setTimeout(r, 60));
+    await call("/fixture/release", {});
+    assert.equal((await pendingRead).job.status, "succeeded");
+
+    await call("/fixture/hold", {});
+    const revoked = await call("/api/agent/chat/send", {
+      requestId: "wait-rebind",
+      bindingId: "binding-a",
+      text: "请核对说明",
+    });
+    await until(
+      async () =>
+        (await state("binding-a", revoked.thread.id)).job.status === "running",
+    );
+    const revokedRead = watch(revoked.job);
+    await new Promise((r) => setTimeout(r, 60));
     await db
       .prepare(
         "UPDATE agent_bindings SET revision=2 WHERE binding_id='binding-a'",
       )
       .run();
+    await call("/fixture/release", {});
+    const denied = await revokedRead;
+    assert.ok([403, 409].includes(denied.http), JSON.stringify(denied));
+    assert.equal(denied.messages, undefined);
     assert.equal(
       (
         await call("/api/agent/chat/send", {

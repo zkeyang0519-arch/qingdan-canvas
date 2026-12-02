@@ -167,7 +167,12 @@ export async function rpcTurn({
                 requestId: message.requestId,
               };
               try {
-                if (["context", "request"].includes(message.kind))
+                // A standalone answer has no task state to consume before
+                // building context. Always check immediately before dispatch.
+                if (
+                  message.kind === "request" ||
+                  (message.kind === "context" && !harness?.plainAnswer)
+                )
                   reply.value = await beforeModel?.();
                 if (harness) reply.value = await harness.rpc(message);
                 else if (message.kind === "boundary")
@@ -672,48 +677,64 @@ export async function openPiChat({
       );
     const { profile, cwd } = await profiles.get(profileKey);
     const { model, service } = connection;
-    const resumed = runStore?.latest(scope, true);
-    if (resumed)
-      scope = {
-        ...scope,
-        visible: [...new Set([...scope.visible, ...resumed.messageIds])],
-      };
-    if (!historyMode) await mcp?.readyForTurn(scope.bindingId);
-    const remote = historyMode ? null : mcp?.turn(scope);
-    const references = historyMode
-      ? []
-      : tools.references(
-          scope.retry
-            ? { ...scope, visible: [...scope.visible, scope.userMessageId] }
-            : scope,
-        );
-    const previousTask = runStore?.latest(scope);
-    if (previousTask?.status === "completed" && previousTask.finalText)
-      references.push({
-        label: "上次任务的已交付结果",
-        text: previousTask.finalText,
-        taskId: previousTask.id,
-      });
-    let messages;
-    let remoteSpecs = remote?.specs || [];
-    const availableLocalSpecs = historyMode
-      ? historyTools
-      : filterLocalTools(
-          remote?.waaoAccess && !remote.waaoAccess.enabled
-            ? toolSpecs.filter((tool) => tool.name !== "waao")
-            : toolSpecs,
+    const reservation = runStore
+      ? TaskRun.reserve({
+          store: runStore,
           scope,
-        );
-    const capabilities = runStore
-      ? new HarnessCapabilities(mcp, scope, availableLocalSpecs)
+          input,
+          jobId,
+          requirePlanConfirmation,
+        })
       : null;
-    if (capabilities)
-      capabilities.maxSchemaTokens = Math.min(
-        12000,
-        Math.max(2000, Math.floor((connection.contextWindow || 65536) / 3)),
-      );
-    let harness;
+    const plainAnswer = reservation?.plainAnswer;
+    let remote, capabilities, harness, references, availableLocalSpecs;
     try {
+      if (reservation?.task)
+        scope = {
+          ...scope,
+          visible: [
+            ...new Set([...scope.visible, ...reservation.task.messageIds]),
+          ],
+        };
+      if (!historyMode && !plainAnswer) {
+        await mcp?.readyForTurn(scope.bindingId);
+        remote = mcp?.turn(scope);
+      }
+      references = historyMode
+        ? []
+        : tools.references(
+            scope.retry
+              ? { ...scope, visible: [...scope.visible, scope.userMessageId] }
+              : scope,
+          );
+      const previousTask = runStore?.latest(scope);
+      if (previousTask?.status === "completed" && previousTask.finalText)
+        references.push({
+          label: "上次任务的已交付结果",
+          text: previousTask.finalText,
+          taskId: previousTask.id,
+        });
+      availableLocalSpecs = historyMode
+        ? historyTools
+        : plainAnswer
+          ? []
+          : filterLocalTools(
+              remote?.waaoAccess && !remote.waaoAccess.enabled
+                ? toolSpecs.filter((tool) => tool.name !== "waao")
+                : toolSpecs,
+              scope,
+            );
+      if (runStore) {
+        capabilities = new HarnessCapabilities(
+          plainAnswer ? null : mcp,
+          scope,
+          availableLocalSpecs,
+        );
+        capabilities.maxSchemaTokens = Math.min(
+          12000,
+          Math.max(2000, Math.floor((connection.contextWindow || 65536) / 3)),
+        );
+      }
       if (runStore)
         harness = new TaskRun({
           store: taskStore,
@@ -722,10 +743,11 @@ export async function openPiChat({
           jobId,
           signal,
           references,
-          context: tools.context?.(scope) || [],
+          context: plainAnswer ? [] : tools.context?.(scope) || [],
           limits: harnessLimits,
           capabilities,
           requirePlanConfirmation,
+          reservation,
         });
       if (preloadSelected && !harness?.plainAnswer)
         capabilities?.preload(remote, input.text);
@@ -745,11 +767,13 @@ export async function openPiChat({
             : 2400;
       }
     } catch (error) {
+      if (reservation) runStore.release(scope, reservation.owner);
+      await capabilities?.close();
       await remote?.close();
       throw error;
     }
-    const localSpecs = harness?.plainAnswer ? [] : availableLocalSpecs;
-    messages = conversationText(
+    const localSpecs = availableLocalSpecs;
+    const messages = conversationText(
       historyMode
         ? { text: input.text, history: [], memories: [] }
         : harness?.baseTranscript.length
@@ -757,7 +781,7 @@ export async function openPiChat({
           : input,
       [...references, ...(remote?.retryReceipts ?? [])],
     );
-    if (harness) remoteSpecs = harness.specs();
+    const remoteSpecs = harness ? harness.specs() : remote?.specs || [];
     const args = [
       "--provider",
       modelProfileId,
@@ -889,6 +913,12 @@ export async function openPiChat({
         signal,
         env: {
           ...env,
+          // Each turn still gets a fresh process and fresh credentials. Reuse
+          // only Node's compiled module bytecode inside this model profile.
+          ...(!process.env.NODE_DISABLE_COMPILE_CACHE &&
+            !process.env.NODE_V8_COVERAGE && {
+              NODE_COMPILE_CACHE: path.join(profile, "compile-cache"),
+            }),
           PI_CODING_AGENT_DIR: profile,
           [modelProfileId === "xingchi"
             ? "XINGCHI_API_KEY"

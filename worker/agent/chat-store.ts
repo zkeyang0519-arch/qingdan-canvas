@@ -2,7 +2,11 @@ import { check } from "../http";
 import { canonicalJson } from "../mcp/room-storage";
 import { CHAT_INPUT_LIMIT, type AgentReply } from "../../shared/agent/chat";
 import type { ProjectContext } from "../../shared/agent/project";
-import type { HistoryScope, HistorySource } from "./chat-history";
+import type {
+  HistoryDisclosure,
+  HistoryScope,
+  HistorySource,
+} from "./chat-history";
 import { projectSummaryNotice } from "./project-summary-message";
 export type { AgentReply } from "../../shared/agent/chat";
 export type ChatThread = {
@@ -1035,6 +1039,32 @@ export class ChatStore {
     return deleted;
   }
 
+  // Check full keys against the live forgetting graph. Batch inherited sources
+  // synchronously so long citation chains stay within a SQLite binding's size.
+  allHistorySourcesVisible(refs: HistoryDisclosure[]) {
+    if (!refs.length) return true;
+    const required = refs.flatMap(({ source, titleMessageId }) => {
+      const keys = [[source.bindingId, source.chatId, source.messageId]];
+      if (titleMessageId)
+        keys.push([source.bindingId, source.chatId, titleMessageId]);
+      return keys;
+    });
+    for (let i = 0; i < required.length; i += 128) {
+      const batch = required.slice(i, i + 128);
+      const row = this.sql
+        .exec<{ n: number }>(
+          `${visibleMessagesCte} SELECT count(*) AS n FROM json_each(?) r
+       JOIN agent_chat_messages m ON m.id=json_extract(r.value,'$[2]')
+         AND m.chat_id=json_extract(r.value,'$[1]') AND m.binding_id=json_extract(r.value,'$[0]')
+       WHERE m.id NOT IN (SELECT id FROM hidden)
+         AND COALESCE(json_extract(m.provenance,'$.kind'),'')!='cancelled_reply'`,
+          JSON.stringify(batch),
+        )
+        .toArray()[0];
+      if (row.n !== batch.length) return false;
+    }
+    return true;
+  }
   contextMessage(bindingId: string, chatId: string, id: string) {
     const row = this.sql
       .exec<MessageRow>(

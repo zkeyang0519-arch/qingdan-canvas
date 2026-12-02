@@ -28,26 +28,13 @@ test(
       const tools = request.body.tools.map((t) => t.name);
       round++;
       assert.ok(tools.includes("search_chat_history"));
-      if (round === 2 || round === 3)
-        assert.ok(tools.includes("read_chat_history"));
       if (round === 1)
         return callItem("search_chat_history", { query: "上线" }, "search" + n);
       if (round === 2) {
-        assert.match(JSON.stringify(request.body.input), /品牌组/);
-        assert.match(JSON.stringify(request.body.input), /交付组/);
-      }
-      if (round === 2 || round === 3) {
-        const which = round === 2 ? "changed" : "proposed",
-          binding = round === 2 ? records.brand : records.delivery;
-        return callItem(
-          "read_chat_history",
-          {
-            bindingId: binding.bindingId,
-            chatId: records[which].chatId,
-            messageId: records[which].userId,
-          },
-          "read" + n,
-        );
+        const evidence = JSON.stringify(request.body.input);
+        assert.match(evidence, /verifiedOriginals/);
+        assert.match(evidence, /品牌组的上线日期我已经确认改到 12 月 8 日/);
+        assert.match(evidence, /交付组建议 12 月 11 日上线；客户尚未确认日期/);
       }
       return textItem(
         "品牌组已经确认改为 12 月 8 日。交付组的 12 月 11 日仍是提议。",
@@ -78,12 +65,12 @@ test(
       historyQuestion,
       { historyScope: { bindings: [records.brand, records.delivery] } },
     );
-    assert.equal(round, 4);
+    assert.equal(round, 2);
     assert.ok(Array.isArray(answer.historySources), "已读取的来源应随回复返回");
-    assert.deepEqual(
-      new Set(answer.historySources.map((s) => s.messageId)),
-      new Set([records.changed.userId, records.proposed.userId]),
-    );
+    assert.equal(answer.historySources.length, 3);
+    const sourceIds = answer.historySources.map((s) => s.messageId);
+    assert.ok(sourceIds.includes(records.changed.userId));
+    assert.ok(sourceIds.includes(records.proposed.userId));
     for (const source of answer.historySources) {
       const params = new URLSearchParams(
         Object.fromEntries(

@@ -1,9 +1,47 @@
 import assert from "node:assert/strict";
+import { ChatHistoryTurn } from "../scripts/pi-local/history-turn.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+
+test("完整短原文只传一次；来源不匹配或仍需分页时继续逐条核对", async () => {
+  const source = {
+    bindingId: "a",
+    bindingRevision: 1,
+    chatId: "chat",
+    messageId: "m1",
+  };
+  const items = [{ ...source, snippet: "定位片段" }];
+  const original = { source, text: "这条消息的完整内容" };
+  for (const [originals, cursor, ready] of [
+    [[original], null, true],
+    [[{ ...original, source: { ...source, bindingRevision: 2 } }], null, false],
+    [
+      [{ ...original, source: { ...source, messageId: "outside" } }],
+      null,
+      false,
+    ],
+    [[{ ...original, truncated: true }], null, false],
+    [[original], "more", false],
+  ]) {
+    const turn = new ChatHistoryTurn();
+    const response = await turn.call("search", { query: "定位" }, async () => ({
+      items,
+      nextCursor: cursor,
+      verifiedOriginals: originals,
+    }));
+    assert.equal(turn.readOriginal, ready);
+    assert.equal(turn.needsTool, !ready);
+    if (ready)
+      assert.deepEqual(response, {
+        verifiedOriginals: originals,
+        nextCursor: null,
+      });
+    else assert.deepEqual(response, { items, nextCursor: cursor });
+  }
+});
 import { openPiChat } from "../scripts/pi-local/rpc-chat.mjs";
 import { openMainPi } from "../scripts/pi-main/server.mjs";
 import { requestsChatHistory } from "../scripts/pi-local/chat-contract.mjs";

@@ -81,6 +81,25 @@ const safeMessages = (messages) =>
     );
 
 export class TaskRun {
+  // Hold the chat lease while the host decides whether this turn needs MCP.
+  // A concurrent writer must not create a task between that decision and use.
+  static reserve({ store, scope, input, jobId, requirePlanConfirmation }) {
+    const owner = jobId + ":" + randomUUID();
+    store.claim(scope, owner);
+    try {
+      const task = store.latest(scope, true);
+      const plainAnswer =
+        requirePlanConfirmation &&
+        !task &&
+        !input.taskReply &&
+        !scope.retry &&
+        isStandaloneQuestion(input.text);
+      return { owner, task, plainAnswer };
+    } catch (error) {
+      store.release(scope, owner);
+      throw error;
+    }
+  }
   constructor({
     store,
     scope,
@@ -92,9 +111,9 @@ export class TaskRun {
     context = [],
     capabilities,
     requirePlanConfirmation = false,
+    reservation,
   }) {
     Object.assign(this, { store, scope, input, jobId, signal, capabilities });
-    this.owner = jobId + ":" + randomUUID();
     this.limits = { ...defaults, ...limits };
     this.runRequests = 0;
     this.runTokens = 0;
@@ -108,15 +127,14 @@ export class TaskRun {
     this.archiveCursor = 0;
     this.seenUsage = new Set();
     this.requirePlanConfirmation = requirePlanConfirmation;
-    store.claim(scope, this.owner);
-    capabilities.recipes = store.recipes(scope);
-    this.task = store.latest(scope, true);
-    this.plainAnswer =
-      requirePlanConfirmation &&
-      !this.task &&
-      !input.taskReply &&
-      !scope.retry &&
-      isStandaloneQuestion(input.text);
+    if (reservation) store.assertLease(scope, reservation.owner);
+    const reserved =
+      reservation ??
+      TaskRun.reserve({ store, scope, input, jobId, requirePlanConfirmation });
+    this.owner = reserved.owner;
+    this.task = reserved.task;
+    this.plainAnswer = reserved.plainAnswer;
+    capabilities.recipes = this.plainAnswer ? [] : store.recipes(scope);
     if (this.task) {
       this.task.requirePlanConfirmation ||= requirePlanConfirmation;
       this.task.activities ||= [];

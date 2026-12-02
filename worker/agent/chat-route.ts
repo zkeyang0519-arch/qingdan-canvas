@@ -76,6 +76,9 @@ export async function chatRoute(
         ...(url.searchParams.get("chatId")
           ? { chatId: url.searchParams.get("chatId") }
           : {}),
+        ...(action === "state" && url.searchParams.has("waitForJobId")
+          ? { waitForJobId: url.searchParams.get("waitForJobId") }
+          : {}),
         ...(action === "history-window" && {
           messageId: url.searchParams.get("messageId"),
         }),

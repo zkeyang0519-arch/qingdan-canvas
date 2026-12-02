@@ -505,6 +505,7 @@ function ChatWorkspace({
   const busyRef = useRef(false);
   const chatId = useRef(null);
   const snapshot = useRef(null);
+  const refreshSerial = useRef(0);
   const handledJob = useRef(null);
   const draftControl = useRef(null);
   const composerInput = useRef(null);
@@ -532,17 +533,18 @@ function ChatWorkspace({
     [],
   );
   const read = useCallback(
-    (id, beforeSequence) => {
+    (id, beforeSequence, waitForJobId, signal) => {
       const params = new URLSearchParams();
       if (bindingId) {
         params.set("bindingId", bindingId);
         params.set("bindingRevision", String(binding.revision));
       }
       if (id) params.set("chatId", id);
+      if (waitForJobId) params.set("waitForJobId", waitForJobId);
       if (beforeSequence !== undefined)
         params.set("beforeSequence", String(beforeSequence));
       const query = params.toString();
-      return call(`${chatApi}/state${query ? `?${query}` : ""}`);
+      return call(`${chatApi}/state${query ? `?${query}` : ""}`, { signal });
     },
     [bindingId, binding?.revision, call],
   );
@@ -681,9 +683,12 @@ function ChatWorkspace({
     setNewDraft,
   ]);
   const refresh = useCallback(
-    async (version) => {
+    async (version, waitForJobId, signal) => {
+      const serial = ++refreshSerial.current;
+      const current = () =>
+        valid(version) && !signal?.aborted && serial === refreshSerial.current;
       const latestBinding = await loadBinding();
-      if (!valid(version) || bindingKey(latestBinding) !== bindingKey(binding))
+      if (!current() || bindingKey(latestBinding) !== bindingKey(binding))
         return;
       // The request collection stays at binding scope even when a first send
       // creates a chat. Restoration only reads the original server receipt.
@@ -695,7 +700,7 @@ function ChatWorkspace({
           requestId: record.requestId,
         });
         const receipt = await call(`${chatApi}/request?${params}`);
-        if (!valid(version)) return;
+        if (!current()) return;
         if (!receipt.found) continue;
         if (
           receipt.job?.userMessageId !== receipt.message?.id ||
@@ -711,14 +716,14 @@ function ChatWorkspace({
         } catch {
           /* Keep the original durable record; reads remain available. */
         }
-        if (!valid(version)) return;
+        if (!current()) return;
         settling.current.delete(record.requestId);
         setReceived((prior) => ({ ...prior, [record.requestId]: receipt }));
         clearOriginalDraft(record, receipt);
         if (!chatId.current) chatId.current = receipt.thread.id;
       }
-      let next = await read(chatId.current);
-      if (!valid(version)) return;
+      let next = await read(chatId.current, undefined, waitForJobId, signal);
+      if (!current()) return;
       if (
         bindingId &&
         !chatId.current &&
@@ -726,7 +731,7 @@ function ChatWorkspace({
         next.threads?.length
       ) {
         next = await read(next.threads[0].id);
-        if (!valid(version)) return;
+        if (!current()) return;
       }
       const control = draftControl.current;
       if (
@@ -819,10 +824,18 @@ function ChatWorkspace({
   useEffect(() => {
     for (const record of requests.ownedRecords) {
       const receipt = received[record.requestId];
+      // The initial receipt can still be queued when the bounded state read
+      // returns a completed job. Settle the very same send without another poll.
+      const observedJob =
+        job?.id === receipt?.job.id &&
+        job?.chatId === receipt?.thread.id &&
+        job?.userMessageId === receipt?.message.id
+          ? job
+          : receipt?.job;
       if (
         !receipt ||
         receipt.thread.id !== state?.thread?.id ||
-        queued(receipt.job) ||
+        queued(observedJob) ||
         draftHandoff?.requestId === record.requestId ||
         settling.current.has(record.requestId)
       )
@@ -844,6 +857,7 @@ function ChatWorkspace({
     }
   }, [
     received,
+    job,
     state?.thread?.id,
     requests.ownedRecords,
     requests.resolve,
@@ -865,24 +879,36 @@ function ChatWorkspace({
       )
     )
       return;
+    if (busy) return;
+    const controller = new AbortController();
+    let waitForJobId =
+      pendingJob && job.chatId === state.thread?.id ? job.id : undefined;
     let reading = false;
-    const timer = setInterval(
-      async () => {
-        if (reading || busyRef.current) return;
-        const version = epoch.current;
-        reading = true;
-        try {
-          await refresh(version);
-        } catch (err) {
-          if (valid(version)) setReadError(err.message);
-        } finally {
-          reading = false;
-        }
-      },
-      pendingJob || pendingSend ? 700 : 2000,
-    );
-    return () => clearInterval(timer);
+    const poll = async () => {
+      if (reading || busyRef.current) return;
+      const version = epoch.current;
+      reading = true;
+      try {
+        await refresh(version, waitForJobId, controller.signal);
+      } catch (err) {
+        waitForJobId = undefined;
+        if (!controller.signal.aborted && valid(version))
+          setReadError(err.message);
+      } finally {
+        reading = false;
+      }
+    };
+    const timer = setInterval(poll, pendingJob || pendingSend ? 700 : 2000);
+    if (waitForJobId) void poll();
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
   }, [
+    busy,
+    job?.id,
+    job?.chatId,
+    state?.thread?.id,
     pendingJob,
     pendingSend,
     state?.project?.status,
@@ -1109,6 +1135,7 @@ function ChatWorkspace({
       thread,
       messages,
       job,
+      harnessTask: null,
       hasMore: false,
       nextBeforeSequence: undefined,
       threads: [
