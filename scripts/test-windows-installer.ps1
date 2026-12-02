@@ -48,7 +48,7 @@ public class WizardControl {
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h,uint msg,IntPtr a,StringBuilder b,uint flags,uint ms,out IntPtr result);
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h,uint msg,IntPtr a,string b);
   [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h,uint msg,IntPtr a,IntPtr b);
-  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h,uint msg,IntPtr a,IntPtr b);
+  [DllImport("user32.dll",SetLastError=true)] static extern bool PostMessage(IntPtr h,uint msg,IntPtr a,IntPtr b);
   static string ClassOf(IntPtr h) {
     var name=new StringBuilder(64);
     GetClassName(h,name,name.Capacity);
@@ -83,13 +83,57 @@ public class WizardControl {
   public void SetValue(string text) { SendMessage(Handle,0xC,IntPtr.Zero,text); }
   public void Check(bool value) { SendMessage(Handle,0xF1,(IntPtr)(value?1:0),IntPtr.Zero); }
   public bool Checked() { return SendMessage(Handle,0xF0,IntPtr.Zero,IntPtr.Zero)!=IntPtr.Zero; }
-  public void Click() { PostMessage(GetParent(Handle),0x111,(IntPtr)Id,Handle); }
+  public void Click() {
+    // Off-screen dialogs may not be active for BM_CLICK. Queue the button's
+    // WM_COMMAND / BN_CLICKED notification on the owning dialog thread.
+    var parent=GetParent(Handle);
+    if(parent==IntPtr.Zero) throw new InvalidOperationException("Wizard button no longer has a dialog.");
+    if(!PostMessage(parent,0x111,(IntPtr)Id,Handle))
+      throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+  }
 }
 '@
-function Get-WizardControls($process) {
+function Get-WizardControls($process, [string]$mode) {
   $process.Refresh()
-  if ($process.HasExited) { throw "Wizard exited early ($($process.ExitCode))." }
+  if ($process.HasExited) { throw "Wizard exited before Finish during $mode (exit code $($process.ExitCode))." }
   [WizardControl]::Read($process)
+}
+function Wait-WizardExit($process, $finish, $launch, [string]$mode, [TimeSpan]$timeout) {
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  $lastState = 'Finish click queued'
+  while ($true) {
+    $remaining = $timeout.TotalMilliseconds - $clock.Elapsed.TotalMilliseconds
+    $interval = [int][Math]::Ceiling([Math]::Clamp($remaining, 0, 5000))
+    if ($process.WaitForExit($interval)) { break }
+    # Observe the result of the one click. Never send another IDOK if the
+    # installer shows a new page or a modal confirmation while exiting.
+    try {
+      $process.Refresh()
+      $controls = @([WizardControl]::Read($process))
+    } catch {
+      if ($process.HasExited) { break }
+      throw
+    }
+    $sameFinish = $controls | Where-Object { $_.Handle -eq $finish.Handle -and $_.Label -match 'Finish|完成' } | Select-Object -First 1
+    $sameLaunch = $controls | Where-Object { $_.Handle -eq $launch.Handle -and $_.CheckBox } | Select-Object -First 1
+    $state = if ($sameFinish -and $sameLaunch) {
+      "still on the same Finish page (Finish enabled=$($sameFinish.Enabled))"
+    } elseif ($controls.Count) {
+      "different dialog controls: $(($controls.Label | Where-Object { $_ }) -join ' / ')"
+    } else {
+      'no wizard controls; setup process is still running'
+    }
+    if ($state -ne $lastState) {
+      Write-Host "Wizard $mode after Finish ($([int]$clock.Elapsed.TotalSeconds)s): $state"
+      $lastState = $state
+    }
+    if ($clock.Elapsed -ge $timeout) {
+      if ($process.HasExited) { break }
+      throw "Wizard exit timed out during $mode after $($timeout.TotalSeconds)s; $lastState."
+    }
+  }
+  if ($process.ExitCode -ne 0) { throw "Wizard returned exit code $($process.ExitCode) after Finish during $mode." }
+  Write-Host "Wizard $mode exited successfully $([int]$clock.Elapsed.TotalSeconds)s after Finish."
 }
 function Test-Wizard([string]$mode, [string]$destination) {
   Write-Host "Testing $mode installation at $destination"
@@ -98,11 +142,12 @@ function Test-Wizard([string]$mode, [string]$destination) {
   $sawDirectory = $false
   $sawProgress = $false
   $lastPage = ''
-  $deadline = [datetime]::UtcNow.AddMinutes(3)
+  # The bundled Agent runtime adds thousands of files to extract and move.
+  $deadline = [datetime]::UtcNow.AddMinutes(10)
   try {
     while ([datetime]::UtcNow -lt $deadline) {
       Start-Sleep -Milliseconds 120
-      $controls = @(Get-WizardControls $process)
+      $controls = @(Get-WizardControls $process $mode)
       $next = $controls | Where-Object { $_.Id -eq 1 -and $_.ClassName -eq 'Button' } | Select-Object -First 1
       if ($controls | Where-Object ClassName -eq 'msctls_progress32') {
         if (-not $sawProgress) { Write-Host 'Reached the installation progress page.' }
@@ -137,11 +182,11 @@ function Test-Wizard([string]$mode, [string]$destination) {
         # Wait for the launch checkbox, including when a shortcut uses Explorer.
         $launch = $controls | Where-Object { $_.CheckBox -and $_.Label -match 'Run|Launch|启动|运行' } | Select-Object -First 1
         if (-not $launch) { continue }
-        Write-Host 'Reached the finish page.'
+        Write-Host "Reached the finish page during $mode."
         foreach ($control in $controls | Where-Object CheckBox) { $control.Check($false) }
         if ($launch.Checked()) { throw 'The wizard did not clear the launch checkbox.' }
         $next.Click()
-        if (-not $process.WaitForExit(10000) -or $process.ExitCode -ne 0) { throw 'Wizard failed to finish.' }
+        Wait-WizardExit $process $next $launch $mode ([TimeSpan]::FromMinutes(3))
         if ($mode -ne 'first' -and -not $chosen) { throw 'No maintenance choice appeared.' }
         if ($mode -ne 'replace' -and -not $sawDirectory) { throw 'No directory picker appeared.' }
         if (-not $sawProgress) { throw 'No native installation progress appeared.' }

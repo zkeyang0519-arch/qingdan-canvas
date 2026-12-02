@@ -20,12 +20,17 @@ on:
       - "scripts/lib/desktop-*.mjs"
       - ".github/workflows/desktop-release.yml"
   workflow_dispatch:
+    inputs:
+      existing_release_tag:
+        description: "Publish an existing stable tag using the current main branch's installer acceptance script"
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: qingdao-desktop-${{ github.ref }}
+  group: qingdao-desktop-${{ inputs.existing_release_tag && format('refs/tags/{0}', inputs.existing_release_tag) || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -34,6 +39,7 @@ jobs:
     permissions:
       contents: write
     env:
+      QINGDAO_RELEASE_TAG: ${{ inputs.existing_release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
       WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
       WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
       QINGDAO_PUBLISHER_NAME: ${{ vars.QINGDAO_PUBLISHER_NAME }}
@@ -41,26 +47,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.existing_release_tag && format('refs/tags/{0}', inputs.existing_release_tag) || github.sha }}
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
       - name: Validate public release prerequisites
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.QINGDAO_RELEASE_TAG != ''
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $package = Get-Content package.json -Raw | ConvertFrom-Json
-          if ($env:GITHUB_REF_NAME -ne "v$($package.version)") { throw "Tag must match package version." }
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:GITHUB_REF -cne 'refs/heads/main') { throw "Use the main workflow to verify an existing release." }
+          if ($env:QINGDAO_RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or $env:QINGDAO_RELEASE_TAG -cne "v$($package.version)") { throw "Tag must match package version." }
+          $tagCommit = git rev-parse "refs/tags/$($env:QINGDAO_RELEASE_TAG)^{commit}"
+          if ($LASTEXITCODE -ne 0 -or $tagCommit -ne (git rev-parse HEAD)) { throw "The installer must be built from the exact release tag." }
           git merge-base --is-ancestor HEAD origin/main
           if ($LASTEXITCODE -ne 0) { throw "Release must be built from main." }
           $hasCertificate = -not [string]::IsNullOrWhiteSpace($env:WIN_CSC_LINK)
           $hasPublisher = -not [string]::IsNullOrWhiteSpace($env:QINGDAO_PUBLISHER_NAME)
           $hasCertificatePassword = -not [string]::IsNullOrWhiteSpace($env:WIN_CSC_KEY_PASSWORD)
           # Only this stable tag is authorized to ship unsigned.
-          $signingRequested = $env:GITHUB_REF -cne 'refs/tags/v0.3.12' -or $env:QINGDAO_REQUIRE_SIGNING -eq 'true' -or $hasCertificate -or $hasPublisher -or $hasCertificatePassword
+          $signingRequested = $env:QINGDAO_RELEASE_TAG -cne 'v0.3.12' -or $env:QINGDAO_REQUIRE_SIGNING -eq 'true' -or $hasCertificate -or $hasPublisher -or $hasCertificatePassword
           if ($signingRequested -and (-not $hasCertificate -or -not $hasPublisher)) { throw "Signing was requested: configure both WIN_CSC_LINK and QINGDAO_PUBLISHER_NAME, plus WIN_CSC_KEY_PASSWORD if required by the certificate." }
           "QINGDAO_REQUIRE_SIGNING=$($signingRequested.ToString().ToLowerInvariant())" >> $env:GITHUB_ENV
           "QINGDAO_RELEASE_SIGNED=$($signingRequested.ToString().ToLowerInvariant())" >> $env:GITHUB_ENV
@@ -74,7 +84,15 @@ jobs:
         run: npm run desktop:inspect
       - name: Exercise the Windows installation wizard
         shell: pwsh
-        run: ./scripts/test-windows-installer.ps1 -Channel original -Installer (Get-ChildItem output/desktop-release/Qingdao-Setup-*.exe).FullName
+        run: |
+          $driver = './scripts/test-windows-installer.ps1'
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:QINGDAO_RELEASE_TAG) {
+            # The package and its bundled service have already been built and inspected from the tag.
+            $driver = Join-Path $env:RUNNER_TEMP 'test-windows-installer.ps1'
+            git show "$($env:GITHUB_SHA):scripts/test-windows-installer.ps1" | Set-Content -LiteralPath $driver -Encoding utf8
+            if ($LASTEXITCODE -ne 0) { throw "Cannot read the installer acceptance script from the workflow revision." }
+          }
+          & $driver -Channel original -Installer (Get-ChildItem output/desktop-release/Qingdao-Setup-*.exe).FullName
       - uses: actions/upload-artifact@v4
         with:
           name: Qingdao-Windows-x64
@@ -84,7 +102,7 @@ jobs:
             output/desktop-release/latest.yml
           if-no-files-found: error
       - name: Publish desktop update
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.QINGDAO_RELEASE_TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
@@ -100,22 +118,24 @@ jobs:
           } else {
             '此 Windows 安装包尚未进行代码签名，可能显示“未知发布者”或被设备安全策略阻止。请确认下载来自本项目 Releases；无需关闭系统安全保护。' | Set-Content -LiteralPath $notesPath -Encoding utf8
           }
-          $releaseNotes = Join-Path 'docs' "qingdao-release-$($env:GITHUB_REF_NAME.Substring(1)).md"
+          $releaseNotes = Join-Path 'docs' "qingdao-release-$($env:QINGDAO_RELEASE_TAG.Substring(1)).md"
           if (Test-Path -LiteralPath $releaseNotes) {
             "`n" | Add-Content -LiteralPath $notesPath -Encoding utf8
             Get-Content -LiteralPath $releaseNotes -Raw | Add-Content -LiteralPath $notesPath -Encoding utf8
           }
-          gh release create $env:GITHUB_REF_NAME @($artifacts.FullName) --verify-tag --generate-notes --notes-file $notesPath --title "轻岛 $env:GITHUB_REF_NAME"
+          gh release create $env:QINGDAO_RELEASE_TAG @($artifacts.FullName) --verify-tag --generate-notes --notes-file $notesPath --title "轻岛 $env:QINGDAO_RELEASE_TAG"
           if ($LASTEXITCODE -ne 0) { throw "Desktop release failed." }
 
   download-page:
     needs: windows
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && inputs.existing_release_tag != '')
     runs-on: ubuntu-latest
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.existing_release_tag && format('refs/tags/{0}', inputs.existing_release_tag) || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
