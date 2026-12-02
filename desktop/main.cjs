@@ -38,6 +38,7 @@ const {
 } = require("./window-policy.cjs");
 const {
   compactSize,
+  dockAtPoint,
   placementAtPoint,
   restorePlacement,
   fitDockBounds,
@@ -162,7 +163,11 @@ function shape() {
   );
 }
 function getPlacement() {
+  const pointer = dragSession && screen.getCursorScreenPoint();
   return {
+    targetDock: pointer
+      ? dockAtPoint(pointer, screen.getDisplayNearestPoint(pointer).workArea)
+      : null,
     ...placementState(
       islandPosition,
       window.getBounds(),

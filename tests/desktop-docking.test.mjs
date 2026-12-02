@@ -846,9 +846,10 @@ test("native releases in the middle of each region always attach to the correspo
   ]) {
     drag(f.event, "start");
     f.cursor({ x, y });
-    drag(f.event, "move");
+    assert.equal(drag(f.event, "move").targetDock, expected);
     const state = drag(f.event, "end");
     assert.equal(state.dock, expected);
+    assert.equal(state.targetDock, null);
     assert.equal(state.dragging, false);
     const bounds = f.bounds();
     if (expected === "top") assert.equal(bounds.y, 0);

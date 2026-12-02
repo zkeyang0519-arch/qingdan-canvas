@@ -39,6 +39,7 @@ export async function chatRoute(
     [
       "state",
       "history-window",
+      "annotation-source",
       "request",
       "new",
       "send",

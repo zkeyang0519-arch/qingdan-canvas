@@ -54,6 +54,28 @@
   justify-content: space-between;
   gap: 16px;
 }
+.qd-retention-job > summary > small {
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+.qd-retention-job > summary > small::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 2px 2px 8px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+.qd-retention-job[open] > summary > small::after {
+  transform: rotate(225deg);
+  margin-bottom: 0;
+}
+.qd-retention-job > summary:focus-visible {
+  outline: 2px solid #48683f;
+  outline-offset: 4px;
+}
 .qd-retention-job > summary > strong {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -61,6 +83,21 @@
 .qd-retention-job small {
   color: #64715e;
   font-size: 11px;
+}
+.qd-retention-time {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 8px 0;
+  color: #64715e;
+  font-size: 11px;
+}
+.qd-retention-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
 }
 .qd-retention-candidate {
   padding: 18px;
@@ -105,5 +142,8 @@
   .qd-retention-job > summary {
     flex-direction: column;
     gap: 5px;
+  }
+  .qd-retention-job > summary > small {
+    margin-inline-start: 0;
   }
 }

@@ -14,6 +14,7 @@ import "./jade-island.css";
 import "./twins-island.css";
 import "./glass-island.css";
 import "../app.css";
+import "../ui/interaction-feedback.css";
 const bridge = window.qingdanDesktop;
 const key = "qingdao.tauri.preview.workspace.v1";
 function initial() {

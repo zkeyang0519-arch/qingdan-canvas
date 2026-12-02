@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import Workspace from "../../src/agent/AgentWorkspace.jsx";
 import "./preview.css";
+import "../../src/ui/interaction-feedback.css";
 
 async function requestCloud(url, { method = "GET", body, signal } = {}) {
   const response = await fetch(url, {

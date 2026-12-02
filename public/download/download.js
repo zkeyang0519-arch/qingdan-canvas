@@ -18,6 +18,10 @@ for (const link of document.querySelectorAll("a[data-channel]")) {
   link.addEventListener("click", () => {
     const selected = link.dataset.channel;
     if (!["stable", "tauri-preview"].includes(selected)) return;
+    document
+      .querySelector("a[data-channel][data-selected]")
+      ?.removeAttribute("data-selected");
+    link.dataset.selected = "true";
     try {
       channel?.postMessage({
         type: "qingdao-download-selected",

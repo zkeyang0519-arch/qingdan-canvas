@@ -1,3 +1,7 @@
+import {
+  annotationPrompt,
+  type ResolvedAnnotation,
+} from "../../shared/agent/reply-annotation";
 import { check } from "../http";
 import type {
   ChatMessage,
@@ -40,7 +44,16 @@ const backgroundData = (
   memories: ChatMemory[],
   history: ChatMessage[],
   project?: ProjectContext,
+  annotations: ResolvedAnnotation[] = [],
 ) => ({
+  ...(annotations.length
+    ? {
+        replyAnnotations: annotations.map(({ source }, i) => ({
+          number: i + 1,
+          source,
+        })),
+      }
+    : {}),
   ...(project
     ? {
         project: {
@@ -55,7 +68,13 @@ const backgroundData = (
       }
     : {}),
   memories: memories.map(({ scope, key, value }) => ({ scope, key, value })),
-  recentMessages: history.map(({ role, text }) => ({ role, text })),
+  recentMessages: history.map(({ role, text, provenance }) => ({
+    role,
+    text:
+      role === "user" && provenance.annotations?.length
+        ? annotationPrompt(text, provenance.annotations)
+        : text,
+  })),
 });
 
 const encodeBackground = (data: ReturnType<typeof backgroundData>) =>
@@ -71,6 +90,7 @@ export function buildChatContext(
     bindingId: string;
     chatId: string;
     currentMessageId: string;
+    annotations?: ResolvedAnnotation[];
     project?: ProjectContext;
   },
 ) {
@@ -83,6 +103,15 @@ export function buildChatContext(
       : undefined;
   const current = store.contextMessage(bindingId, chatId, currentMessageId);
   check(current?.role === "user", "当前消息已从模型上下文排除。", 409);
+  const annotations = input.annotations || [];
+  const prompt = annotationPrompt(current.text, annotations);
+  const cost = (memories: ChatMemory[], history: ChatMessage[]) =>
+    prompt.length + dataBlock(memories, history, project, annotations).length;
+  const selectedMessages = new Set(
+    current.provenance.annotations
+      ?.filter((r) => r.kind === "message")
+      .map((r) => r.sourceId),
+  );
   const memories: ChatMemory[] = [],
     history: ChatMessage[] = [];
   check(
@@ -95,17 +124,12 @@ export function buildChatContext(
     409,
   );
   check(
-    current.text.length + dataBlock([], [], project).length <= messageBudget,
+    cost([], []) <= messageBudget,
     "项目摘要与当前输入超过上下文上限，请缩短输入或重新总结项目。",
     413,
   );
   for (const memory of store.contextMemories(bindingId, CHAT_MEMORY_LIMIT)) {
-    if (
-      current.text.length +
-        dataBlock([...memories, memory], history, project).length >
-      messageBudget
-    )
-      break;
+    if (cost([...memories, memory], history) > messageBudget) break;
     memories.push(memory);
   }
   for (const message of store.recentContextMessages(
@@ -116,32 +140,37 @@ export function buildChatContext(
   )) {
     // The current summary is already provided once in project. Its visible
     // chat copy is a publication, not an additional historical source.
-    if (message.provenance.kind === "project_summary") continue;
+    if (
+      message.provenance.kind === "project_summary" ||
+      selectedMessages.has(message.id)
+    )
+      continue;
     if (
       message.role === "assistant" &&
       !sameProjectSource(message.provenance.project, projectSource(project))
     )
       continue;
-    if (
-      current.text.length +
-        dataBlock(memories, [message, ...history], project).length >
-      messageBudget
-    )
-      break;
+    if (cost(memories, [message, ...history]) > messageBudget) break;
     history.unshift(message);
   }
   const provenance: ChatProvenance = {
-    messageIds: [...history.map(({ id }) => id), current.id],
+    messageIds: [
+      ...new Set([
+        ...selectedMessages,
+        ...history.map(({ id }) => id),
+        current.id,
+      ]),
+    ],
     memories: memories.map(({ id, revision }) => ({ id, revision })),
     ...(project ? { project: projectSource(project) } : {}),
   };
   const messages: { role: "user"; content: string }[] = [];
-  const background = backgroundData(memories, history, project);
-  if (memories.length || history.length || project)
+  const background = backgroundData(memories, history, project, annotations);
+  if (memories.length || history.length || project || annotations.length)
     messages.push({
       role: "user",
       content: encodeBackground(background),
     });
-  messages.push({ role: "user", content: current.text });
+  messages.push({ role: "user", content: prompt });
   return { messages, provenance, background };
 }

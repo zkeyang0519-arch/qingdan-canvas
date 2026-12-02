@@ -491,8 +491,9 @@ async function handle(req, res) {
       pathname,
     ) && req.method === "GET";
   const chatWrite =
-    /^\/api\/agent\/chat\/(send|new|cancel|select-model)$/.test(pathname) &&
-    req.method === "POST";
+    /^\/api\/agent\/chat\/(annotation-source|send|new|cancel|select-model)$/.test(
+      pathname,
+    ) && req.method === "POST";
   const projectRead =
     [
       "/api/agent/bindings",

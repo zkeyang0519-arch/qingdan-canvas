@@ -361,3 +361,9 @@ html.qingdan-desktop:is(
 .desktop-opening-capsule > button:hover {
   background: #ffffff14;
 }
+.dynamic-island[data-target-dock="left"] { --dock-hint-shadow: inset 3px 0 #83bd9e; }
+.dynamic-island[data-target-dock="right"] { --dock-hint-shadow: inset -3px 0 #83bd9e; }
+.dynamic-island[data-target-dock="top"] { --dock-hint-shadow: inset 0 3px #83bd9e; }
+.dynamic-island[data-target-dock] :is(.island-desktop-header, .island-twin-main) {
+  box-shadow: var(--dock-hint-shadow);
+}

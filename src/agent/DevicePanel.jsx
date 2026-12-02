@@ -223,6 +223,11 @@ function DeviceScope({
 
   return (
     <div className="agent-trial agent-device-panel">
+      {busy && !actionError && !message && (
+        <p className="agent-note" role="status">
+          正在核对设备状态…
+        </p>
+      )}
       {!embedded && (
         <div className="agent-intro">
           <h3>把这台电脑连接到轻单</h3>

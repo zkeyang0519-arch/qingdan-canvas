@@ -376,3 +376,12 @@
     padding: 12px;
   }
 }
+
+
+@media (prefers-reduced-motion: no-preference) {
+  .ddl-month-title { display: inline-block; animation: ddl-month-arrive 140ms ease-out; }
+  @keyframes ddl-month-arrive {
+    from { opacity: .55; transform: translateY(2px); }
+    to { opacity: 1; transform: none; }
+  }
+}

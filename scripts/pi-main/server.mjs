@@ -371,7 +371,19 @@ export async function openMainPi({
       return { ok: true };
     }
     if (action === "retention-activity")
-      return { busy: pi.retentionBusy(payload.memoryEpoch) };
+      return pi.retentionActivity(payload.memoryEpoch);
+    if (action === "retention-reserve")
+      return {
+        granted: pi.reserveRetentionWrite(
+          payload.token,
+          payload.memoryEpoch,
+          payload.ttlMs,
+        ),
+      };
+    if (action === "retention-release") {
+      pi.releaseRetentionWrite(payload.token);
+      return { released: true };
+    }
     if (action === "state")
       return {
         messages: payload.messages.map((message) =>

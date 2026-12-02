@@ -1,0 +1,23 @@
+/* A held control responds on the next paint without moving its hit target.
+   Canvas objects, resize handles and native window handles own their gestures. */
+:where(button:not(:disabled), summary, a[href]):focus-visible {
+  outline: 2px solid #56785e;
+  outline-offset: 2px;
+}
+:where(button:not(:disabled), summary, a[href]):not([draggable="true"]):not(
+    [data-desktop-drag]
+  ):not(.island-resize-handle):active {
+  filter: brightness(0.9);
+}
+:where(.agent-actions, .qd-memory-editor, .ops-toolbar, .ops-map-toolbar)
+  [aria-busy="true"] {
+  cursor: progress;
+}
+@media (forced-colors: active) {
+  :where(button, summary, a):focus-visible {
+    outline-color: Highlight;
+  }
+  :where(button:not(:disabled), summary, a[href]):active {
+    outline: 1px solid Highlight;
+  }
+}

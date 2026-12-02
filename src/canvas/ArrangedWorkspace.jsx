@@ -225,11 +225,13 @@ function ChecklistPane({
         event.clientY < rect.top + rect.height / 2 ? "before" : "after",
     };
   };
-  const changeOrder = (action) => {
+  const changeOrder = (action, feedback) => {
     if (orderDisabled) return;
     onExit();
     try {
+      const before = workspace.current.current;
       update(action);
+      if (feedback && workspace.current.current !== before) onToast(feedback);
     } catch (error) {
       onToast(error.message);
     }
@@ -303,7 +305,12 @@ function ChecklistPane({
     const node = [
       ...(root.current?.querySelectorAll("[data-object-id]") || []),
     ].find((el) => el.dataset.objectId === located);
-    node?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    node?.scrollIntoView?.({
+      block: "nearest",
+      behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
+        ? "auto"
+        : "smooth",
+    });
     const timer = setTimeout(() => setLocated(null), 2200);
     return () => clearTimeout(timer);
   }, [located]);
@@ -327,6 +334,38 @@ function ChecklistPane({
         data-deadline={deadline.status}
         className={`todo-row ${task.article ? "is-article" : ""} ${task.block.done ? "is-done" : ""} ${selected.includes(task.key) ? "is-selected" : ""} ${located === task.note.id ? "located" : ""} ${dragging === task.key ? "is-reordering" : ""} ${dropTarget?.key === task.key ? `drop-${dropTarget.placement}` : ""}`}
         data-reorderable={!orderDisabled && !task.block.done && !isEditing}
+        onKeyDown={(event) => {
+          if (
+            !event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            event.isComposing ||
+            orderDisabled ||
+            task.block.done ||
+            isEditing ||
+            event.target.closest("input,textarea,[contenteditable=true]")
+          )
+            return;
+          if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+          event.preventDefault();
+          const up = event.key === "ArrowUp";
+          const index = pending.findIndex((item) => item.key === task.key);
+          const neighbor = pending[index + (up ? -1 : 1)];
+          if (neighbor)
+            changeOrder(
+              (s) =>
+                movePendingPageTask(
+                  s,
+                  boardId,
+                  page.id,
+                  task.key,
+                  neighbor.key,
+                  up ? "before" : "after",
+                ),
+              up ? "待办已上移一位" : "待办已下移一位",
+            );
+        }}
         onDragStart={(e) => e.preventDefault()}
         onPointerDown={(e) => {
           if (
@@ -689,8 +728,9 @@ function ChecklistPane({
                     }
                     disabled={orderDisabled || pending.length < 2}
                     onClick={() => {
-                      changeOrder((s) =>
-                        sortPendingPageTasks(s, boardId, page.id),
+                      changeOrder(
+                        (s) => sortPendingPageTasks(s, boardId, page.id),
+                        "已按截止时间排列",
                       );
                     }}
                   >
@@ -944,6 +984,7 @@ function ChecklistPane({
 
 export default function ArrangedWorkspace({
   workspace,
+  onHistory,
   boardId,
   editing,
   onEdit,
@@ -1175,9 +1216,10 @@ export default function ArrangedWorkspace({
         workspace.current.current.objects.some(
           (object) => object.id === note.id,
         )
-      )
+      ) {
+        apiRef.current?.scrollTo(note.id);
         onToast(`已添加常用待办：${item.text}`);
-      else onToast("当前清单暂时无法添加常用待办。");
+      } else onToast("当前清单暂时无法添加常用待办。");
     });
   };
   const collect = (pageId, ids) => {
@@ -1646,7 +1688,9 @@ export default function ArrangedWorkspace({
             aria-label="排列撤销"
             title="撤销"
             disabled={!workspace.canUndo || workspace.readOnly}
-            onClick={() => navigate(workspace.undo)}
+            onClick={() =>
+              navigate(() => (onHistory ? onHistory("undo") : workspace.undo()))
+            }
           >
             <Undo2 size={16} />
           </button>
@@ -1654,7 +1698,9 @@ export default function ArrangedWorkspace({
             aria-label="排列重做"
             title="重做"
             disabled={!workspace.canRedo || workspace.readOnly}
-            onClick={() => navigate(workspace.redo)}
+            onClick={() =>
+              navigate(() => (onHistory ? onHistory("redo") : workspace.redo()))
+            }
           >
             <Redo2 size={16} />
           </button>

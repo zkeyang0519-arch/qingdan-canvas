@@ -11,6 +11,12 @@ const initial = {
 
 export function useDesktopPlacement(bridge) {
   const [placement, setPlacement] = useState(initial);
+  const [settledDock, setSettledDock] = useState(null);
+  useEffect(() => {
+    if (!settledDock) return;
+    const timer = setTimeout(() => setSettledDock(null), 320);
+    return () => clearTimeout(timer);
+  }, [settledDock]);
   const gesture = useRef(null),
     suppressed = useRef(false),
     clearClick = useRef(null);
@@ -49,7 +55,16 @@ export function useDesktopPlacement(bridge) {
           ? undefined
           : bridge.drag(action, action === "start" ? record.origin : undefined),
       )
-      .then(accept)
+      .then((value) => {
+        accept(value);
+        if (
+          action === "end" &&
+          mounted.current &&
+          !gesture.current &&
+          ["left", "top", "right"].includes(value?.dock)
+        )
+          setSettledDock(value.dock);
+      })
       .catch(() => {
         if (mounted.current)
           setPlacement((previous) => ({ ...previous, dragging: false }));
@@ -133,6 +148,7 @@ export function useDesktopPlacement(bridge) {
         if (Math.hypot(event.screenX - record.x, event.screenY - record.y) < 5)
           return;
         record.moving = true;
+        setSettledDock(null);
         record.element = record.root;
         record.root.setPointerCapture?.(event.pointerId);
         suppressed.current = true;
@@ -156,5 +172,5 @@ export function useDesktopPlacement(bridge) {
       }
     },
   };
-  return { ...placement, handlers };
+  return { ...placement, settledDock, handlers };
 }

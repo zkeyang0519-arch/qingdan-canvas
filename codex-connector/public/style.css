@@ -303,3 +303,5 @@ footer button {
     font-size: 25px;
   }
 }
+button:not(:disabled):active { filter: brightness(.9); }
+button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

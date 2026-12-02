@@ -137,6 +137,12 @@ export default function OperationsCatalog({ onClose, readOnly = false }) {
   const [soonOnly, setSoonOnly] = useState(false);
   const [form, setForm] = useState(null);
   const [formError, setFormError] = useState("");
+  const [receipt, setReceipt] = useState(null);
+  useEffect(() => {
+    if (!receipt) return;
+    const timeout = setTimeout(() => setReceipt(null), 2400);
+    return () => clearTimeout(timeout);
+  }, [receipt]);
   const [deadlineDraft, setDeadlineDraft] = useState({
     dueAt: null,
     dueStartAt: null,
@@ -154,13 +160,15 @@ export default function OperationsCatalog({ onClose, readOnly = false }) {
   const detailOpenerRef = useRef(null);
   const formOpenerRef = useRef(null);
 
-  const commit = (next) => {
+  const commit = (next, recordId, message = "已保存到本机") => {
     const saved = saveOpsState(next);
     if (!saved.ok) {
+      setReceipt(null);
       setLoadError(saved.error);
       return saved.error;
     }
     setOps(next);
+    setReceipt({ recordId, message });
     setLoadError("");
     return "";
   };
@@ -182,9 +190,19 @@ export default function OperationsCatalog({ onClose, readOnly = false }) {
         server: deleteServer,
         deployment: deleteDeployment,
       }[type];
-      if (commit(remove(ops, record.id))) return;
+      const opener = detailOpenerRef.current || document.activeElement;
+      const row = opener?.closest(".ops-record");
+      const nextRow = row?.nextElementSibling || row?.previousElementSibling;
+      const nextFocus =
+        nextRow?.querySelector(".ops-record-open") ||
+        document.querySelector(".ops-main .ops-search input");
+      if (commit(remove(ops, record.id), null, `${label}已从本机删除`)) return;
       setForm(null);
       setFormError("");
+      if (row || !hasDetail) {
+        if (hasDetail) detailOpenerRef.current = nextFocus;
+        else requestAnimationFrame(() => restoreFocus(nextFocus));
+      }
       closeDetails();
     } catch (error) {
       setLoadError(error.message);
@@ -377,7 +395,8 @@ export default function OperationsCatalog({ onClose, readOnly = false }) {
           targetId: data.targetId,
         });
       }
-      const saveError = commit(next);
+      const recordId = form.targetId ?? next[`${form.type}s`].at(-1)?.id;
+      const saveError = commit(next, recordId);
       if (saveError) {
         setFormError(saveError);
         return;
@@ -393,16 +412,17 @@ export default function OperationsCatalog({ onClose, readOnly = false }) {
   const goToView = (nextView) => {
     setView(nextView);
     closeDetails();
-    resetFilters();
+    setSoonOnly(false);
   };
   const showSoon = () => {
     goToView("servers");
+    resetFilters();
     setSoonOnly(true);
   };
   const toggleTask = (task) => {
     if (readOnly) return;
     try {
-      commit(toggleOpsTask(ops, task.id));
+      commit(toggleOpsTask(ops, task.id), task.id);
     } catch (error) {
       setLoadError(error.message);
     }
@@ -417,7 +437,10 @@ export default function OperationsCatalog({ onClose, readOnly = false }) {
       onSave={(dueAt, dueStartAt) => {
         if (readOnly) return "这台服务器当前无法编辑。";
         try {
-          return commit(updateServer(ops, server.id, { dueAt, dueStartAt }));
+          return commit(
+            updateServer(ops, server.id, { dueAt, dueStartAt }),
+            server.id,
+          );
         } catch (error) {
           return error.message;
         }
@@ -428,7 +451,7 @@ export default function OperationsCatalog({ onClose, readOnly = false }) {
   const changeServerStatus = (server, status) => {
     if (readOnly || server.status === status) return;
     try {
-      commit(updateServer(ops, server.id, { status }));
+      commit(updateServer(ops, server.id, { status }), server.id);
     } catch (error) {
       setLoadError(error.message);
     }
@@ -1137,6 +1160,9 @@ export default function OperationsCatalog({ onClose, readOnly = false }) {
             </button>
           </aside>
           <main className="ops-main">
+            <span role="status" className="ops-save-receipt">
+              {!hasDetail && receipt?.message}
+            </span>
             <button
               className="ops-close"
               aria-label="关闭运维资产"
@@ -1167,6 +1193,7 @@ export default function OperationsCatalog({ onClose, readOnly = false }) {
               />
             ) : (
               <OperationsDirectory
+                savedId={receipt?.recordId}
                 ops={ops}
                 view={view}
                 records={view === "products" ? products : servers}
@@ -1217,6 +1244,9 @@ export default function OperationsCatalog({ onClose, readOnly = false }) {
                 </button>
               </header>
               <div className="ops-drawer-content">
+                <span role="status" className="ops-save-receipt">
+                  {receipt?.message}
+                </span>
                 {loadError && (
                   <div className="ops-banner" role="alert">
                     <CircleAlert size={14} />

@@ -334,14 +334,30 @@ export default function OperationsMap({
           <section className="ops-map-stacked" aria-label="部署关系列表">
             {map.products.map((product) => (
               <article key={product.id} className="ops-map-stack-group">
-                <AssetNode type="product" record={product} onOpen={onOpen} />
+                <AssetNode
+                  type="product"
+                  record={product}
+                  onOpen={onOpen}
+                  active={isHighlighted("product", product.id)}
+                  onHighlight={highlightNode("product", product.id)}
+                />
                 {layout.byProduct.get(product.id).map((link) => (
                   <div className="ops-map-stack-link" key={link.deployment.id}>
-                    <DeploymentNode link={link} onOpen={onOpen} />
+                    <DeploymentNode
+                      link={link}
+                      onOpen={onOpen}
+                      active={isHighlighted("deployment", link.deployment.id)}
+                      onHighlight={highlightNode(
+                        "deployment",
+                        link.deployment.id,
+                      )}
+                    />
                     <AssetNode
                       type="server"
                       record={link.server}
                       onOpen={onOpen}
+                      active={isHighlighted("server", link.server.id)}
+                      onHighlight={highlightNode("server", link.server.id)}
                     />
                   </div>
                 ))}
@@ -356,12 +372,14 @@ export default function OperationsMap({
                     type="server"
                     record={server}
                     onOpen={onOpen}
+                    active={isHighlighted("server", server.id)}
+                    onHighlight={highlightNode("server", server.id)}
                   />
                 ))}
               </section>
             )}
           </section>
-          <div className="ops-map-legend">
+          <div className="ops-map-legend" role="status" aria-label="匹配的资产">
             <span>
               <Boxes size={13} /> {map.products.length} 个产品
             </span>

@@ -5,6 +5,10 @@ import { mkdtemp, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { build } from "esbuild";
+import {
+  annotationVersion,
+  filmAnnotationText,
+} from "../shared/agent/reply-annotation.ts";
 const { Miniflare, Log, LogLevel, convertV4MiniflareOptions } = createRequire(
   new URL("../node_modules/wrangler/package.json", import.meta.url),
 )("miniflare");
@@ -17,8 +21,13 @@ test(
     const root = path.resolve(".");
     await mkdir(path.join(root, ".tmp"), { recursive: true });
     const out = await mkdtemp(path.join(root, ".tmp/chat-router-test-"));
-    const script = `import app from './worker/index'; import {CanvasRoom} from './worker/room'; import {AgentChatRouter} from './worker/agent/chat-router'; import {generateChatReply} from './worker/agent/chat-model'; import {DurableObject} from 'cloudflare:workers';
+    const script = `import app from './worker/index'; import {CanvasRoom} from './worker/room'; import {FilmStore} from './worker/agent/film-store'; import {AgentChatRouter} from './worker/agent/chat-router'; import {generateChatReply} from './worker/agent/chat-model'; import {DurableObject} from 'cloudflare:workers';
  export class ModelGate extends DurableObject {calls=[]; hold=false; failCanvas=false; waiting=[]; async fetch(request){const route=new URL(request.url).pathname;
+ if(route==='/execution/tool'){
+  const {principal,input,name}=await request.json();
+  if (name!=='codex_get_run'||principal.ownerId!=='alice'||principal.bindingId!=='binding-a'||input.runId!=='ref-run') return Response.json({error:'运行不存在或无权访问'},{status:403});
+  return Response.json({run:{runId:'ref-run',terminal:true,stopConfirmed:true,output:'执行报告中两个相同词：确认，确认。'},events:[],hasMore:false,nextAfterSeq:0});
+ }
  if(route==='/fail-canvas'){this.failCanvas=true;return Response.json({ok:true});}
  if(route==='/allow-canvas'){this.failCanvas=false;return Response.json({ok:true});}
  if(route==='/canvas-failure')return Response.json({fail:this.failCanvas});
@@ -34,14 +43,23 @@ test(
  export class TestCanvasRoom extends CanvasRoom {async fetch(request){const input=await request.clone().json().catch(()=>null);if(input?.input?.action==='create'){const state=await(await this.env.MODEL_GATE.get(this.env.MODEL_GATE.idFromName('gate')).fetch('https://model/canvas-failure')).json();if(state.fail)return Response.json({error:'temporary canvas failure'},{status:503});}return super.fetch(request);}}
  export class TestAgentChat extends AgentChatRouter {
  streaming={calls:0,aborted:false,cancelled:false};
- async fetch(request){const route=new URL(request.url).pathname;if(route==='/stream-state')return Response.json({...this.streaming,running:this.running.size});if(route==='/lost-receipt'){const {messageId}=await request.json();this.ctx.storage.sql.exec("UPDATE agent_chat_task_proposals SET status='saving',receipt=NULL WHERE message_id=?",messageId);return Response.json({ok:true});}return super.fetch(request);}
+ async fetch(request){const route=new URL(request.url).pathname;
+ if(route==='/seed-annotation-film'){
+  const {messageId,chatId}=await request.json(),binding=this.authorization(messageId).principal;
+  new FilmStore(this.ctx.storage.sql,fn=>this.ctx.storage.transactionSync(fn));
+  const job={id:'ref-version',filmId:'ref-film',binding:{...binding,workspaceId:'unused'},state:'done',edit:3,input:{title:'示例短片',goal:'draft',chatId},produced:'final',refs:[]};
+  this.ctx.storage.sql.exec("INSERT INTO film_jobs(id,film,runner,state,due,token,data) VALUES(?,?,?,?,?,?,?)",job.id,job.filmId,binding.runnerId,'done',0,null,JSON.stringify(job));
+  this.ctx.storage.sql.exec("INSERT INTO film_artifacts VALUES(?,?,?)",'final',job.filmId,JSON.stringify({title:'采用稿件',text:'镜头一，黄昏的街道。'}));
+  return Response.json({ok:true});
+ }
+ if(route==='/stream-state')return Response.json({...this.streaming,running:this.running.size});if(route==='/lost-receipt'){const {messageId}=await request.json();this.ctx.storage.sql.exec("UPDATE agent_chat_task_proposals SET status='saving',receipt=NULL WHERE message_id=?",messageId);return Response.json({ok:true});}return super.fetch(request);}
  async generate(context,options){
  if(context.messages.at(-1).content.includes('流式取消'))return generateChatReply(this.env,context,async(_,init)=>{
  this.streaming.calls++;init.signal.addEventListener('abort',()=>{this.streaming.aborted=true;},{once:true});
  return new Response(new ReadableStream({start(controller){controller.enqueue(new TextEncoder().encode('data: '+JSON.stringify({choices:[{index:0,delta:{role:'assistant',content:'{"text":"先看到的回复'},finish_reason:null}]})+'\\n\\n'));},cancel:()=>{this.streaming.cancelled=true;}}),{headers:{'Content-Type':'text/event-stream'}});
  },options);
  return (await this.env.MODEL_GATE.get(this.env.MODEL_GATE.idFromName('gate')).fetch('https://model/generate',{method:'POST',body:JSON.stringify(context)})).json();}}
- export default {fetch(request,env,ctx){const url=new URL(request.url);if(url.pathname==='/fixture/chat-stream-state')return env.AGENT_CHATS.get(env.AGENT_CHATS.idFromName('alice')).fetch('https://agent.internal/stream-state');if(url.pathname==='/fixture/lost-receipt')return env.AGENT_CHATS.get(env.AGENT_CHATS.idFromName('alice')).fetch(new Request('https://agent.internal/lost-receipt',request));if(url.pathname.startsWith('/fixture/'))return env.MODEL_GATE.get(env.MODEL_GATE.idFromName('gate')).fetch(new Request('https://model/'+url.pathname.slice('/fixture/'.length),request));return app.fetch(request,env,ctx);}};`;
+ export default {fetch(request,env,ctx){const url=new URL(request.url);if(url.pathname==='/fixture/seed-annotation-film')return env.AGENT_CHATS.get(env.AGENT_CHATS.idFromName('alice')).fetch(new Request('https://agent.internal/seed-annotation-film',request));if(url.pathname==='/fixture/chat-stream-state')return env.AGENT_CHATS.get(env.AGENT_CHATS.idFromName('alice')).fetch('https://agent.internal/stream-state');if(url.pathname==='/fixture/lost-receipt')return env.AGENT_CHATS.get(env.AGENT_CHATS.idFromName('alice')).fetch(new Request('https://agent.internal/lost-receipt',request));if(url.pathname.startsWith('/fixture/'))return env.MODEL_GATE.get(env.MODEL_GATE.idFromName('gate')).fetch(new Request('https://model/'+url.pathname.slice('/fixture/'.length),request));return app.fetch(request,env,ctx);}};`;
     await build({
       stdin: { contents: script, resolveDir: root },
       bundle: true,
@@ -66,6 +84,7 @@ test(
         ROOMS: { className: "TestCanvasRoom", useSQLite: true },
         AGENT_CHATS: { className: "TestAgentChat", useSQLite: true },
         MODEL_GATE: { className: "ModelGate", useSQLite: true },
+        RUNNER_HUBS: { className: "ModelGate", useSQLite: true },
       },
       bindings: {
         APP_ENV: "test",
@@ -247,6 +266,117 @@ test(
       text: "请整理待办。",
     });
     assert.equal(duplicate.job.id, sent.job.id);
+    // A reference is resolved and authorized by the Worker. Model input carries
+    // only the designated range; old drafts and display text remain untouched.
+    const annotation = {
+      kind: "message",
+      sourceId: reply.id,
+      version: annotationVersion(reply.text),
+      start: 0,
+      end: 2,
+      note: "核对这一句",
+    };
+    const refInput = {
+      requestId: "selected-passage",
+      bindingId: "binding-a",
+      chatId: sent.thread.id,
+      text: "",
+      annotations: [annotation],
+    };
+    const annotated = await call("/api/agent/chat/send", refInput);
+    assert.equal(annotated.http, 202, JSON.stringify(annotated));
+    assert.deepEqual(annotated.message.provenance.annotations, [annotation]);
+    assert.equal(annotated.message.text, "");
+    assert.equal(
+      (await call("/api/agent/chat/send", refInput)).job.id,
+      annotated.job.id,
+    );
+    await settled(sent.thread.id);
+    const modelCalls = await (
+      await mf.dispatchFetch("https://app.test/fixture/calls")
+    ).json();
+    const modelInput = modelCalls.at(-1).messages;
+    assert.match(modelInput.at(-1).content, /核对这一句/);
+    assert.ok(
+      modelInput[0].content.includes(JSON.stringify(reply.text.slice(0, 2))),
+    );
+    const reference = {
+      bindingId: "binding-a",
+      chatId: sent.thread.id,
+      ref: annotation,
+    };
+    assert.equal(
+      (await call("/api/agent/chat/annotation-source", reference)).text,
+      reply.text,
+    );
+    assert.equal(
+      (
+        await call("/api/agent/chat/annotation-source", {
+          ...reference,
+          bindingId: "binding-b",
+        })
+      ).http,
+      404,
+    );
+    assert.equal(
+      (await call("/api/agent/chat/annotation-source", reference, "bob")).http,
+      403,
+    );
+    assert.equal(
+      (
+        await call("/api/agent/chat/annotation-source", {
+          ...reference,
+          ref: { ...annotation, version: "1-x" },
+        })
+      ).http,
+      409,
+    );
+    assert.equal(
+      (
+        await call("/api/agent/chat/send", {
+          ...refInput,
+          requestId: "annotation-overflow",
+          text: "x".repeat(12000),
+        })
+      ).http,
+      413,
+    );
+    await call("/fixture/seed-annotation-film", {
+      messageId: sent.message.id,
+      chatId: sent.thread.id,
+    });
+    const filmText = filmAnnotationText(
+      { input: { title: "示例短片", goal: "draft" }, edit: 3 },
+      { title: "采用稿件", text: "镜头一，黄昏的街道。" },
+    );
+    const runText = "执行报告中两个相同词：确认，确认。";
+    for (const [kind, sourceId, content] of [
+      ["film", "ref-version", filmText],
+      ["execution", "ref-run", runText],
+    ]) {
+      const ref = {
+        kind,
+        sourceId,
+        version: annotationVersion(content),
+        start: content.length - 3,
+        end: content.length,
+        note: "请核对",
+      };
+      assert.equal(
+        (await call("/api/agent/chat/annotation-source", { ...reference, ref }))
+          .text,
+        content,
+      );
+      assert.ok(
+        (
+          await call("/api/agent/chat/annotation-source", {
+            ...reference,
+            ref,
+            bindingId: "binding-b",
+          })
+        ).http >= 400,
+      );
+    }
     const tasks = reply.tasks.map((task, i) => ({
       ...task,
       text: i ? "第二条建议" : "用户编辑后的第一条",

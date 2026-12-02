@@ -5,6 +5,43 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+test("later turns remember preceding user annotations without rehydrating the quoted source", async (t) => {
+  const f = await fixture(t);
+  const first = f.store.beginMessage({
+    requestId: "first-note",
+    bindingId: "p",
+    text: "",
+    annotations: [
+      {
+        kind: "execution",
+        sourceId: "run",
+        version: "3-x",
+        start: 0,
+        end: 3,
+        note: "沿用系统时区",
+      },
+      {
+        kind: "execution",
+        sourceId: "run",
+        version: "3-x",
+        start: 1,
+        end: 3,
+        note: "改为晚上八点",
+      },
+    ],
+  });
+  f.finish(first, "已记下本轮修改。");
+  const next = f.begin("p", "按第二条修改", first.thread.id);
+  const history = f.context(next).background.recentMessages;
+  assert.deepEqual(
+    history.find((r) => r.role === "user"),
+    {
+      role: "user",
+      text: "我对引用内容的批注：\n[1] 沿用系统时区\n[2] 改为晚上八点",
+    },
+  );
+  assert.ok(!JSON.stringify(history).includes("3-x"));
+});
 const projectSummary = (overrides = {}) => ({
   bindingId: "p",
   bindingRevision: 1,

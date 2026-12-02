@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "./ui/button.jsx";
 import { Input } from "./ui/input.jsx";
@@ -23,6 +23,16 @@ export default function MemoryPanel({
   const scope = fixedScope || selectedScope;
   const [editor, setEditor] = useState(null);
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const submitting = useRef(false);
+  const [receipt, setReceipt] = useState(null);
+  useEffect(() => {
+    if (!receipt) return;
+    const timeout = setTimeout(() => setReceipt(null), 2400);
+    return () => clearTimeout(timeout);
+  }, [receipt]);
+  const savedHere =
+    receipt?.scope === scope && receipt?.bindingId === bindingId;
   const rows = memories.filter(
     (m) =>
       m.scope === scope && (scope === "personal" || m.bindingId === bindingId),
@@ -30,7 +40,10 @@ export default function MemoryPanel({
   async function submit() {
     const key = editor.key.trim(),
       value = editor.value.trim();
-    if (!key || !value) return;
+    if (!key || !value || busy || submitting.current) return;
+    submitting.current = true;
+    setSaving(true);
+    setReceipt(null);
     setError("");
     try {
       if (
@@ -44,15 +57,20 @@ export default function MemoryPanel({
           key,
           value,
         })
-      )
+      ) {
+        setReceipt({ scope, key, bindingId });
         setEditor(null);
+      }
     } catch (cause) {
       setError(cause.message);
+    } finally {
+      submitting.current = false;
+      setSaving(false);
     }
   }
   function form() {
     return (
-      <div className="qd-memory-editor">
+      <div className="qd-memory-editor" aria-busy={saving}>
         <label>
           名称
           <Input
@@ -60,7 +78,7 @@ export default function MemoryPanel({
             aria-label="记忆名称"
             value={editor.key}
             maxLength={100}
-            disabled={busy}
+            disabled={busy || saving}
             onChange={(e) => setEditor({ ...editor, key: e.target.value })}
           />
         </label>
@@ -71,7 +89,7 @@ export default function MemoryPanel({
             value={editor.value}
             rows={3}
             maxLength={1000}
-            disabled={busy}
+            disabled={busy || saving}
             onChange={(e) => setEditor({ ...editor, value: e.target.value })}
           />
         </label>
@@ -83,16 +101,18 @@ export default function MemoryPanel({
         <div className="agent-actions">
           <Button
             variant="ghost"
-            disabled={busy}
+            disabled={busy || saving}
             onClick={() => setEditor(null)}
           >
             取消编辑记忆
           </Button>
           <Button
-            disabled={busy || !editor.key.trim() || !editor.value.trim()}
+            disabled={
+              busy || saving || !editor.key.trim() || !editor.value.trim()
+            }
             onClick={submit}
           >
-            保存记忆
+            {saving ? "正在保存…" : "保存记忆"}
           </Button>
         </div>
       </div>
@@ -151,6 +171,13 @@ export default function MemoryPanel({
         </div>
       )}
       {editor && !editor.id && <div className="qd-memory-new">{form()}</div>}
+      <span className="qd-memory-receipt" role="status">
+        {!busy &&
+          !editor &&
+          savedHere &&
+          rows.some((row) => row.key === receipt.key) &&
+          `已保存到${memoryScopeName[scope]} · ${receipt.key}`}
+      </span>
       {!editor && !rows.length && (
         <p className="agent-memory-empty">
           {fixedScope
@@ -160,7 +187,11 @@ export default function MemoryPanel({
       )}
       <ul className="agent-memory-list">
         {rows.map((memory) => (
-          <li key={memory.id} className="qd-memory-row">
+          <li
+            key={memory.id}
+            className="qd-memory-row"
+            data-saved={(savedHere && receipt.key === memory.key) || undefined}
+          >
             {editor?.id === memory.id ? (
               form()
             ) : (

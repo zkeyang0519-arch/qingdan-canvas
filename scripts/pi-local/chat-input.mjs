@@ -10,7 +10,14 @@ export function chatInput(text, background) {
     key,
     value,
   }));
-  const result = { text, history, memories };
+  const result = {
+    text,
+    history,
+    memories,
+    ...(background.replyAnnotations?.length
+      ? { replyAnnotations: background.replyAnnotations }
+      : {}),
+  };
   const project = background.project;
   if (project?.summary && project.sourceRunId !== "pi-local") {
     const summary = {
@@ -41,6 +48,8 @@ export function conversationText(input, references) {
   const background = {};
   if (input.memories.length) background.memories = input.memories;
   if (input.summary) background.summary = input.summary;
+  if (input.replyAnnotations?.length)
+    background.replyAnnotations = input.replyAnnotations;
   if (references.length) background.references = references;
   const messages = [];
   if (Object.keys(background).length) {

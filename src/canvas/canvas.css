@@ -3201,3 +3201,19 @@ button.todo-circle:hover:not(:disabled) {
   cursor: grab;
   touch-action: none;
 }
+
+.share-feedback {
+  color: #385d46;
+  font-size: 13px;
+  margin: 0;
+}
+.share-feedback:not(:empty) { margin-block: 6px; }
+@media (prefers-reduced-motion: no-preference) {
+  .canvas-object.located, .collection-member.located, .todo-row.located {
+    animation: object-locate-outline 240ms ease-out;
+  }
+  @keyframes object-locate-outline {
+    from { outline: 3px solid #48724f; outline-offset: 8px; }
+    to { outline: 2px solid #779974; outline-offset: 3px; }
+  }
+}

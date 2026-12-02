@@ -265,6 +265,30 @@ test(
         .status,
       403,
     );
+    async function retentionPermit(action, token) {
+      const response = await fetch(bridge.url + "/retention-" + action, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + bridge.secret,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          accountId: "alice",
+          token,
+          memoryEpoch: 0,
+          ttlMs: 15000,
+        }),
+      });
+      assert.equal(response.status, 200);
+      return response.json();
+    }
+    assert.equal((await retentionPermit("reserve", "first")).granted, true);
+    assert.equal((await retentionPermit("reserve", "second")).granted, false);
+    await retentionPermit("release", "second");
+    assert.equal((await retentionPermit("reserve", "second")).granted, false);
+    await retentionPermit("release", "first");
+    assert.equal((await retentionPermit("reserve", "second")).granted, true);
+    await retentionPermit("release", "second");
     await build({
       stdin: {
         resolveDir: workspace,

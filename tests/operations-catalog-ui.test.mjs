@@ -167,6 +167,15 @@ test("地图按同一条部署关系组合关键词和环境，并保留未关�
   );
   assert.equal(mapButton("打开产品：轻单"), null);
   assert.match(document.body.textContent, /没有匹配的资产/);
+  await clickButton("服务器台账");
+  assert.equal(
+    document.querySelector('select[aria-label="筛选环境"]').value,
+    "staging",
+  );
+  assert.equal(
+    document.querySelector('input[aria-label="搜索服务器"]').value,
+    "api.example.test",
+  );
 });
 
 test("从部署节点修改角色后保留关系待办，删除关系后移除它的待办", async (t) => {
@@ -263,6 +272,11 @@ test("部署编辑写入失败时保留草稿，恢复后可以重试", async (t
   );
   write.mock.restore();
   await submit();
+  assert.match(
+    document.querySelector(".ops-detail-drawer .ops-save-receipt")
+      ?.textContent || "",
+    /已保存到本机/,
+  );
   assert.equal(document.querySelector(".ops-modal"), null);
   assert.equal(loadOpsState().state.deployments[0].role, "网关");
 });

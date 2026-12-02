@@ -246,6 +246,7 @@ export default function OpeningCover({
         type="button"
         onClick={failed ? onRetry : onEnter}
         disabled={entering || preparing}
+        aria-busy={preparing || entering}
         aria-label={
           preparing ? label : failed ? "重新准备轻单" : "打开我的空间，进入轻单"
         }

@@ -36,7 +36,20 @@ import TaskProgress from "./TaskProgress.jsx";
 import { taskPlanInput } from "../../shared/agent/task-plan-input.mjs";
 import { waaoMcpId } from "../../shared/agent/waao-endpoint.mjs";
 import ChatMarkdown from "./ChatMarkdown.jsx";
-import AnswerActions, { appendQuotedReply } from "./AnswerActions.jsx";
+import AnswerActions from "./AnswerActions.jsx";
+import {
+  AnnotationBody,
+  AnnotationPreview,
+  ReferenceChips,
+  ReplyAnnotationContext,
+  annotationWire,
+  sourceKey,
+  validAnnotationDraft,
+} from "./ReplyAnnotations.jsx";
+import {
+  annotationLimit,
+  annotationsFit,
+} from "../../shared/agent/reply-annotation";
 import ElapsedTime from "./ElapsedTime.jsx";
 import ProjectConversation, {
   ConversationMessages,
@@ -222,6 +235,7 @@ function ChatMessage({
   openChecklist,
   embedded,
   onQuote,
+  onReference,
   onFilm,
   onFilmReference,
   onOpenMcp,
@@ -231,7 +245,10 @@ function ChatMessage({
     /\[轻单制作 ([a-zA-Z0-9_-]{1,100})\/([a-zA-Z0-9_-]{1,100})\]/,
   );
   return (
-    <li className={`agent-chat-message agent-chat-${message.role}`}>
+    <li
+      data-message-id={message.id}
+      className={`agent-chat-message agent-chat-${message.role}`}
+    >
       <strong className="agent-message-author">
         {message.role === "user"
           ? "你"
@@ -250,10 +267,29 @@ function ChatMessage({
           diagnostic={message.previousAttempt.diagnostic}
         />
       )}
-      <ChatMarkdown
-        text={message.text}
-        assistant={message.role === "assistant"}
-      />
+      {message.role === "assistant" &&
+      !message.invalidated &&
+      message.provenance?.kind !== "cancelled_reply" ? (
+        <AnnotationBody
+          text={message.text}
+          source={{ kind: "message", sourceId: message.id }}
+        >
+          <ChatMarkdown text={message.text} assistant />
+        </AnnotationBody>
+      ) : (
+        <ChatMarkdown
+          text={message.text}
+          assistant={message.role === "assistant"}
+        />
+      )}
+      {message.role === "user" && (
+        <ReferenceChips
+          items={message.provenance?.annotations}
+          sent
+          onOpen={onReference}
+        />
+      )}
+
       {message.role === "assistant" &&
         !message.invalidated &&
         message.historySources?.length > 0 && (
@@ -281,6 +317,12 @@ function ChatMessage({
         <div className="agent-reply-footer">
           <AnswerActions
             text={message.text}
+            source={
+              !message.invalidated &&
+              message.provenance?.kind !== "cancelled_reply"
+                ? { kind: "message", sourceId: message.id }
+                : null
+            }
             onQuote={onQuote}
             onFilm={onFilm}
             disabled={busy}
@@ -468,6 +510,152 @@ function ChatWorkspace({
   const draft = state?.thread ? chatDraft : newDraft;
   const setDraft = state?.thread ? setChatDraft : setNewDraft;
   const draftStorage = state?.thread ? chatDraftStorage : newDraftStorage;
+  const [newAnnotations, setNewAnnotations, newAnnotationStorage] =
+    useWorkspaceDraft(draftKey(null) + ":annotations", [], true, {
+      validate: validAnnotationDraft,
+    });
+  const [chatAnnotations, setChatAnnotations, chatAnnotationStorage] =
+    useWorkspaceDraft(
+      draftKey(state?.thread?.id) + ":annotations",
+      [],
+      !!state?.thread?.id,
+      { validate: validAnnotationDraft },
+    );
+  const annotations = state?.thread ? chatAnnotations : newAnnotations;
+  const setAnnotations = state?.thread ? setChatAnnotations : setNewAnnotations;
+  const [editing, setEditing] = useState(null),
+    [located, setLocated] = useState(null),
+    [referenceView, setReferenceView] = useState(null);
+  const referenceOpener = useRef(null),
+    referenceRead = useRef(0),
+    surface = useRef(null);
+  const referenceScope = draftKey(state?.thread?.id);
+  const [annotationHandoff, setAnnotationHandoff] = useState(null);
+  useEffect(() => {
+    setEditing(null);
+    setLocated(null);
+    setReferenceView(null);
+    referenceRead.current++;
+    return () => {
+      referenceRead.current++;
+    };
+  }, [referenceScope]);
+  useEffect(() => {
+    if (!located) return;
+    const t = setTimeout(() => setLocated(null), 1800);
+    return () => clearTimeout(t);
+  }, [located]);
+  function closeEditor() {
+    setEditing(null);
+    setReferenceView(null);
+    referenceRead.current++;
+    const opener = referenceOpener.current;
+    if (opener?.isConnected) opener.focus();
+    else composerInput.current?.focus();
+  }
+  function addAnnotation(ref) {
+    if (!bindingId) return;
+    if (annotations.length >= annotationLimit) {
+      setNotice("一条消息最多附 6 条批注，请先移除一条。");
+      return;
+    }
+    if (!annotationsFit(draft, [...annotations, ref])) {
+      setNotice("引用与追问超过 12000 字，请选择更短的一段。");
+      return;
+    }
+    referenceRead.current++;
+    referenceOpener.current = document.activeElement;
+    setReferenceView(null);
+    setLocated(null);
+    setNotice("");
+    setAnnotations([...annotations, ref]);
+    setEditing(ref.id);
+    if (ref.kind === "film")
+      void inspectReference(ref, referenceOpener.current, true);
+  }
+  async function inspectReference(ref, opener, edit = false) {
+    referenceOpener.current = opener;
+    const serial = ++referenceRead.current;
+    setEditing(edit ? ref.id : null);
+    setLocated(null);
+    const host = Array.from(
+      surface.current?.querySelectorAll("[data-reply-source]") || [],
+    ).find((el) => el.dataset.replySource === sourceKey(ref));
+    setReferenceView({ ref, loading: true });
+    try {
+      const result = await call(chatApi + "/annotation-source", {
+        method: "POST",
+        body: {
+          bindingId,
+          bindingRevision: binding.revision,
+          ...(state?.thread?.id ? { chatId: state.thread.id } : {}),
+          ref: annotationWire(ref),
+        },
+      });
+      if (serial !== referenceRead.current) return;
+      if (typeof result.text !== "string") throw Error("来源已不可用。");
+      if (host?.isConnected) {
+        setReferenceView(null);
+        setLocated({ key: sourceKey(ref), ref });
+      } else
+        setReferenceView({ ref, text: result.text, filmId: result.filmId });
+    } catch (e) {
+      if (serial === referenceRead.current) {
+        setEditing(null);
+        setReferenceView({ ref, error: e.message || "来源已不可用。" });
+      }
+    }
+  }
+  useEffect(() => {
+    if (!referenceView?.text) return;
+    const ref = referenceView.ref,
+      serial = referenceRead.current;
+    let alive = true,
+      checking = false;
+    const verify = async () => {
+      if (checking || document.hidden) return;
+      checking = true;
+      try {
+        await call(chatApi + "/annotation-source", {
+          method: "POST",
+          body: {
+            bindingId,
+            bindingRevision: binding.revision,
+            ...(state?.thread?.id ? { chatId: state.thread.id } : {}),
+            ref: annotationWire(ref),
+          },
+        });
+      } catch (e) {
+        if (alive && serial === referenceRead.current) {
+          setEditing(null);
+          setReferenceView({ ref, error: e.message || "来源已不可用。" });
+        }
+      } finally {
+        checking = false;
+      }
+    };
+    const timer = setInterval(verify, 30000);
+    window.addEventListener("focus", verify);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      window.removeEventListener("focus", verify);
+    };
+  }, [referenceView, referenceScope, call]);
+  const referenceContext = {
+    active: !!bindingId,
+    items: annotations,
+    editing,
+    located,
+    add: addAnnotation,
+    report: (message) => setNotice(message),
+    closeEditor,
+    update: (id, note) =>
+      setAnnotations((all) =>
+        all.map((r) => (r.id === id ? { ...r, note } : r)),
+      ),
+  };
+  const hasInput = !!draft.trim() || annotations.some((r) => r.note.trim());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [readError, setReadError] = useState("");
@@ -516,17 +704,13 @@ function ChatWorkspace({
     setDraft,
     newDraft,
     setNewDraft,
+    bindingScope: draftKey(null),
+    annotations,
+    newAnnotations,
+    setAnnotations,
+    setNewAnnotations,
   };
   const settling = useRef(new Set());
-  function quoteReply(text) {
-    const next = appendQuotedReply(draft, text);
-    if (next === null) {
-      setNotice("引用后会超过消息长度限制，请选择较短的一段文字再引用。");
-      return;
-    }
-    setDraft(next);
-    composerInput.current?.focus();
-  }
   const memoryRead = useRef(0);
   const valid = useCallback(
     (version) => mounted.current && epoch.current === version,
@@ -642,6 +826,26 @@ function ChatWorkspace({
       submittedHistory.current = null;
     }
     const control = draftControl.current;
+    const submitted = record.request.body.annotations;
+    const isNew = !record.request.body.chatId;
+    if (isNew || control.chatId === record.request.body.chatId) {
+      const selected = isNew ? control.newAnnotations : control.annotations;
+      const remaining = selected.filter(
+        (r) =>
+          !submitted?.some(
+            (s) =>
+              JSON.stringify(annotationWire(r)) ===
+              JSON.stringify(annotationWire(s)),
+          ),
+      );
+      if (remaining.length !== selected.length)
+        (isNew ? control.setNewAnnotations : control.setAnnotations)(remaining);
+      if (isNew && remaining.length && receipt)
+        setAnnotationHandoff({
+          bindingScope: control.bindingScope,
+          chatId: receipt.thread.id,
+        });
+    }
     if (!record.request.body.chatId) {
       if (control.newDraft.trim() === record.request.body.text)
         control.setNewDraft("");
@@ -657,6 +861,37 @@ function ChatWorkspace({
         current.trim() === record.request.body.text ? "" : current,
       );
   }, []);
+  useEffect(() => {
+    if (
+      !annotationHandoff ||
+      annotationHandoff.bindingScope !== draftKey(null) ||
+      annotationHandoff.chatId !== state?.thread?.id ||
+      !newAnnotations.length
+    )
+      return;
+    const fresh = newAnnotations.filter(
+      (r) => !chatAnnotations.some((c) => c.id === r.id),
+    );
+    if (
+      fresh.length &&
+      chatAnnotations.length + fresh.length <= annotationLimit
+    ) {
+      setChatAnnotations([...chatAnnotations, ...fresh]);
+      return;
+    }
+    if (!fresh.length && chatAnnotationStorage.durable) {
+      setNewAnnotations([]);
+      setAnnotationHandoff(null);
+    }
+  }, [
+    annotationHandoff,
+    state?.thread?.id,
+    newAnnotations,
+    chatAnnotations,
+    chatAnnotationStorage.durable,
+    setChatAnnotations,
+    setNewAnnotations,
+  ]);
   useEffect(() => {
     if (
       !draftHandoff ||
@@ -844,11 +1079,18 @@ function ChatWorkspace({
       const sourceStorage = record.request.body.chatId
         ? draftStorage
         : newDraftStorage;
-      if (sourceDraft.trim() === record.request.body.text) {
+      if (sourceDraft && sourceDraft.trim() === record.request.body.text) {
         clearOriginalDraft(record, receipt);
         continue;
       }
-      if (!sourceStorage.durable) continue;
+      const annotationStorage = record.request.body.chatId
+        ? chatAnnotationStorage
+        : newAnnotationStorage;
+      if (
+        !sourceStorage.durable ||
+        (record.request.body.annotations?.length && !annotationStorage.durable)
+      )
+        continue;
       settling.current.add(record.requestId);
       // A failed model job still acknowledges the accepted send request.
       void requests.resolve(record.requestId, "acknowledged").catch(() => {
@@ -867,6 +1109,8 @@ function ChatWorkspace({
     draftStorage.durable,
     newDraft,
     newDraftStorage.durable,
+    newAnnotationStorage.durable,
+    chatAnnotationStorage.durable,
   ]);
   useEffect(() => {
     if (
@@ -932,8 +1176,17 @@ function ChatWorkspace({
       // as a new draft. Otherwise the two writes can hide an unfinished cleanup.
       const previous = state.messages.findLast(
         (message) => message.role === "user",
-      )?.text;
-      if (previous) setDraft((current) => current || previous);
+      );
+      if (previous?.text) setDraft((current) => current || previous.text);
+      if (previous?.provenance?.annotations?.length)
+        setAnnotations((current) =>
+          current.length
+            ? current
+            : previous.provenance.annotations.map((r) => ({
+                ...r,
+                id: r.anchorId || crypto.randomUUID(),
+              })),
+        );
     }
   }, [job, state, pendingSend]);
 
@@ -1050,8 +1303,8 @@ function ChatWorkspace({
     }).catch(async (err) => {
       if (
         record.request.path !== chatApi + "/send" ||
-        !body.historyScope ||
-        ![400, 403, 404, 409].includes(err.status) ||
+        (!body.historyScope && !body.annotations?.length) ||
+        ![400, 403, 404, 409, 413].includes(err.status) ||
         !valid(version)
       )
         throw err;
@@ -1074,8 +1327,10 @@ function ChatWorkspace({
         return receipt;
       if (receipt?.found === false) {
         await store.resolve(record.requestId, "rejected");
-        submittedHistory.current = null;
-        setHistorySelection([]);
+        if (body.historyScope) {
+          submittedHistory.current = null;
+          setHistorySelection([]);
+        }
       }
       throw err;
     });
@@ -1176,8 +1431,14 @@ function ChatWorkspace({
   }
   function submitChat(modelProfileId, retryJob, submittedText, taskReply) {
     const text = (submittedText ?? draft).trim();
+    const refs =
+      !retryJob && !taskReply && submittedText === undefined ? annotations : [];
+    if (!annotationsFit(text, refs)) {
+      setNotice("引用与追问超过 12000 字，请缩短选段或移除引用。");
+      return;
+    }
     if (
-      (!retryJob && !text) ||
+      (!retryJob && !text && !refs.some((r) => r.note.trim())) ||
       !bindingId ||
       pendingSend ||
       pendingJob ||
@@ -1196,6 +1457,7 @@ function ChatWorkspace({
           ...(modelProfileId ? { modelProfileId } : {}),
           ...(retryJob ? { retryOf: retryJob.id } : { text }),
           ...(taskReply ? { taskReply } : {}),
+          ...(refs.length ? { annotations: refs.map(annotationWire) } : {}),
           ...(!retryJob &&
             !taskReply &&
             !submittedText &&
@@ -1557,7 +1819,7 @@ function ChatWorkspace({
     !!state?.harnessTask?.answerPending;
   const showStop =
     processActive ||
-    (!draft.trim() &&
+    (!hasInput &&
       state?.harnessTask &&
       !["completed", "cancelled"].includes(state.harnessTask.status));
   const stopping = !!executionState?.stopping;
@@ -1776,7 +2038,16 @@ function ChatWorkspace({
     state?.thread?.id,
   ]);
   return (
-    <>
+    <ReplyAnnotationContext.Provider value={referenceContext}>
+      <AnnotationPreview
+        view={referenceView}
+        ctx={referenceContext}
+        onClose={closeEditor}
+        onFilm={(id, job) => {
+          closeEditor();
+          openFilm({ id, job });
+        }}
+      />
       <ChatSurface
         {...(workspaceView
           ? {
@@ -1808,6 +2079,7 @@ function ChatWorkspace({
           </div>
         )}
         <section
+          ref={surface}
           className={`agent-device-card${embedded ? " agent-chat-conversation" : ""}`}
           aria-label="项目聊天"
         >
@@ -1890,6 +2162,8 @@ function ChatWorkspace({
           )}
           {[
             draftStorage.warning,
+            newAnnotationStorage.warning,
+            chatAnnotationStorage.warning,
             newDraftStorage.warning,
             requests.warning,
             personalRequests.warning,
@@ -1932,12 +2206,17 @@ function ChatWorkspace({
               ) : null}
             </div>
           )}
-          {(!draftStorage.durable || !newDraftStorage.durable) && (
+          {(!draftStorage.durable ||
+            !newDraftStorage.durable ||
+            !newAnnotationStorage.durable ||
+            (state?.thread && !chatAnnotationStorage.durable)) && (
             <button
               disabled={busy}
               onClick={() => {
                 if (state?.thread) setChatDraft(chatDraft);
                 setNewDraft(newDraft);
+                if (state?.thread) setChatAnnotations(chatAnnotations);
+                setNewAnnotations(newAnnotations);
               }}
             >
               重试保存草稿
@@ -2043,14 +2322,15 @@ function ChatWorkspace({
                   job,
                 }}
                 onExecutionChange={setExecutionState}
-                onQuote={quoteReply}
+                onQuote={addAnnotation}
                 renderMessage={(message) => (
                   <ChatMessage
                     accountScope={accountScope}
                     call={call}
                     onHistoryUnavailable={onHistoryUnavailable}
                     key={message.id}
-                    onQuote={quoteReply}
+                    onQuote={addAnnotation}
+                    onReference={inspectReference}
                     onOpenMcp={(id) => setMcpOpen(id || true)}
                     onFilm={(text) =>
                       openFilm({ text, messageId: message.id, create: true })
@@ -2087,7 +2367,8 @@ function ChatWorkspace({
                     call={call}
                     onHistoryUnavailable={onHistoryUnavailable}
                     key={message.id}
-                    onQuote={quoteReply}
+                    onQuote={addAnnotation}
+                    onReference={inspectReference}
                     onOpenMcp={(id) => setMcpOpen(id || true)}
                     onFilm={
                       embedded
@@ -2208,6 +2489,7 @@ function ChatWorkspace({
             />
           )}
           <RetentionPanel
+            onOpenChat={() => onNavigate?.("chat")}
             data={retentionData}
             taskId={state?.harnessTask?.id}
             taskIds={
@@ -2269,6 +2551,15 @@ function ChatWorkspace({
                 )}
               </div>
             )}
+            <ReferenceChips
+              items={annotations}
+              onOpen={inspectReference}
+              onEdit={(r, el) => inspectReference(r, el, true)}
+              onRemove={(id) => {
+                setAnnotations((all) => all.filter((r) => r.id !== id));
+                if (editing === id) closeEditor();
+              }}
+            />
             <label>
               发消息
               <textarea
@@ -2316,7 +2607,7 @@ function ChatWorkspace({
                     !modelReady ||
                     pendingJob ||
                     pendingSend ||
-                    !draft.trim()
+                    !hasInput
               }
               onClick={showStop ? stopReply : send}
               aria-label={
@@ -2378,6 +2669,7 @@ function ChatWorkspace({
               {memoryFor(
                 "personal",
                 <RetentionPanel
+                  onOpenChat={() => onNavigate?.("chat")}
                   preferences
                   data={retentionData}
                   busy={busy}
@@ -2448,9 +2740,9 @@ function ChatWorkspace({
             memories={state?.memories || []}
             saveStyle={changeMemory}
             execution={execution}
-            onQuote={(text) => {
+            onQuote={(ref) => {
               onNavigate?.("chat");
-              quoteReply(text);
+              addAnnotation(ref);
               if (!workspaceView) setFilmOpen(null);
             }}
             onClose={() => {
@@ -2515,7 +2807,7 @@ function ChatWorkspace({
             {summary}
           </WorkspaceDrawer>
         ))}
-    </>
+    </ReplyAnnotationContext.Provider>
   );
 }
 

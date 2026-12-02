@@ -6,7 +6,7 @@ import "./retention.css";
 const statusText = {
   queued: "等待整理",
   reviewing: "正在整理",
-  awaiting_commit: "等待当前任务结束后保存",
+  awaiting_commit: "建议已整理，等待安全保存",
   retained: "已沉淀",
   suggested: "有待查看的建议",
   skipped: "没有新增内容",
@@ -19,6 +19,7 @@ function Candidate({ item, job, index, busy, onAction }) {
     value: item.value,
   });
   const suggested = ["suggested", "conflict"].includes(item.status);
+  const waiting = job.status === "awaiting_commit";
   return (
     <section className="qd-retention-candidate">
       <small>
@@ -105,6 +106,7 @@ function Candidate({ item, job, index, busy, onAction }) {
             <Button
               disabled={
                 busy ||
+                waiting ||
                 !draft.key.trim() ||
                 !draft.value.trim() ||
                 item.status === "conflict"
@@ -145,8 +147,27 @@ export default function RetentionPanel({
   taskId,
   taskIds = [],
   sourceJobId,
+  onOpenChat,
 }) {
   const [open, setOpen] = useState(false);
+  const [missingSource, setMissingSource] = useState(null);
+  function showSource(job) {
+    const messages = document.querySelectorAll("[data-message-id]");
+    const source = Array.from(messages).find(
+      (message) => message.dataset.messageId === job.sourceMessageId,
+    );
+    if (!source) {
+      setMissingSource(job.id);
+      return;
+    }
+    setOpen(false);
+    onOpenChat?.();
+    requestAnimationFrame(() => {
+      source.tabIndex = -1;
+      source.focus({ preventScroll: true });
+      source.scrollIntoView({ block: "center" });
+    });
+  }
   const jobs = data?.jobs || [];
   const current = jobs.find(
     (job) =>
@@ -160,11 +181,7 @@ export default function RetentionPanel({
     current?.candidates.filter((c) =>
       ["suggested", "conflict"].includes(c.status),
     ).length || 0;
-  const visible =
-    current &&
-    (saved ||
-      suggestions ||
-      ["queued", "reviewing", "awaiting_commit"].includes(current.status));
+  const visible = !!current;
   if (!preferences && !visible && !open) return null;
   const mode = data?.settings?.mode || "auto";
   return (
@@ -210,11 +227,13 @@ export default function RetentionPanel({
       ) : (
         <div className="qd-retention-receipt" role="status">
           <span>
-            {saved
-              ? `已沉淀 ${saved} 条内容`
-              : suggestions
-                ? `${suggestions} 条习惯或方法建议`
-                : statusText[current.status]}
+            {current.status === "awaiting_commit"
+              ? statusText.awaiting_commit
+              : saved
+                ? `已沉淀 ${saved} 条内容`
+                : suggestions
+                  ? `${suggestions} 条习惯或方法建议`
+                  : statusText[current.status]}
           </span>
           <button className="qd-retention-link" onClick={() => setOpen(true)}>
             查看沉淀 →
@@ -224,7 +243,7 @@ export default function RetentionPanel({
       {open && (
         <WorkspaceDrawer
           title="任务后沉淀"
-          description="保留适用条件与来源，可编辑、忽略或撤销。"
+          description="已完成的任务会自动整理。展开记录可查看进度、来源和建议。"
           onClose={() => setOpen(false)}
         >
           {error && (
@@ -245,12 +264,69 @@ export default function RetentionPanel({
                 <strong>{job.goal}</strong>
                 <small>{statusText[job.status]}</small>
               </summary>
+              <p className="qd-retention-time">
+                {job.createdAt && (
+                  <time dateTime={job.createdAt}>
+                    {new Date(job.createdAt).toLocaleString()}
+                  </time>
+                )}
+                {job.sourceMessageId && (
+                  <button
+                    className="qd-retention-link"
+                    onClick={() => showSource(job)}
+                  >
+                    查看原任务
+                  </button>
+                )}
+              </p>
+              {missingSource === job.id && (
+                <p className="agent-note" role="status">
+                  当前没有加载这条原消息，可在聊天历史中查看。
+                </p>
+              )}
+              {["queued", "reviewing", "awaiting_commit", "skipped"].includes(
+                job.status,
+              ) && (
+                <p className="agent-note" role="status">
+                  {job.waitReason ||
+                    {
+                      queued: "任务已入队，后台会在空闲时提取建议。",
+                      reviewing: "正在从原任务提取可复用的信息。",
+                      awaiting_commit: "已保留提取结果，正在核对是否可以保存。",
+                      skipped: "本次没有新增记忆。",
+                    }[job.status]}
+                </p>
+              )}
+              {["queued", "awaiting_commit"].includes(job.status) && (
+                <div className="qd-retention-controls">
+                  {job.status === "queued" && (
+                    <Button
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() =>
+                        onAction({ action: "review", jobId: job.id })
+                      }
+                    >
+                      整理为建议
+                    </Button>
+                  )}
+                  <Button
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() =>
+                      onAction({ action: "recheck", jobId: job.id })
+                    }
+                  >
+                    重新检查状态
+                  </Button>
+                </div>
+              )}
               {job.error && (
                 <p role="status" className="agent-note">
                   {job.error}
                 </p>
               )}
-              {job.status === "failed" && (
+              {job.status === "failed" && job.retryable !== false && (
                 <Button
                   variant="outline"
                   disabled={busy}
@@ -259,12 +335,13 @@ export default function RetentionPanel({
                   重试复盘
                 </Button>
               )}
-              {job.candidates.map((item, index) => (
-                <Candidate
-                  key={index + ":" + item.status}
-                  {...{ item, job, index, busy, onAction }}
-                />
-              ))}
+              {job.status !== "failed" &&
+                job.candidates.map((item, index) => (
+                  <Candidate
+                    key={index + ":" + item.status}
+                    {...{ item, job, index, busy, onAction }}
+                  />
+                ))}
             </details>
           ))}
         </WorkspaceDrawer>

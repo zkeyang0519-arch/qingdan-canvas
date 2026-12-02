@@ -113,6 +113,7 @@ export default function Canvas({
   blocked,
   toolsHidden = false,
   temporaryVisible,
+  onObjectPlaced,
   dockedCollectionId,
   hideCollection = false,
 }) {
@@ -673,6 +674,7 @@ export default function Canvas({
     );
     update((s) => ({ ...s, objects: [...s.objects, note] }));
     setSelection([note.id]);
+    onObjectPlaced?.(note.id);
     onEdit(note.id, note.blocks[0].id);
   };
   const pasteText = (text, html = "", point) => {
@@ -693,6 +695,7 @@ export default function Canvas({
     );
     update((s) => ({ ...s, objects: [...s.objects, note] }));
     setSelection([note.id]);
+    onObjectPlaced?.(note.id);
     onPasteFeedback(note.id, text, note.blocks.length);
   };
   const addImages = async (files, point) => {
@@ -783,8 +786,10 @@ export default function Canvas({
         },
         objects: [...s.objects, ...decoded.map((item) => item.object)],
       }));
-      if (live.current.boardId === board)
+      if (live.current.boardId === board) {
         setSelection(decoded.map((item) => item.object.id));
+        if (decoded.length === 1) onObjectPlaced?.(decoded[0].object.id);
+      }
       onToast(`已添加 ${decoded.length} 张图片`);
     } catch (error) {
       if (token === cancelImport.current) onToast(error.message);

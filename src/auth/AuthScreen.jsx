@@ -22,6 +22,7 @@ export default function AuthScreen({
   const [claimLegacy, setClaimLegacy] = useState(true);
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState("");
+  const [invalidField, setInvalidField] = useState(null);
   const [notice, setNotice] = useState("");
   const [retryIn, startCooldown] = useResendCooldown();
   const usernameInput = useRef(null);
@@ -46,6 +47,7 @@ export default function AuthScreen({
     setBusy(null);
     setChallenge(null);
     setCode("");
+    setInvalidField(null);
     setError("");
     setNotice("");
   }
@@ -98,20 +100,26 @@ export default function AuthScreen({
     event.preventDefault();
     if (pending.current || connectionError || mode === "forgot") return;
     if (registering && password !== confirm) {
+      setInvalidField("confirm");
+      event.currentTarget.elements.namedItem("confirm")?.focus();
       setError("两次输入的密码不一致。");
       return;
     }
     if (registering && !challenge) {
+      event.currentTarget.elements.namedItem("requestCode")?.focus();
       setError("请先发送邮箱验证码，完成邮箱验证后注册。");
       return;
     }
     if (registering && !/^\d{6}$/.test(code)) {
+      setInvalidField("code");
+      event.currentTarget.elements.namedItem("code")?.focus();
       setError("请输入六位数字验证码。");
       return;
     }
     if (!event.currentTarget.reportValidity()) return;
     const action = Symbol();
     pending.current = action;
+    setInvalidField(null);
     setBusy("submit");
     setError("");
     setNotice("");
@@ -241,7 +249,20 @@ export default function AuthScreen({
                   {notice}
                 </p>
               )}
-              <form onSubmit={submit} aria-busy={!!busy}>
+              <form
+                onSubmit={submit}
+                aria-busy={!!busy}
+                onChange={(event) => {
+                  if (
+                    invalidField &&
+                    (event.target.name === invalidField ||
+                      event.target.type === "password")
+                  ) {
+                    setInvalidField(null);
+                    setError("");
+                  }
+                }}
+              >
                 <fieldset disabled={!!busy || !!connectionError}>
                   <label>
                     用户名
@@ -298,6 +319,8 @@ export default function AuthScreen({
                         type="button"
                         className="secondary wide"
                         disabled={!!busy || retryIn > 0 || !!connectionError}
+                        aria-busy={busy === "request"}
+                        name="requestCode"
                         onClick={requestCode}
                       >
                         {busy === "request"
@@ -311,6 +334,13 @@ export default function AuthScreen({
                       <label>
                         验证码
                         <input
+                          name="code"
+                          aria-invalid={invalidField === "code" || undefined}
+                          aria-describedby={
+                            invalidField === "code"
+                              ? "auth-form-error"
+                              : undefined
+                          }
                           autoComplete="one-time-code"
                           inputMode="numeric"
                           pattern="[0-9]{6}"
@@ -353,6 +383,13 @@ export default function AuthScreen({
                       <input
                         type="password"
                         autoComplete="new-password"
+                        name="confirm"
+                        aria-invalid={invalidField === "confirm" || undefined}
+                        aria-describedby={
+                          invalidField === "confirm"
+                            ? "auth-form-error"
+                            : undefined
+                        }
                         value={confirm}
                         onChange={(e) => setConfirm(e.target.value)}
                         minLength={9}
@@ -380,12 +417,18 @@ export default function AuthScreen({
                     className="primary wide"
                     disabled={!!busy || !!connectionError}
                   >
-                    {busy ? "请稍候…" : registering ? "注册并进入" : "登录"}
+                    {busy === "submit"
+                      ? registering
+                        ? "正在注册…"
+                        : "正在登录…"
+                      : registering
+                        ? "注册并进入"
+                        : "登录"}
                     <ArrowRight size={16} />
                   </button>
                 </fieldset>
                 {(error || connectionError) && (
-                  <p className="form-error" role="alert">
+                  <p className="form-error" id="auth-form-error" role="alert">
                     {error || connectionError}
                     {connectionError && (
                       <button

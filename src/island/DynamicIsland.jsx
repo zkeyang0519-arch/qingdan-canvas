@@ -647,6 +647,11 @@ export default function DynamicIsland({
         data-empty={!nextTask}
         data-dock={desktop?.dragging ? "free" : desktop?.dock}
         data-dragging={desktop?.dragging || undefined}
+        data-target-dock={
+          desktop?.dragging
+            ? desktop.targetDock
+            : desktop?.settledDock || undefined
+        }
         style={
           desktop
             ? {

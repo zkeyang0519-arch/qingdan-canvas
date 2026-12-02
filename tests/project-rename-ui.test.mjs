@@ -842,3 +842,45 @@ test("草稿初始化完成前收到改名也采用最新名称", async (t) => {
   assert.equal(workspace.state.boards[0].name, "初始化中的新名称");
   assert.equal(workspace.canUndo, false);
 });
+
+test("邀请失败解除生成状态，可重试，重置期间不能复制旧链接", async (t) => {
+  sessionStorage.clear();
+  let finish;
+  const requests = apiFixture(t, undefined, (url) =>
+    url === "/api/rooms/project-a/invite"
+      ? new Promise((resolve) => {
+          finish = resolve;
+        })
+      : undefined,
+  );
+  const { host } = await mount(t);
+  await click(host.querySelector(".room-card"));
+  const opener = button(host, "邀请协作");
+  opener.focus();
+  await click(opener);
+  const dialog = host.querySelector('[role="dialog"][aria-label="邀请协作"]');
+  assert.match(dialog.querySelector('[role="status"]').textContent, /正在生成/);
+  await act(async () => finish(response({ error: "连接中断" }, 503)));
+  assert.doesNotMatch(dialog.querySelector("textarea").placeholder, /正在生成/);
+  assert.match(dialog.querySelector('[role="alert"]').textContent, /连接中断/);
+  assert.equal(button(dialog, "复制邀请链接").disabled, true);
+  await click(button(dialog, "重试生成邀请链接"));
+  await act(async () => finish(response({ invite: "sample-token" })));
+  assert.match(dialog.querySelector("textarea").value, /sample-token/);
+  await click(button(dialog, "重置邀请链接"));
+  assert.equal(button(dialog, "复制邀请链接").disabled, true);
+  assert.equal(dialog.querySelector("textarea").value, "");
+  await act(async () => finish(response({ invite: "new-token" })));
+  assert.match(dialog.querySelector("textarea").value, /new-token/);
+  assert.equal(requests.filter((r) => r.url.endsWith("/invite")).length, 3);
+  await act(async () =>
+    dialog.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    ),
+  );
+  assert.equal(document.activeElement, opener);
+});

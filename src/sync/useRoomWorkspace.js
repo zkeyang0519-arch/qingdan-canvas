@@ -488,19 +488,24 @@ export function useRoomWorkspace(room, user, { draftIdentity } = {}) {
       from = direction === "undo" ? h.past : h.future,
       to = direction === "undo" ? h.future : h.past;
     const entry = from.at(-1);
-    if (!entry) return;
+    if (!entry || engine.current?.conflict) return false;
     try {
       const next =
         direction === "undo"
           ? undoChanges(entry.before, entry.after, current.current.objects)
           : undoChanges(entry.after, entry.before, current.current.objects);
+      const previous = current.current;
+      update((s) => ({ ...s, objects: next }), { record: false });
+      if (current.current === previous) return false;
       from.pop();
       to.push(entry);
-      update((s) => ({ ...s, objects: next }), { record: false });
+      renderHistory((value) => value + 1);
+      return true;
     } catch {
       setError(
         "其他成员已修改同一内容，无法撤销覆盖。可以继续编辑或导出备份。",
       );
+      return false;
     }
   };
   const toggleBlock = (noteId, blockId) => {
@@ -559,8 +564,7 @@ export function useRoomWorkspace(room, user, { draftIdentity } = {}) {
     redo: () => travel("redo"),
     undoIfLast: (before) => {
       if (history.current.past.at(-1)?.before !== before.objects) return false;
-      travel("undo");
-      return true;
+      return travel("undo");
     },
     addAssets: (entries) => {
       for (const [id, blob] of entries) {

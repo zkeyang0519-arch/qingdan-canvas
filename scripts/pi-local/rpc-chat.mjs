@@ -410,6 +410,10 @@ export async function openPiChat({
     answerWatchers.set(id, timer);
   }
   async function resumeAnswers(id) {
+    if (taskStore?.writingRetention()) {
+      scheduleAnswers(id);
+      return;
+    }
     const state = taskStore?.get(id);
     if (
       closing ||
@@ -431,6 +435,10 @@ export async function openPiChat({
       !(await authorizeTask(envelope))
     )
       return;
+    if (taskStore.writingRetention()) {
+      scheduleAnswers(id);
+      return;
+    }
     const jobId = "answer:" + id;
     const controller = new AbortController();
     const signal = AbortSignal.any([
@@ -459,7 +467,7 @@ export async function openPiChat({
     }
   }
   async function pollExternal(id) {
-    if (admissionsPaused) {
+    if (admissionsPaused || taskStore?.writingRetention()) {
       scheduleExternal(id);
       return;
     }
@@ -775,7 +783,12 @@ export async function openPiChat({
     const localSpecs = availableLocalSpecs;
     const messages = conversationText(
       historyMode
-        ? { text: input.text, history: [], memories: [] }
+        ? {
+            text: input.text,
+            history: [],
+            memories: [],
+            replyAnnotations: input.replyAnnotations,
+          }
         : harness?.baseTranscript.length
           ? { ...input, history: [] }
           : input,
@@ -1000,8 +1013,26 @@ export async function openPiChat({
         selected.has(job.modelProfileId),
       );
     },
-    retentionBusy(memoryEpoch) {
-      return active.size > 0 || !!taskStore?.hasResumableContext(memoryEpoch);
+    retentionActivity(memoryEpoch) {
+      const context = taskStore?.retentionContext(memoryEpoch);
+      const activeTurn = active.size > 0 || !!context?.active;
+      const resumable = context?.resumable ?? null;
+      // Older Workers only understand busy and must keep protecting resumable tasks.
+      return { busy: activeTurn || !!resumable, active: activeTurn, resumable };
+    },
+    reserveRetentionWrite(token, epoch, ttlMs) {
+      return (
+        Number.isSafeInteger(ttlMs) &&
+        ttlMs > 0 &&
+        ttlMs <= 15000 &&
+        !closing &&
+        !admissionsPaused &&
+        !active.size &&
+        !!taskStore?.reserveRetention(token, epoch, Date.now() + ttlMs)
+      );
+    },
+    releaseRetentionWrite(token) {
+      taskStore?.releaseRetention(token);
     },
     pauseAdmissions() {
       admissionsPaused = true;
@@ -1139,6 +1170,11 @@ export async function openPiChat({
           { status: 409 },
         );
       const prior = active.get(jobId);
+      if (!prior && taskStore?.writingRetention())
+        return Response.json(
+          { error: "正在保存任务建议，请稍后重新发送。" },
+          { status: 423 },
+        );
       if (admissionsPaused && !prior)
         return Response.json(
           { error: "已预约更新，暂不接收新任务。取消预约后可继续。" },

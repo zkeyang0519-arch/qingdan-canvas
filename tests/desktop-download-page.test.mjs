@@ -163,6 +163,10 @@ test("直接访问统一下载页无需登录或消息通道，仍可下载并�
       link.dispatchEvent(
         new dom.window.MouseEvent("click", { bubbles: true, cancelable: true }),
       );
+      assert.deepEqual(
+        [...dom.window.document.querySelectorAll("[data-selected]")],
+        [link],
+      );
       assert.equal(
         dom.window.document.getElementById("download-feedback").hidden,
         false,

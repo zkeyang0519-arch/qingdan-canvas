@@ -116,6 +116,7 @@ export function RecordActions({
 }
 
 export default function OperationsDirectory({
+  savedId,
   ops,
   view,
   records,
@@ -336,7 +337,10 @@ export default function OperationsDirectory({
             </option>
           ))}
         </select>
-        <span className="ops-toolbar-spacer" />
+        <span className="ops-toolbar-spacer" role="status">
+          {(keyword || status || environment || soonOnly) &&
+            `匹配 ${rows.length} 项`}
+        </span>
         <label className="ops-sort">
           <ArrowUpDown size={13} />
           <select
@@ -413,6 +417,7 @@ export default function OperationsDirectory({
               {rows.map((record) => (
                 <tr
                   className={`ops-record ${isProduct ? "product" : "server"}`}
+                  data-saved={record.id === savedId || undefined}
                   key={record.id}
                   data-status={record.status}
                 >
@@ -434,6 +439,7 @@ export default function OperationsDirectory({
           {rows.map((record) => (
             <article
               className={`ops-record ops-asset-card ${isProduct ? "product" : "server"}`}
+              data-saved={record.id === savedId || undefined}
               key={record.id}
               data-status={record.status}
             >

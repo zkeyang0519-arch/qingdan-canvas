@@ -95,6 +95,7 @@ export default function FilmStoryboard({
             type="button"
             onClick={toggle}
             aria-label={playing ? "暂停分镜预演" : "播放分镜预演"}
+            aria-pressed={playing}
           >
             {playing ? <Pause size={15} /> : <Play size={15} />}{" "}
             {playing ? "暂停" : expanded ? "播放" : "播放 30 秒"}
@@ -106,6 +107,7 @@ export default function FilmStoryboard({
           <span>{timecode(position)} / 00:30</span>
           <input
             aria-label="分镜播放位置"
+            aria-valuetext={`${timecode(position)} / ${timecode(duration)}${shot >= 0 ? ` · 镜头 ${shot + 1}` : ""}`}
             type="range"
             min="0"
             max={duration}

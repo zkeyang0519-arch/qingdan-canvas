@@ -272,3 +272,20 @@
     gap: 4px;
   }
 }
+.qd-memory-receipt:not(:empty) {
+  display: block;
+  margin-block: 6px;
+  font-size: 12px;
+  color: var(--agent-accent, #386247);
+}
+.qd-memory-row[data-saved] { outline: 1px solid #90ac91; outline-offset: -1px; }
+.qd-latest-reply {
+  align-self: center;
+  justify-self: center;
+  border: 1px solid #cbd9cc;
+  border-radius: 999px;
+  padding: 4px 10px;
+  color: #345c43;
+  background: #f3f7f1;
+  font-size: 12px;
+}

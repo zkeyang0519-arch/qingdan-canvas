@@ -246,18 +246,23 @@ async function select(id, generation = viewGeneration) {
   if (busy || stopped || generation !== viewGeneration || !readable(lastStatus))
     return;
   const seq = ++selection;
+  $("project").hidden = true;
+  $("listMessage").textContent = "正在读取所选会话的项目目录…";
   try {
     const data = await api("/api/session?id=" + encodeURIComponent(id));
     if (seq !== selection || generation !== viewGeneration || stopped) return;
     $("project").hidden = false;
     $("projectTitle").textContent = data.title;
     $("projectPath").textContent = data.cwd;
+    $("listMessage").textContent = "已显示所选会话的项目目录。";
     $("projectExists").textContent = data.directoryExists
       ? "目录存在，项目位置读取成功。"
       : "此目录当前不存在，请在 Codex 中检查项目位置。";
   } catch (e) {
-    if (seq === selection && generation === viewGeneration && !stopped)
+    if (seq === selection && generation === viewGeneration && !stopped) {
+      $("listMessage").textContent = "未能读取项目目录，请重新选择此会话。";
       noticeReadError(e);
+    }
   }
 }
 $("reconnect").addEventListener("click", () => connect());

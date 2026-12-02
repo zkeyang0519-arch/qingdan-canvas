@@ -268,6 +268,8 @@ export function ConversationMessages({
   const list = useRef(null);
   const following = useRef(true);
   const lastUser = useRef(null);
+  const lastOutput = useRef(null);
+  const [hasUnread, setHasUnread] = useState(false);
   const followProgress = useCallback(() => {
     if (list.current && following.current)
       list.current.scrollTop = list.current.scrollHeight;
@@ -302,9 +304,34 @@ export function ConversationMessages({
   const newestUser = messages.findLast(
     (message) => message.role === "user",
   )?.id;
+  const latestMessage = messages.at(-1);
+  const outputKey = JSON.stringify([
+    latestMessage?.id,
+    latestMessage?.text?.length,
+    job?.id,
+    job?.status,
+    job?.partialText?.length,
+    detail?.run?.runId,
+    detail?.run?.status,
+    detail?.events?.at(-1)?.seq,
+    questionKey,
+    progressKey,
+  ]);
   useLayoutEffect(() => {
-    if (list.current && (following.current || newestUser !== lastUser.current))
+    if (
+      list.current &&
+      (following.current || newestUser !== lastUser.current)
+    ) {
       list.current.scrollTop = list.current.scrollHeight;
+      following.current = true;
+      setHasUnread(false);
+    } else if (
+      lastOutput.current !== null &&
+      outputKey !== lastOutput.current
+    ) {
+      setHasUnread(true);
+    }
+    lastOutput.current = outputKey;
     lastUser.current = newestUser;
   }, [
     messages,
@@ -312,6 +339,7 @@ export function ConversationMessages({
     job?.partialText,
     job?.status,
     newestUser,
+    outputKey,
     questionKey,
     progressKey,
     detail?.run?.pendingRequests?.length,
@@ -321,11 +349,13 @@ export function ConversationMessages({
       <ol
         className={`agent-chat-messages${!entries.length && !partial && !questionsContent && !nativePrompt && !progressContent ? " is-empty" : ""}`}
         aria-label="聊天消息记录"
+        tabIndex={-1}
         ref={list}
         onScroll={(event) => {
           const el = event.currentTarget;
           following.current =
             el.scrollHeight - el.clientHeight - el.scrollTop < 100;
+          if (following.current) setHasUnread(false);
         }}
       >
         {entries.map((entry) =>
@@ -364,7 +394,7 @@ export function ConversationMessages({
                 onProgress={followProgress}
               />
             )}
-            <AnswerActions text={job.partialText} onQuote={runProps.onQuote} />
+            <AnswerActions text={job.partialText} />
             <div className="agent-chat-run-status" role="status">
               {["queued", "running"].includes(job.status) && (
                 <LoaderCircle size={13} className="agent-stream-spinner" />
@@ -395,6 +425,20 @@ export function ConversationMessages({
           <li className="agent-human-message">{nativePrompt}</li>
         )}
       </ol>
+      {hasUnread && (
+        <button
+          type="button"
+          className="qd-latest-reply"
+          onClick={() => {
+            following.current = true;
+            followProgress();
+            setHasUnread(false);
+            list.current?.focus({ preventScroll: true });
+          }}
+        >
+          有新进展 · 回到最新消息 ↓
+        </button>
+      )}
       {notices && <div className="agent-chat-execution-notices">{notices}</div>}
     </>
   );

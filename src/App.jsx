@@ -17,6 +17,7 @@ import {
   announceAccountChange,
 } from "./api.js";
 import CanvasWorkspace from "./CanvasWorkspace.jsx";
+import { DialogSurface } from "./canvas/Panels.jsx";
 import DesktopFrame, { DesktopOpeningState } from "./desktop/DesktopFrame.jsx";
 import DesktopIslandWorkspace from "./desktop/DesktopIslandWorkspace.jsx";
 import { getDesktopBridge } from "./desktop/bridge.js";
@@ -70,6 +71,7 @@ function AppContent({ desktop, onDesktopMode }) {
   const [desktopOpening, setDesktopOpening] = useState(
     !!desktop && !!consentUrl.searchParams.get("room"),
   );
+  const [openingRoom, setOpeningRoom] = useState(null);
   useEffect(() => {
     onDesktopMode?.(
       room && session?.user ? "island" : desktopOpening ? "opening" : "setup",
@@ -235,8 +237,9 @@ function AppContent({ desktop, onDesktopMode }) {
     history.replaceState(null, "", APP_PATH);
     announceAccountChange();
   };
-  const act = async (action) => {
+  const act = async (action, openingId = null) => {
     const started = epoch.current;
+    setOpeningRoom(openingId);
     setBusy(true);
     setError("");
     try {
@@ -244,7 +247,10 @@ function AppContent({ desktop, onDesktopMode }) {
     } catch (err) {
       if (started === epoch.current) setError(err.message);
     } finally {
-      if (started === epoch.current) setBusy(false);
+      if (started === epoch.current) {
+        setBusy(false);
+        setOpeningRoom(null);
+      }
     }
   };
   const create = async (event) => {
@@ -466,7 +472,8 @@ function AppContent({ desktop, onDesktopMode }) {
                 <button
                   className="room-card"
                   disabled={busy}
-                  onClick={() => void act(() => enter(item.id))}
+                  aria-busy={busy && openingRoom === item.id}
+                  onClick={() => void act(() => enter(item.id), item.id)}
                 >
                   <div className={`room-preview preview-${index % 3}`}>
                     <div className="preview-paper">
@@ -486,7 +493,11 @@ function AppContent({ desktop, onDesktopMode }) {
                     <div>
                       <span>
                         <Users size={13} />
-                        {item.role === "owner" ? "我创建的" : "我参与的"}
+                        {busy && openingRoom === item.id
+                          ? "正在打开…"
+                          : item.role === "owner"
+                            ? "我创建的"
+                            : "我参与的"}
                       </span>
                       <ArrowRight size={17} />
                     </div>
@@ -536,10 +547,9 @@ function AppContent({ desktop, onDesktopMode }) {
             event.target === event.currentTarget && setDialog(null)
           }
         >
-          <section
+          <DialogSurface
             className="dialog"
-            role="dialog"
-            aria-modal="true"
+            onClose={() => setDialog(null)}
             aria-label={
               dialog === "create"
                 ? "新建画布"
@@ -556,7 +566,7 @@ function AppContent({ desktop, onDesktopMode }) {
               <X size={20} />
             </button>
             {dialog === "create" && (
-              <form onSubmit={create}>
+              <form onSubmit={create} aria-busy={busy}>
                 <div className="eyebrow">新的开始</div>
                 <h2>新建协作画布</h2>
                 <p>从一个名字开始，内容慢慢填满。</p>
@@ -577,7 +587,7 @@ function AppContent({ desktop, onDesktopMode }) {
               </form>
             )}
             {dialog === "join" && (
-              <form onSubmit={join}>
+              <form onSubmit={join} aria-busy={busy}>
                 <h2>加入同伴的画布</h2>
                 <p>粘贴收到的邀请链接，即可开始协作。</p>
                 <label>
@@ -591,7 +601,7 @@ function AppContent({ desktop, onDesktopMode }) {
                   />
                 </label>
                 <button className="primary wide" disabled={busy}>
-                  加入画布
+                  {busy ? "正在加入…" : "加入画布"}
                   <ArrowRight size={16} />
                 </button>
               </form>
@@ -619,7 +629,7 @@ function AppContent({ desktop, onDesktopMode }) {
                 {error}
               </p>
             )}
-          </section>
+          </DialogSurface>
         </div>
       )}
     </div>

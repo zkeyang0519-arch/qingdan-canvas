@@ -53,6 +53,72 @@ function CollectedImage({ object, blob }) {
   );
 }
 
+export function DialogSurface({ onClose, children, ...props }) {
+  const ref = useRef(null);
+  const opener = useRef(
+    typeof document === "undefined" ? null : document.activeElement,
+  );
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    const previous = opener.current;
+    const selector =
+      'a[href],button:not(:disabled),input:not(:disabled):not([type="hidden"]),textarea:not(:disabled),select:not(:disabled),summary,[tabindex="0"]';
+    const controls = () =>
+      [...dialog.querySelectorAll(selector)].filter(
+        (item) =>
+          !item.closest(
+            "[hidden],[inert],fieldset:disabled,details:not([open]) > :not(summary)",
+          ) && !item.disabled,
+      );
+    if (!dialog.contains(document.activeElement)) {
+      const items = controls();
+      (
+        items.find((item) => item.matches("input,textarea,select")) ||
+        items[0] ||
+        dialog
+      ).focus({ preventScroll: true });
+    }
+    const key = (event) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const dialogs = document.querySelectorAll(
+        '[role="dialog"][aria-modal="true"]',
+      );
+      if (dialogs[dialogs.length - 1] !== dialog) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeRef.current();
+      } else if (event.key === "Tab") {
+        const items = controls();
+        const first = items[0],
+          last = items.at(-1),
+          active = document.activeElement;
+        if (
+          !items.length ||
+          !dialog.contains(active) ||
+          (event.shiftKey ? active === first : active === last)
+        ) {
+          event.preventDefault();
+          (event.shiftKey ? last || dialog : first || dialog).focus();
+        }
+      }
+    };
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("keydown", key);
+      if (previous?.isConnected && !previous.disabled)
+        previous.focus?.({ preventScroll: true });
+    };
+  }, []);
+  return (
+    <section {...props} ref={ref} tabIndex={-1} role="dialog" aria-modal="true">
+      {children}
+    </section>
+  );
+}
+
 export function Modal({
   title,
   children,
@@ -60,44 +126,6 @@ export function Modal({
   wide = false,
   className = "",
 }) {
-  const ref = useRef(null),
-    closeRef = useRef(onClose);
-  closeRef.current = onClose;
-  useEffect(() => {
-    const previous = document.activeElement;
-    (
-      ref.current.querySelector("input,select,textarea") ||
-      ref.current.querySelector("button")
-    )?.focus();
-    const key = (e) => {
-      if (e.key === "Escape" && !e.isComposing) {
-        e.preventDefault();
-        e.stopPropagation();
-        closeRef.current();
-      }
-      if (e.key === "Tab") {
-        const items = [
-          ...ref.current.querySelectorAll(
-            'button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select,[tabindex="0"]',
-          ),
-        ];
-        const first = items[0],
-          last = items.at(-1);
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last?.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first?.focus();
-        }
-      }
-    };
-    document.addEventListener("keydown", key, true);
-    return () => {
-      document.removeEventListener("keydown", key, true);
-      previous?.isConnected && previous.focus?.({ preventScroll: true });
-    };
-  }, []);
   return (
     <div
       className="modal-backdrop"
@@ -105,11 +133,9 @@ export function Modal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <section
-        ref={ref}
+      <DialogSurface
+        onClose={onClose}
         className={`modal ${wide ? "wide" : ""} ${className}`}
-        role="dialog"
-        aria-modal="true"
         aria-labelledby="dialog-title"
       >
         <header>
@@ -123,7 +149,7 @@ export function Modal({
           </button>
         </header>
         {children}
-      </section>
+      </DialogSurface>
     </div>
   );
 }
@@ -209,7 +235,7 @@ export function SearchPanel({
         ))}
         {!results.length && <p className="panel-empty">没有找到相关内容</p>}
       </div>
-      <footer className="dialog-footnote">
+      <footer className="dialog-footnote" role="status" aria-atomic="true">
         {results.length} 个结果 · 选择后定位到画布
       </footer>
     </Modal>
@@ -498,7 +524,7 @@ export function CollectionPanel({
       const node = [
         ...memberList.current.querySelectorAll("[data-member-id]"),
       ].find((el) => el.dataset.memberId === located);
-      node?.scrollIntoView({ block: "nearest" });
+      node?.scrollIntoView?.({ block: "nearest" });
     }
   }, [located, current.id]);
   const members = boardObjects.filter((o) => o.parentId === current.id);
@@ -725,6 +751,10 @@ export function HelpPanel({ onClose }) {
           "普通便签整篇作为一个待办，只显示一行，鼠标停留时滚动长文字，双击可编辑全文。",
         ],
         ["设置截止", "点待办右侧日历或圆环，设置、修改或移除时间。"],
+        [
+          "调整顺序",
+          "在未完成待办的操作按钮上按 Alt + ↑ / ↓，可上下移动一项。",
+        ],
         ["时间提醒", "24 小时内显示浅金色提醒；超时变珊瑚色，完成后停止。"],
         ["切换项目", "点排列顶部的项目标签切换清单，点 + 新建灵感板。"],
       ],

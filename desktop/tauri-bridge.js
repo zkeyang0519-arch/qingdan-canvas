@@ -3,6 +3,7 @@ const { validateLayout } = require("./window-policy.cjs");
 const { exportPortable, importPortable } = require("./portable-state.mjs");
 const {
   compactSize,
+  dockAtPoint,
   restorePlacement,
   fitDockBounds,
   placementAtPoint,
@@ -25,6 +26,7 @@ if (window === window.top && trusted && window.__TAURI_INTERNALS__) {
     updates = new Set();
   const state = () => ({
     ...placementState(anchor, bounds, work, !!drag, layout),
+    targetDock: drag?.targetDock ?? null,
     supportsJade: true,
     supportsTwinIsland: true,
     supportsRetainedTwinIsland: true,
@@ -48,6 +50,7 @@ if (window === window.top && trusted && window.__TAURI_INTERNALS__) {
   const resize = async (next, info) => {
     info ??= await geometry();
     work = info.work;
+    if (drag) drag.targetDock = dockAtPoint(info.cursor, work);
     layout = drag ? compact(drag.layout, "free") : next;
     if (!drag && layout.mode === "island") {
       anchor = restorePlacement(anchor, work, layout.appearance, layout.empty);

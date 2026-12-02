@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { reserveWorkspace } from "./retention-admission";
 import type { Env } from "../types";
 import { ExecutionDispatch } from "./dispatch";
 import { scheduleExecutionAlarm } from "./checklist-writeback";
@@ -65,6 +66,10 @@ export class RunnerHub extends DurableObject<Env> {
             expiresAt: l.expires_at,
           },
         ]),
+      );
+      state.leaseCounter = Math.max(
+        state.leaseCounter,
+        ...results.map((lease) => lease.lease_epoch),
       );
     }
     return state;
@@ -433,19 +438,21 @@ export class RunnerHub extends DurableObject<Env> {
               leaseEpoch: ++state.leaseCounter,
               expiresAt: Date.now() + 60000,
             };
+            const deadline = Date.now() + 16000;
+            while (!(await reserveWorkspace(
+              this.env.DB,
+              device.owner_id,
+              state.runnerId,
+              lease.workspaceId,
+              lease.runId,
+              lease.leaseEpoch,
+              lease.expiresAt,
+            ))) {
+              check(Date.now() < deadline, "正在保存任务建议，请稍后重试。", 409);
+              await new Promise((resolve) => setTimeout(resolve, 200));
+            }
             state.leases[packet.workspaceId] = lease;
             await this.ctx.storage.put("state", state);
-            await this.env.DB.prepare(
-              "INSERT INTO agent_workspace_leases(runner_id,workspace_id,run_id,lease_epoch,expires_at) VALUES(?,?,?,?,?)",
-            )
-              .bind(
-                state.runnerId,
-                lease.workspaceId,
-                lease.runId,
-                lease.leaseEpoch,
-                lease.expiresAt,
-              )
-              .run();
           }
           this.send(ws, "lease_granted", {
             connectionEpoch: epoch,

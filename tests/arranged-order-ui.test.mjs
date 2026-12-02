@@ -1656,3 +1656,25 @@ test("大量已排序便签中回车拆分只改当前便签，后半段文字�
   assert.equal(order(host)[0], "split-0");
   assert.equal(order(host)[2], "split-1");
 });
+
+test("聚焦行内控件后能用键盘调整待办顺序并保留焦点", async (t) => {
+  const { host } = await mount(t);
+  const control = row(host, "late").querySelector("button");
+  control.focus();
+  const move = (key) =>
+    act(async () => {
+      control.dispatchEvent(
+        new window.KeyboardEvent("keydown", {
+          key,
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+  await move("ArrowUp");
+  assert.deepEqual(order(host), ["late", "none", "early"]);
+  assert.equal(document.activeElement, control);
+  await move("ArrowDown");
+  assert.deepEqual(order(host), ["none", "late", "early"]);
+});

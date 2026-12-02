@@ -169,6 +169,7 @@ export function IslandSizeSettings({ size, bounds, onChange, focusRef }) {
             ref={key === "extraWidth" ? focusRef : undefined}
             type="range"
             aria-label={"大舱" + name}
+            aria-valuetext={`${base + size[key]} 像素`}
             min={base}
             max={base + maximum}
             step="1"

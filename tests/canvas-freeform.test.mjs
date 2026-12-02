@@ -101,6 +101,7 @@ function fixture(t, { scale = 1, blocked = false, home = false } = {}) {
     begin() {},
     end() {},
     onToast() {},
+    onObjectPlaced() {},
     onContext: (value) => {
       context = value;
     },

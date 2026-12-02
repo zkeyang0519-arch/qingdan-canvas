@@ -33,6 +33,7 @@ export type ChatMessage = {
   historySources?: HistorySource[];
 };
 export type ChatProvenance = {
+  annotations?: import("../../shared/agent/reply-annotation").ReplyAnnotation[];
   kind?: "project_summary" | "cancelled_reply";
   historySources?: HistorySource[];
   messageIds: string[];
@@ -507,6 +508,7 @@ export class ChatStore {
     retryOf,
     taskReply,
     historyScope,
+    annotations,
   }: RequestIdentity & {
     chatId?: string;
     text?: string;
@@ -515,13 +517,14 @@ export class ChatStore {
     retryOf?: string;
     taskReply?: { taskId: string; questionId: string };
     historyScope?: HistoryScope;
+    annotations?: ChatProvenance["annotations"];
     project?: ChatProvenance["project"];
   }) {
     check(
       retryOf
         ? !!chatId && !!modelProfileId && text === undefined
         : typeof text === "string" &&
-            text.trim().length &&
+            (text.trim().length || annotations?.some((r) => r.note.trim())) &&
             text.length <= CHAT_INPUT_LIMIT,
       `聊天消息不能为空或超过 ${CHAT_INPUT_LIMIT} 字符。`,
     );
@@ -532,6 +535,7 @@ export class ChatStore {
       ...(retryOf ? { retryOf } : { text }),
       ...(modelProfileId ? { modelProfileId } : {}),
       ...(taskReply ? { taskReply } : {}),
+      ...(annotations?.length ? { annotations } : {}),
       ...(historyScope ? { historyScope } : {}),
     };
     const old = this.receipt<{ jobId: string }>(requestId, payload);
@@ -543,7 +547,11 @@ export class ChatStore {
         job,
       };
     }
-    const title = Array.from((text ?? "").trim().replace(/\s+/gu, " "))
+    const title = Array.from(
+      (text?.trim() || annotations?.find((r) => r.note.trim())?.note || "")
+        .trim()
+        .replace(/\s+/gu, " "),
+    )
       .slice(0, 36)
       .join("");
     const thread = chatId
@@ -594,7 +602,11 @@ export class ChatStore {
       user = original;
     } else {
       user = this.appendMessage(thread, "user", text!, undefined, {
-        messageIds: [],
+        ...(annotations?.length ? { annotations } : {}),
+        messageIds:
+          annotations
+            ?.filter((r) => r.kind === "message")
+            .map((r) => r.sourceId) ?? [],
         memories: [],
         ...(project ? { project } : {}),
       });

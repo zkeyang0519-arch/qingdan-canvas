@@ -152,8 +152,8 @@ export default function McpToolsPanel({
   const [servers, setServers] = useState(null);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState("");
-  const [requestBusy, setBusy] = useState(false);
-  const busy = requestBusy || !!unavailable;
+  const [pendingAction, setPendingAction] = useState(null);
+  const busy = !!pendingAction || !!unavailable;
   const [expanded, setExpanded] = useState(initialServer);
   const [serviceQuery, setServiceQuery] = useState("");
   const [serviceKind, setServiceKind] = useState("all");
@@ -232,7 +232,7 @@ export default function McpToolsPanel({
   async function run(body) {
     if (working.current) return false;
     working.current = true;
-    setBusy(true);
+    setPendingAction({ id: body.id, action: body.action });
     setError("");
     try {
       const result = await call(endpoint, {
@@ -271,7 +271,7 @@ export default function McpToolsPanel({
       return false;
     } finally {
       working.current = false;
-      if (alive.current) setBusy(false);
+      if (alive.current) setPendingAction(null);
     }
   }
   const Surface = embedded ? "section" : WorkspaceDrawer;
@@ -359,7 +359,9 @@ export default function McpToolsPanel({
             本地服务暂不可用，已保留当前设置输入。服务恢复后可继续。
           </p>
         )}
-        {busy && <p role="status">正在处理连接…</p>}
+        {pendingAction && !pendingAction.id && (
+          <p role="status">正在处理连接…</p>
+        )}
         {!servers && !error && <p role="status">正在读取服务…</p>}
         {servers && !visibleServers.length && (
           <p role="status">没有匹配的服务。</p>
@@ -381,6 +383,7 @@ export default function McpToolsPanel({
             <section
               className="qd-mcp-service"
               key={server.id}
+              aria-busy={pendingAction?.id === server.id}
               hidden={!visibleServers.includes(server)}
             >
               <button
@@ -403,7 +406,11 @@ export default function McpToolsPanel({
                   </small>
                 </span>
                 <small>
-                  {statusLabel[server.status]}
+                  {pendingAction?.id === server.id
+                    ? pendingAction.action === "test"
+                      ? "正在测试连接…"
+                      : "正在更新…"
+                    : statusLabel[server.status]}
                   {isWaao &&
                     ` · ${server.enabled ? "当前项目已开启" : "当前项目未开启"}`}
                   {!isWaao &&
@@ -589,7 +596,10 @@ export default function McpToolsPanel({
                       onClick={() => run({ action: "test", id: server.id })}
                     >
                       <RefreshCw size={13} />
-                      测试连接
+                      {pendingAction?.id === server.id &&
+                      pendingAction.action === "test"
+                        ? "测试中…"
+                        : "测试连接"}
                     </button>
                     {(server.status === "authorization" ||
                       (isWaao && server.status === "offline")) &&

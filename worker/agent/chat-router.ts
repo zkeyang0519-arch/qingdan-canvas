@@ -1,5 +1,16 @@
 import { DurableObject } from "cloudflare:workers";
 import { filmInternal } from "./film-route";
+import {
+  annotationSchema,
+  annotationLimit,
+  annotationsFit,
+  annotationText,
+  filmAnnotationText,
+  resolveAnnotation,
+  type ReplyAnnotation,
+} from "../../shared/agent/reply-annotation";
+import { executionFinalText } from "../../shared/agent/execution-output.mjs";
+import type { ExecutionRunResult } from "../../shared/agent/execution";
 import { FilmStore } from "./film-store";
 import { z } from "zod";
 import { requestsChatHistory } from "../../shared/agent/chat-history-intent.mjs";
@@ -50,6 +61,10 @@ import {
 import { RetentionStore, type RetentionJob } from "./retention-store";
 import { runtimeAdmissionsPaused } from "../runtime-maintenance";
 import {
+  reserveRetentionWrite,
+  releaseRetentionWrite,
+} from "../execution/retention-admission";
+import {
   retentionModeSchema,
   retentionReportSchema,
   retentionOutputSchema,
@@ -71,6 +86,12 @@ const source = {
   messageId: id,
 };
 const schemas = {
+  "annotation-source": z.strictObject({
+    bindingId: id,
+    bindingRevision: rev,
+    chatId: id.optional(),
+    ref: annotationSchema,
+  }),
   retention: z.discriminatedUnion("action", [
     z.strictObject({
       action: z.literal("settings"),
@@ -92,7 +113,7 @@ const schemas = {
       expectedRevision: rev.optional(),
     }),
     z.strictObject({
-      action: z.enum(["ignore", "undo", "retry"]),
+      action: z.enum(["ignore", "undo", "retry", "review", "recheck"]),
       requestId: id,
       bindingId: id,
       bindingRevision: rev,
@@ -141,7 +162,12 @@ const schemas = {
       bindingId: id,
       bindingRevision: rev,
       chatId: id.optional(),
-      text: z.string().trim().min(1).max(CHAT_INPUT_LIMIT).optional(),
+      text: z.string().trim().max(CHAT_INPUT_LIMIT).optional(),
+      annotations: z
+        .array(annotationSchema)
+        .min(1)
+        .max(annotationLimit)
+        .optional(),
       modelProfileId: id.optional(),
       defaultProfileId: id.optional(),
       retryOf: id.optional(),
@@ -150,8 +176,13 @@ const schemas = {
     })
     .refine((v) =>
       v.retryOf
-        ? !!v.chatId && !!v.modelProfileId && v.text === undefined
-        : !!v.text,
+        ? !!v.chatId &&
+          !!v.modelProfileId &&
+          v.text === undefined &&
+          !v.annotations
+        : typeof v.text === "string" &&
+          (!!v.text || !!v.annotations?.some((r) => r.note.trim())) &&
+          !(v.taskReply && v.annotations),
     ),
   cancel: z.strictObject({
     requestId: id,
@@ -253,6 +284,11 @@ export class AgentChatRouter extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS agent_chat_task_proposals(message_id TEXT PRIMARY KEY,binding_id TEXT NOT NULL,chat_id TEXT NOT NULL,request_id TEXT NOT NULL,payload TEXT NOT NULL,principal TEXT NOT NULL,status TEXT NOT NULL,receipt TEXT,error TEXT);
       CREATE TABLE IF NOT EXISTS agent_chat_memory_adoptions(message_id TEXT NOT NULL,item_index INTEGER NOT NULL,memory_id TEXT NOT NULL,revision INTEGER NOT NULL,PRIMARY KEY(message_id,item_index));
       CREATE TABLE IF NOT EXISTS agent_chat_usage(job_id TEXT PRIMARY KEY,input_tokens INTEGER,output_tokens INTEGER);`);
+    if (this.retention.pending(1).length) {
+      ctx.blockConcurrencyWhile(async () => {
+        if ((await ctx.storage.getAlarm()) === null) await this.schedule();
+      });
+    }
   }
   private async identity(value: unknown): Promise<Identity> {
     const parsed = z
@@ -409,6 +445,34 @@ export class AgentChatRouter extends DurableObject<Env> {
           )
             media = this.films.imagesForVersion(version);
         }
+        if (p && message.role === "user") {
+          const versions = new Set(
+            message.provenance.annotations
+              ?.filter((r) => r.kind === "film")
+              .map((r) => r.sourceId),
+          );
+          for (const versionId of versions) {
+            this.films ??= new FilmStore(this.ctx.storage.sql, (fn) =>
+              this.ctx.storage.transactionSync(fn),
+            );
+            const version = this.films.job(versionId),
+              grant = version?.binding;
+            if (
+              version?.state === "done" &&
+              grant &&
+              grant.bindingId === p.bindingId &&
+              grant.ownerId === p.ownerId &&
+              grant.runnerId === p.runnerId &&
+              grant.bindingRevision === p.bindingRevision &&
+              grant.authEpoch === p.authEpoch &&
+              (!version.input.chatId || version.input.chatId === message.chatId)
+            )
+              media = [
+                ...(media || []),
+                ...this.films.imagesForVersion(version),
+              ];
+          }
+        }
         const proposal = this.proposal(message.id);
         const adopted = this.ctx.storage.sql
           .exec<{ item_index: number; memory_id: string; revision: number }>(
@@ -536,6 +600,17 @@ export class AgentChatRouter extends DurableObject<Env> {
         "项目绑定已变化，请刷新后重试。",
         409,
       );
+      if (action === "annotation-source") {
+        check(p, "来源已不可用。", 404);
+        const item = await this.annotationSource(
+          input.ref,
+          p,
+          input.chatId,
+          await this.projectContext(p),
+        );
+        await authorizeExecution(this.env, p);
+        return json({ text: item.text, filmId: item.filmId });
+      }
       if (action === "history-window") {
         check(p && input.bindingId === p.bindingId, "历史来源不可用。", 404);
         const result = await this.historyWindow(
@@ -752,6 +827,17 @@ export class AgentChatRouter extends DurableObject<Env> {
               this.models.requireConfigured(profileId);
           }
         }
+        check(
+          annotationsFit(input.text || "", input.annotations || []),
+          "引用与追问超过 12000 字，请缩短选区或移除部分引用。",
+          413,
+        );
+        const sources = await this.annotationSources(
+          input.annotations,
+          p,
+          input.chatId,
+          project,
+        );
         let pinned: ExecutionPrincipal[] | undefined;
         if (
           input.historyScope ||
@@ -807,6 +893,12 @@ export class AgentChatRouter extends DurableObject<Env> {
             ...input,
             project: projectSource(project),
           });
+          for (const record of sources)
+            this.history.record(
+              created.message.id,
+              created.job.id,
+              record.disclosures,
+            );
           check(
             this.store.listPendingJobs().length <= 5,
             "已有多条消息正在处理，请稍后再发送。",
@@ -859,40 +951,98 @@ export class AgentChatRouter extends DurableObject<Env> {
       }
       if (action === "retention") {
         const job = input.jobId ? this.retention.get(input.jobId) : null;
+        const checkedEpoch = this.store.getMemoryEpoch();
         if (input.action !== "settings") {
           check(
             p && job?.bindingId === p.bindingId,
             "沉淀记录不属于当前项目。",
             403,
           );
-          if (["adopt", "retry"].includes(input.action))
+          if (["adopt", "retry", "review", "recheck"].includes(input.action))
             await this.retentionSource(job!);
         }
-        const result = this.ctx.storage.transactionSync(() =>
-          this.retention.receipt(input.requestId, input, () => {
-            if (input.action === "settings")
-              this.retention.updateSettings(input.mode, input.expectedRevision);
-            else if (input.action === "adopt")
-              this.retention.adopt(job!, input.index, this.store, input);
-            else if (input.action === "retry") {
-              check(
-                job!.status === "failed" && job!.attempts < 2,
-                "这次复盘无法再次重试。",
-                409,
-              );
-              job!.status = "queued";
-              delete job!.error;
-              this.retention.save(job!);
-            } else
-              this.retention.dismiss(
-                job!,
-                input.index,
-                this.store,
-                input.action === "undo",
-              );
-            return { ok: true };
-          }),
-        );
+        const mutate = () =>
+          this.ctx.storage.transactionSync(() =>
+            this.retention.receipt(input.requestId, input, () => {
+              const job = input.jobId ? this.retention.get(input.jobId) : null;
+              if (input.action === "adopt" || input.action === "undo") {
+                check(
+                  checkedEpoch === this.store.getMemoryEpoch() &&
+                    !this.store.listPendingJobs().length,
+                  "任务或记忆状态刚刚变化，请重新核对后保存。",
+                  409,
+                );
+              }
+              if (input.action === "settings")
+                this.retention.updateSettings(
+                  input.mode,
+                  input.expectedRevision,
+                );
+              else if (input.action === "adopt") {
+                check(
+                  job?.status === "suggested" || job?.status === "retained",
+                  "建议仍在核对中，请在可以保存时再操作。",
+                  409,
+                );
+                this.retention.adopt(job!, input.index, this.store, input);
+              } else if (
+                input.action === "review" ||
+                input.action === "recheck"
+              ) {
+                check(
+                  job &&
+                    ["queued", "awaiting_commit"].includes(job.status) &&
+                    this.retention.settings().mode !== "off",
+                  "状态已变化，请查看最新结果。",
+                  409,
+                );
+                if (input.action === "review") {
+                  check(job.status === "queued", "建议已在整理。", 409);
+                  job.mode = "suggest";
+                }
+                job.waitReason =
+                  input.action === "review"
+                    ? "已请求整理为建议，后台将先确认可以开始。"
+                    : "已请求重新检查，后台正在核对任务状态。";
+                delete job.nextCheckAt;
+                this.retention.save(job);
+              } else if (input.action === "retry") {
+                check(
+                  job!.status === "failed" &&
+                    job!.attempts < 2 &&
+                    this.retention.settings().mode !== "off",
+                  "这次复盘无法再次重试。",
+                  409,
+                );
+                job!.status = "queued";
+                job!.candidates = [];
+                delete job!.nextCheckAt;
+                delete job!.waitReason;
+                delete job!.error;
+                this.retention.save(job!);
+              } else
+                this.retention.dismiss(
+                  job!,
+                  input.index,
+                  this.store,
+                  input.action === "undo",
+                );
+              return { ok: true };
+            }),
+          );
+        let result = this.retention.priorReceipt(input.requestId, input);
+        if (!result && (input.action === "adopt" || input.action === "undo")) {
+          const permit = await this.withRetentionWrite(
+            identity.accountId,
+            () =>
+              input.action === "adopt"
+                ? this.retentionSource(job!)
+                : authorizeExecution(this.env, p!),
+            mutate,
+          );
+          check(permit.ok, permit.ok ? "" : permit.reason, 409);
+          result = permit.value;
+        } else if (!result) result = mutate();
         await this.schedule();
         return json({
           ...result,
@@ -1147,6 +1297,120 @@ export class AgentChatRouter extends DurableObject<Env> {
         status: error instanceof HttpError ? error.status : 503,
       };
     }
+  }
+  private async annotationSource(
+    ref: ReplyAnnotation,
+    p: ExecutionPrincipal,
+    chatId?: string,
+    project?: ProjectContext,
+  ) {
+    let content: string;
+    let filmId: string | undefined;
+    let disclosures: HistoryDisclosure[] = [];
+    if (ref.kind === "message") {
+      const m =
+        chatId && this.store.contextMessage(p.bindingId, chatId, ref.sourceId);
+      check(
+        m &&
+          this.messageAllowed(m, p, project) &&
+          m.provenance.kind !== "cancelled_reply",
+        "引用来源已不可用。",
+        404,
+      );
+      disclosures = m.replyTo ? this.history.refs(m.replyTo) : [];
+      await this.checkDisclosures(disclosures);
+      content = m.text;
+    } else if (ref.kind === "film") {
+      this.films ??= new FilmStore(this.ctx.storage.sql, (fn) =>
+        this.ctx.storage.transactionSync(fn),
+      );
+      const j = this.films.job(ref.sourceId);
+      check(
+        j &&
+          j.state === "done" &&
+          j.binding &&
+          j.binding.ownerId === p.ownerId &&
+          j.binding.runnerId === p.runnerId &&
+          j.binding.bindingId === p.bindingId &&
+          j.binding.bindingRevision === p.bindingRevision &&
+          j.binding.authEpoch === p.authEpoch &&
+          (!j.input.chatId || j.input.chatId === chatId),
+        "此制作版本已不可用。",
+        404,
+      );
+      content = filmAnnotationText(
+        j,
+        (j.produced && this.films.artifact(j.filmId, j.produced)) ||
+          (j.adopted && this.films.artifact(j.filmId, j.adopted)) ||
+          null,
+      );
+      filmId = j.filmId;
+    } else {
+      let afterSeq = 0;
+      const events: ExecutionRunResult["events"] = [];
+      let result: ExecutionRunResult;
+      do {
+        result = (await callExecutionHub(
+          this.env,
+          p,
+          "tool",
+          { runId: ref.sourceId, afterSeq, limit: 50 },
+          "codex_get_run",
+        )) as unknown as ExecutionRunResult;
+        check(
+          result.run?.runId === ref.sourceId &&
+            result.run.terminal &&
+            result.run.stopConfirmed,
+          "执行结果尚未确认或已不可用。",
+          409,
+        );
+        if (Object.hasOwn(result.run, "output") || !result.hasMore) {
+          events.push(...result.events);
+          break;
+        }
+        events.push(...result.events);
+        check(
+          result.nextAfterSeq > afterSeq && events.length <= 2000,
+          "此旧版执行结果无法定位，请从聊天回答选择原文。",
+          409,
+        );
+        afterSeq = result.nextAfterSeq;
+      } while (result.hasMore);
+      content = executionFinalText(result.run, events);
+    }
+    const text = annotationText(content);
+    try {
+      return { ...resolveAnnotation(ref, content), text, filmId, disclosures };
+    } catch {
+      throw new HttpError(409, "来源已变化，请移除引用并重新选择。");
+    }
+  }
+  private async annotationSources(
+    refs: ReplyAnnotation[] | undefined,
+    p: ExecutionPrincipal,
+    chatId?: string,
+    project?: ProjectContext,
+  ) {
+    if (!refs?.length) return [];
+    const selected = await Promise.all(
+      refs.map((ref) => this.annotationSource(ref, p, chatId, project)),
+    );
+    await authorizeExecution(this.env, p);
+    return selected;
+  }
+  private async jobAnnotations(
+    job: ChatJob,
+    p: ExecutionPrincipal,
+    project?: ProjectContext,
+  ) {
+    const refs = this.store.readMessage(
+      job.bindingId,
+      job.chatId,
+      job.userMessageId,
+    )?.provenance.annotations;
+    return (await this.annotationSources(refs, p, job.chatId, project)).map(
+      ({ source, note }) => ({ source, note }),
+    );
   }
   private historyPolicies() {
     const grants = new Map<
@@ -1487,7 +1751,9 @@ export class AgentChatRouter extends DurableObject<Env> {
       409,
     );
     await this.checkDisclosures(this.history.refs(job.userMessageId));
+    const annotations = await this.jobAnnotations(job, auth.principal, project);
     const context = buildChatContext(this.store, {
+      annotations,
       bindingId: job.bindingId,
       chatId: job.chatId,
       currentMessageId: job.userMessageId,
@@ -1625,6 +1891,11 @@ export class AgentChatRouter extends DurableObject<Env> {
         "项目摘要已变化，请核对摘要后重新发送。",
         409,
       );
+      const annotations = await this.jobAnnotations(
+        initial,
+        auth.principal,
+        project,
+      );
       const context = this.ctx.storage.transactionSync(() => {
         claimed = this.store.claimJob(
           jobId,
@@ -1633,6 +1904,7 @@ export class AgentChatRouter extends DurableObject<Env> {
         );
         if (!claimed) return null;
         return buildChatContext(this.store, {
+          annotations,
           bindingId: claimed.bindingId,
           chatId: claimed.chatId,
           currentMessageId: claimed.userMessageId,
@@ -1683,6 +1955,7 @@ export class AgentChatRouter extends DurableObject<Env> {
         "项目摘要已变化，请核对摘要后重新发送。",
         409,
       );
+      await this.jobAnnotations(active, auth.principal, latestProject);
       const refs = this.history.refs(active.userMessageId);
       await this.checkDisclosures(refs);
       const historySources = this.history.citations(jobId);
@@ -1743,7 +2016,7 @@ export class AgentChatRouter extends DurableObject<Env> {
   }
   private async schedule() {
     const jobs = this.store.listPendingJobs();
-    const pendingRetention = this.retention.pending();
+    const pendingRetention = this.retention.pending(1);
     if (!jobs.length && !pendingRetention.length) {
       await this.ctx.storage.deleteAlarm();
       return;
@@ -1758,7 +2031,12 @@ export class AgentChatRouter extends DurableObject<Env> {
               : (j.leaseUntil ?? Date.now() + 60000),
           ),
           ...(pendingRetention.length
-            ? [Date.now() + (jobs.length ? 30000 : 2500)]
+            ? [
+                Math.max(
+                  Date.now() + 2500,
+                  pendingRetention[0].nextCheckAt || 0,
+                ),
+              ]
             : []),
         ),
       ),
@@ -1776,7 +2054,7 @@ export class AgentChatRouter extends DurableObject<Env> {
         );
       else if (job.status === "queued") this.launch(job.id);
     }
-    if (!this.retentionRunning && !this.store.listPendingJobs().length) {
+    if (!this.retentionRunning) {
       this.retentionRunning = this.processRetention().finally(() => {
         this.retentionRunning = undefined;
       });
@@ -1943,96 +2221,202 @@ export class AgentChatRouter extends DurableObject<Env> {
     }
   }
   private async processRetention() {
-    const job = this.retention.pending()[0];
-    if (!job) return;
+    let job = this.retention.pending(1)[0];
+    if (!job || (job.nextCheckAt || 0) > Date.now()) return;
     try {
+      if (job.status === "reviewing")
+        throw new HttpError(
+          409,
+          "上次整理中断，模型可能已处理。需要时可以手动重试一次。",
+        );
       const { source, auth } = await this.retentionSource(job);
-      if (
-        ["queued", "running"].includes(source.status) ||
-        this.store.listPendingJobs().length
-      )
+      const committing = job.status === "awaiting_commit";
+      const block = ["queued", "running"].includes(source.status)
+        ? "原任务尚在运行，完成后会自动核对。"
+        : committing
+          ? null
+          : await this.retentionBlock(auth.identity.accountId, false);
+      if (!block && !committing) await this.retentionSource(job);
+      // RPC and authorization checks yield to user actions, including disabling retention.
+      const current = this.retention.get(job.id);
+      if (!current || current.status !== job.status) return;
+      job = current;
+      if (block || this.store.listPendingJobs().length) {
+        this.retention.defer(
+          job,
+          block || "有对话任务正在运行，完成后会自动继续。",
+        );
         return;
+      }
       check(
         source.status === "succeeded",
-        "原任务未完成验收，本次复盘已停止。",
+        "原任务未完成验收，本次整理已停止。",
         409,
       );
-      if (job.status === "reviewing")
-        throw Error("上次复盘中断；可手动重试，不会自动重复调用模型。");
-      if (!(await this.retentionIdle(auth.identity.accountId))) return;
-      if (job.status === "queued") {
-        job.status = "reviewing";
-        job.attempts++;
-        job.memoryEpoch = this.store.getMemoryEpoch();
-        this.retention.save(job);
-        const result = await generateChatReply(
-          this.models.configuration(job.modelProfileId),
-          {
-            instructions: retentionInstructions,
-            messages: [
-              {
-                role: "user",
-                content: JSON.stringify(
-                  retentionContext(
-                    job.report,
-                    job.users,
-                    this.store.listMemories(job.bindingId),
-                  ),
-                ),
-              },
-            ],
+      if (committing) {
+        const permit = await this.withRetentionWrite(
+          auth.identity.accountId,
+          () => this.retentionSource(job),
+          () => {
+            const latest = this.retention.get(job.id);
+            if (latest?.status !== "awaiting_commit") return;
+            check(
+              latest.memoryEpoch === this.store.getMemoryEpoch(),
+              "记忆已变化，本次建议未写入；请重新核对。",
+              409,
+            );
+            delete latest.waitReason;
+            delete latest.nextCheckAt;
+            this.ctx.storage.transactionSync(() =>
+              this.retention.commit(latest, this.store),
+            );
           },
-          fetch,
-          { signal: AbortSignal.timeout(30000), maxOutputTokens: 2400 },
         );
-        if (this.retention.get(job.id)?.status !== "reviewing") return;
-        await this.retentionSource(job);
-        check(
-          job.memoryEpoch === this.store.getMemoryEpoch(),
-          "记忆已变化，本次复盘结果未写入。",
-          409,
-        );
-        const output = retentionOutputSchema.parse(
-          JSON.parse(result.reply.text),
-        );
-        this.retention.prepare(job, output.candidates, this.store);
+        if (!permit.ok) {
+          const latest = this.retention.get(job.id);
+          if (latest?.status === "awaiting_commit")
+            this.retention.defer(latest, permit.reason);
+        }
+        return;
       }
-      if (
-        job.status === "awaiting_commit" &&
-        !this.store.listPendingJobs().length
-      ) {
-        await this.retentionSource(job);
-        if (!(await this.retentionIdle(auth.identity.accountId))) return;
-        check(
-          job.memoryEpoch === this.store.getMemoryEpoch(),
-          "记忆已变化，本次复盘结果未写入。",
-          409,
-        );
-        // No await between the final idle check and the atomic memory changes.
-        this.ctx.storage.transactionSync(() => {
-          if (!this.store.listPendingJobs().length)
-            this.retention.commit(structuredClone(job), this.store);
-        });
-      }
+      job.status = "reviewing";
+      job.attempts++;
+      job.memoryEpoch = this.store.getMemoryEpoch();
+      delete job.waitReason;
+      delete job.nextCheckAt;
+      this.retention.save(job);
+      const result = await generateChatReply(
+        this.models.configuration(job.modelProfileId),
+        {
+          instructions: retentionInstructions,
+          messages: [
+            {
+              role: "user",
+              content: JSON.stringify(
+                retentionContext(
+                  job.report,
+                  job.users,
+                  this.store.listMemories(job.bindingId),
+                ),
+              ),
+            },
+          ],
+        },
+        fetch,
+        { signal: AbortSignal.timeout(30000), maxOutputTokens: 2400 },
+      );
+      await this.retentionSource(job);
+      const latest = this.retention.get(job.id);
+      if (latest?.status !== "reviewing") return;
+      check(
+        latest.memoryEpoch === this.store.getMemoryEpoch(),
+        "记忆已变化，本次整理结果未写入。",
+        409,
+      );
+      const output = retentionOutputSchema.parse(JSON.parse(result.reply.text));
+      // Persist extraction even when a foreground task began during the model request.
+      // The next alarm rechecks live write permissions without another model call.
+      this.retention.prepare(latest, output.candidates, this.store);
     } catch (error) {
-      if (this.retention.get(job.id)?.status === "skipped") return;
-      job.status = "failed";
-      job.error =
+      const latest = this.retention.get(job.id);
+      if (
+        !latest ||
+        !["queued", "reviewing", "awaiting_commit"].includes(latest.status)
+      )
+        return;
+      latest.status = "failed";
+      latest.error =
         error instanceof ChatModelError || error instanceof HttpError
           ? error.message
-          : "任务后复盘未完成，原任务结果不受影响。";
-      this.retention.save(job);
+          : "任务后整理未完成，可查看原任务或稍后重试。";
+      delete latest.waitReason;
+      delete latest.nextCheckAt;
+      this.retention.save(latest);
     }
   }
-  private async retentionIdle(accountId: string) {
-    if (await runtimeAdmissionsPaused(this.env)) return false;
-    if (this.store.listPendingJobs().length) return false;
+  private async withRetentionWrite<T>(
+    accountId: string,
+    authorize: () => Promise<unknown>,
+    commit: () => T,
+  ): Promise<{ ok: true; value: T } | { ok: false; reason: string }> {
+    const blocked = (reason: string) => ({ ok: false as const, reason });
+    const reason = await this.retentionBlock(accountId, true);
+    if (reason) return blocked(reason);
+    const token = crypto.randomUUID();
+    const expires = Date.now() + 12000;
+    try {
+      if (
+        !(await reserveRetentionWrite(this.env.DB, accountId, token, expires))
+      )
+        return blocked(
+          "本机执行租约仍未释放或另一次保存尚未结束，稍后会自动核对。",
+        );
+    } catch (error) {
+      return blocked(
+        error instanceof Error && error.message.includes("no such table")
+          ? "本机数据库尚未完成写入保护升级，建议已保留。"
+          : "暂时无法取得本机执行的写入许可，稍后会自动核对。",
+      );
+    }
+    const local = piEnabled(this.env, accountId);
+    try {
+      if (local) {
+        try {
+          const permit = await piCall(
+            this.env,
+            "retention-reserve",
+            {
+              accountId,
+              token,
+              ttlMs: 15000,
+              memoryEpoch: this.store.getMemoryEpoch(),
+            },
+            AbortSignal.timeout(3000),
+          );
+          if (permit.granted !== true)
+            return blocked("有新任务或待恢复的任务，建议已保留。");
+        } catch {
+          return blocked("本机服务尚未确认写入保护，连接或升级后会自动核对。");
+        }
+      }
+      await authorize();
+      if (await runtimeAdmissionsPaused(this.env))
+        return blocked("本机服务正在维护，建议已保留。");
+      if (expires - Date.now() < 1000 || this.store.listPendingJobs().length)
+        return blocked("写入许可已到期或有新对话任务，稍后会自动核对。");
+      // No await until the DO write is committed. New native/Pi admissions are
+      // fenced by their own durable stores throughout this synchronous transaction.
+      return { ok: true, value: commit() };
+    } finally {
+      await Promise.allSettled([
+        releaseRetentionWrite(this.env.DB, accountId, token),
+        ...(local
+          ? [
+              piCall(
+                this.env,
+                "retention-release",
+                { accountId, token },
+                AbortSignal.timeout(2000),
+              ),
+            ]
+          : []),
+      ]);
+    }
+  }
+  private async retentionBlock(
+    accountId: string,
+    writing: boolean,
+  ): Promise<string | null> {
+    if (await runtimeAdmissionsPaused(this.env))
+      return "本机服务正在维护，恢复后会自动继续。";
+    if (this.store.listPendingJobs().length)
+      return "有对话任务正在运行，完成后会自动继续。";
     const native = await this.env.DB.prepare(
       "SELECT 1 FROM agent_workspace_leases l JOIN agent_devices d ON d.runner_id=l.runner_id WHERE d.owner_id=? AND l.expires_at>? LIMIT 1",
     )
       .bind(accountId, Date.now())
       .first();
-    if (native) return false;
+    if (native) return "本机正在执行任务，完成后会自动继续。";
     if (piEnabled(this.env, accountId)) {
       try {
         const activity = await piCall(
@@ -2041,12 +2425,22 @@ export class AgentChatRouter extends DurableObject<Env> {
           { accountId, memoryEpoch: this.store.getMemoryEpoch() },
           AbortSignal.timeout(5000),
         );
-        if (activity.busy !== false) return false;
+        // Version skew: when an older service cannot distinguish live vs recoverable
+        // activity, keep its conservative busy verdict.
+        if (typeof activity.active !== "boolean" && activity.busy !== false)
+          return "本机服务尚未确认空闲，稍后会自动核对。";
+        if (activity.active) return "本机对话正在执行，完成后会自动继续。";
+        if (writing && activity.resumable)
+          return activity.resumable === "waiting_model"
+            ? "另有任务正在等待模型恢复。已保留建议，原任务结束后可安全保存。"
+            : "另有可继续的任务。已保留建议，原任务结束后可安全保存。";
       } catch {
-        return false;
+        return "暂时无法连接本机服务，稍后会自动重新核对。";
       }
     }
-    return !this.store.listPendingJobs().length;
+    return this.store.listPendingJobs().length
+      ? "有对话任务正在运行，完成后会自动继续。"
+      : null;
   }
   async runtimeActivityResult(secret: string) {
     check(
@@ -2064,13 +2458,15 @@ export class AgentChatRouter extends DurableObject<Env> {
           label: "主聊天任务",
           status: job.status,
         })),
-        ...this.retention
-          .pending()
-          .filter((job) => job.status === "reviewing")
+        ...this.ctx.storage.sql
+          .exec<{ id: string }>(
+            "SELECT id FROM agent_retention_jobs WHERE status='reviewing'",
+          )
+          .toArray()
           .map((job) => ({
             id: job.id,
             label: "任务后复盘",
-            status: job.status,
+            status: "reviewing",
           })),
       ],
       unknown: [] as string[],

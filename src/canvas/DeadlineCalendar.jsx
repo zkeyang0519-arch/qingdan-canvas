@@ -142,7 +142,11 @@ export default function DeadlineCalendar({
     >
       <header className="ddl-toolbar">
         <div className="ddl-month-nav">
-          <h2>{monthTitle || "DDL 月历"}</h2>
+          <h2 aria-live="polite" aria-atomic="true">
+            <span key={monthTitle} className="ddl-month-title">
+              {monthTitle || "DDL 月历"}
+            </span>
+          </h2>
           <button
             type="button"
             aria-label="上个月"
@@ -246,7 +250,11 @@ export default function DeadlineCalendar({
                 const task = liveTask || {
                   note: { id: deadlineEditor.noteId },
                   key: deadlineEditor.blockId,
-                  block: { dueAt: deadlineEditor.dueAt, dueStartAt: deadlineEditor.dueStartAt, done: false },
+                  block: {
+                    dueAt: deadlineEditor.dueAt,
+                    dueStartAt: deadlineEditor.dueStartAt,
+                    done: false,
+                  },
                   locked: true,
                 };
                 const text = event.title,
@@ -304,7 +312,10 @@ export default function DeadlineCalendar({
                             type="button"
                             disabled={frozen}
                             aria-label={`修改截止时间：${text}`}
-                            title={formatDeadlineRange(task.block.dueAt, task.block.dueStartAt)}
+                            title={formatDeadlineRange(
+                              task.block.dueAt,
+                              task.block.dueStartAt,
+                            )}
                           >
                             <Clock3 size={13} />
                             改期

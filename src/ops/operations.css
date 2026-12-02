@@ -1400,3 +1400,17 @@
     animation: none;
   }
 }
+.ops-save-receipt:not(:empty) {
+  position: absolute;
+  inset: 8px auto auto 50%;
+  translate: -50% 0;
+  z-index: 2;
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: #e7f2e6;
+  color: #31583c;
+  font-size: 12px;
+  pointer-events: none;
+}
+.ops-record[data-saved] { background-color: #e9f3e6; }
+.ops-toolbar-spacer[role="status"] { color: #526859; font-size: 12px; }

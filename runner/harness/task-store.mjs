@@ -53,6 +53,9 @@ export class TaskStore {
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS task_answers(id TEXT PRIMARY KEY, task TEXT NOT NULL, question TEXT NOT NULL, status TEXT NOT NULL, value TEXT NOT NULL, UNIQUE(task,question))",
     );
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS retention_write_permit(id INTEGER PRIMARY KEY, token TEXT NOT NULL, expires INTEGER NOT NULL)",
+    );
     for (const row of this.db
       .prepare("SELECT scope,pid FROM task_leases")
       .all()) {
@@ -70,10 +73,12 @@ export class TaskStore {
     const key = scopeKey(scope);
     const result = this.db
       .prepare(
-        `INSERT INTO task_leases VALUES(?,?,?,?) ON CONFLICT(scope) DO UPDATE SET
+        `INSERT INTO task_leases SELECT ?,?,?,? WHERE NOT EXISTS(
+          SELECT 1 FROM retention_write_permit WHERE expires>?)
+          ON CONFLICT(scope) DO UPDATE SET
       owner=excluded.owner,pid=excluded.pid,expires=excluded.expires WHERE task_leases.expires<? OR task_leases.owner=?`,
       )
-      .run(key, owner, process.pid, now + 600000, now, owner);
+      .run(key, owner, process.pid, now + 600000, now, now, owner);
     if (!result.changes)
       throw Error("这段对话已有任务正在运行，请等待或停止后再继续。");
   }
@@ -360,12 +365,52 @@ export class TaskStore {
       .prepare("DELETE FROM task_retention_outbox WHERE task=?")
       .run(taskId);
   }
-  hasResumableContext(memoryEpoch) {
+  retentionContext(memoryEpoch) {
+    const row = this.db
+      .prepare(
+        `SELECT json_extract(t.state,'$.status') AS status,
+         EXISTS(SELECT 1 FROM task_leases l WHERE l.scope=t.scope AND l.expires>?) OR
+         (json_type(t.state,'$.resume')='object' AND EXISTS(
+           SELECT 1 FROM task_answers a WHERE a.task=t.id AND a.status='queued')) AS active
+         FROM tasks t WHERE json_extract(t.state,'$.status') NOT IN ('completed','cancelled')
+         AND json_extract(t.state,'$.memoryEpoch')=? ORDER BY active DESC,t.updated DESC LIMIT 1`,
+      )
+      .get(Date.now(), memoryEpoch);
+    return { active: !!row?.active, resumable: row?.status ?? null };
+  }
+  writingRetention() {
+    return !!this.db
+      .prepare("SELECT 1 FROM retention_write_permit WHERE expires>?")
+      .get(Date.now());
+  }
+  reserveRetention(token, memoryEpoch, expires) {
+    const now = Date.now();
+    if (
+      typeof token !== "string" ||
+      !token ||
+      token.length > 128 ||
+      !Number.isSafeInteger(memoryEpoch) ||
+      memoryEpoch < 0 ||
+      !Number.isSafeInteger(expires) ||
+      expires <= now ||
+      expires > now + 20000
+    )
+      return false;
     return !!this.db
       .prepare(
-        "SELECT 1 FROM tasks WHERE json_extract(state,'$.status') NOT IN ('completed','cancelled') AND json_extract(state,'$.memoryEpoch')=? LIMIT 1",
+        `INSERT INTO retention_write_permit SELECT 1,?,?
+      WHERE NOT EXISTS(SELECT 1 FROM task_leases WHERE expires>?)
+      AND NOT EXISTS(SELECT 1 FROM tasks WHERE json_extract(state,'$.memoryEpoch')=?
+        AND json_extract(state,'$.status') NOT IN ('completed','cancelled'))
+      ON CONFLICT(id) DO UPDATE SET token=excluded.token,expires=excluded.expires
+      WHERE retention_write_permit.expires<=?`,
       )
-      .get(memoryEpoch);
+      .run(token, expires, now, memoryEpoch, now).changes;
+  }
+  releaseRetention(token) {
+    this.db
+      .prepare("DELETE FROM retention_write_permit WHERE token=?")
+      .run(token);
   }
   recipes(scope) {
     const visible = new Set([...(scope.visible || []), scope.userMessageId]);

@@ -1,3 +1,8 @@
+import { newAnnotation } from "./ReplyAnnotations.jsx";
+import {
+  annotationText,
+  filmAnnotationText,
+} from "../../shared/agent/reply-annotation";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -581,6 +586,13 @@ function FilmEditor({
   const [roleIndex, setRoleIndex] = useState(0);
   const current = view ? jobs.find((j) => j.id === view) : jobs[0],
     a = (id) => artifacts.find((x) => x.id === id);
+  const filmExcerpt = useRef(null);
+  const [filmQuoteError, setFilmQuoteError] = useState("");
+  const versionText = current
+    ? annotationText(
+        filmAnnotationText(current, a(current.produced) || a(current.adopted)),
+      )
+    : "";
   const submission =
     current?.waaoSubmission ?? a(current?.produced)?.details?.submission;
   const media = (x) => filmUrl(scope, "/" + id + "/media/" + x.mediaId);
@@ -1351,25 +1363,46 @@ function FilmEditor({
               ))}
             </details>
           )}
-          {onQuote && (
-            <button
-              onClick={() =>
-                onQuote(
-                  card.spec.title +
-                    " · " +
-                    goalNames[current.input.goal] +
-                    " · " +
-                    stateNames[current.state] +
-                    "\n[轻单制作 " +
-                    id +
-                    "/" +
-                    current.id +
-                    "]",
-                )
-              }
-            >
-              引用此版本到聊天
-            </button>
+          {onQuote && current.state === "done" && (
+            <>
+              <details>
+                <summary>可引用的版本原文</summary>
+                <pre ref={filmExcerpt}>{versionText}</pre>
+              </details>
+              <button
+                onClick={() => {
+                  const s = window.getSelection();
+                  const r =
+                    s?.rangeCount && !s.isCollapsed ? s.getRangeAt(0) : null;
+                  if (
+                    r &&
+                    (!filmExcerpt.current?.contains(r.startContainer) ||
+                      !filmExcerpt.current.contains(r.endContainer))
+                  ) {
+                    setFilmQuoteError(
+                      "请在本版原文中选择，或取消选区后引用整版。",
+                    );
+                    return;
+                  }
+                  let bounds = null;
+                  if (r) {
+                    const lead = document.createRange();
+                    lead.selectNodeContents(filmExcerpt.current);
+                    lead.setEnd(r.startContainer, r.startOffset);
+                    const start = lead.toString().length;
+                    bounds = { start, end: start + r.toString().length };
+                  }
+                  setFilmQuoteError("");
+                  onQuote(
+                    newAnnotation("film", current.id, versionText, bounds),
+                  );
+                }}
+                onMouseDown={(e) => e.preventDefault()}
+              >
+                引用此版本到聊天
+              </button>
+              {filmQuoteError && <p role="alert">{filmQuoteError}</p>}
+            </>
           )}
           {source && current.state === "done" && current.stage !== "probe" && (
             <p>

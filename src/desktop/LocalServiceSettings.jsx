@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 
 export default function LocalServiceSettings({ bridge }) {
   const [state, setState] = useState(null),
-    [busy, setBusy] = useState(false),
+    [pending, setPending] = useState(""),
     [error, setError] = useState("");
   useEffect(() => {
     if (!bridge?.getLocalService) return;
@@ -26,8 +26,8 @@ export default function LocalServiceSettings({ bridge }) {
   }, [bridge]);
   if (!bridge?.getLocalService) return null;
   async function run(method) {
-    if (busy) return;
-    setBusy(true);
+    if (pending) return;
+    setPending(method);
     setError("");
     try {
       const result = await bridge[method]();
@@ -35,9 +35,10 @@ export default function LocalServiceSettings({ bridge }) {
     } catch (cause) {
       setError(cause.message || "本地服务操作未完成。");
     } finally {
-      setBusy(false);
+      setPending("");
     }
   }
+  const busy = !!pending;
   const online = ["online", "external"].includes(state?.status);
   return (
     <section className="island-local-service" aria-label="本地服务设置">
@@ -64,20 +65,25 @@ export default function LocalServiceSettings({ bridge }) {
             )
           }
         >
-          {busy || state?.status === "starting"
-            ? "正在准备…"
-            : online
-              ? "打开工作区"
-              : state?.status === "conflict"
-                ? "重新检测"
-                : state?.status === "error"
-                  ? "重试连接"
-                  : "添加本地服务"}
+          {pending === "openLocalWorkspace"
+            ? "正在打开…"
+            : pending === "getLocalService" && state?.status === "conflict"
+              ? "正在检测…"
+              : ["startLocalService", "retryLocalService"].includes(pending) ||
+                  state?.status === "starting"
+                ? "正在准备…"
+                : online
+                  ? "打开工作区"
+                  : state?.status === "conflict"
+                    ? "重新检测"
+                    : state?.status === "error"
+                      ? "重试连接"
+                      : "添加本地服务"}
         </button>
       </div>
       <p
         className="island-update-message"
-        role={error || state?.error ? "status" : undefined}
+        role={error || state?.error ? "alert" : "status"}
       >
         {error ||
           state?.error ||
@@ -93,7 +99,7 @@ export default function LocalServiceSettings({ bridge }) {
           disabled={busy}
           onClick={() => run("stopLocalService")}
         >
-          停用本地服务
+          {pending === "stopLocalService" ? "正在停用…" : "停用本地服务"}
         </button>
       )}
       {["external", "stopped", "unsupported"].includes(state?.status) && (
@@ -102,7 +108,7 @@ export default function LocalServiceSettings({ bridge }) {
           disabled={busy}
           onClick={() => run("getLocalService")}
         >
-          重新检测
+          {pending === "getLocalService" ? "正在检测…" : "重新检测"}
         </button>
       )}
       {(error || ["error", "unsupported"].includes(state?.status)) && (

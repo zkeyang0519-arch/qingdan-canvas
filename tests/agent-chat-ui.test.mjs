@@ -170,6 +170,7 @@ function fixture({ configured = true, bound = true, existing = false } = {}) {
     }
     if (route.startsWith("/api/agent/project/state"))
       return structuredClone(project);
+    if (route.endsWith("/annotation-source")) return { text: assistant.text };
     if (route.endsWith("/send")) {
       selected = thread;
       const message = {
@@ -180,6 +181,13 @@ function fixture({ configured = true, bound = true, existing = false } = {}) {
         role: "user",
         createdAt: thread.createdAt,
         text: options.body.text,
+        ...(options.body.annotations
+          ? {
+              provenance: {
+                annotations: structuredClone(options.body.annotations),
+              },
+            }
+          : {}),
         tasks: [],
         memories: [],
       };
@@ -371,6 +379,79 @@ async function mount(f, extra = {}) {
   return close;
 }
 
+test("批注独立于聊天草稿，重新进入可编辑、移除；送达后可查看已发送原文", async () => {
+  const f = fixture({ existing: true });
+  let close = await mount(f);
+  try {
+    await edit("聊天消息", "保留追问");
+    const quote = () => act(async () => field("引用回答").click());
+    await quote();
+    await edit("编辑批注 1", "核对首条");
+    assert.equal(field("聊天消息").value, "保留追问");
+    await quote();
+    await edit("编辑批注 2", "另一条");
+    assert.equal(
+      document.querySelectorAll('[aria-label="待发送引用"] li').length,
+      2,
+    );
+    await close();
+    close = await mount(f);
+    assert.equal(
+      document.querySelectorAll('[aria-label="待发送引用"] li').length,
+      2,
+    );
+    await act(async () => field("移除引用 2").click());
+    assert.equal(field("聊天消息").value, "保留追问");
+    await act(async () => field("发送").click());
+    const body = f.calls.find((x) => x.route.endsWith("/send")).body;
+    assert.equal(body.text, "保留追问");
+    assert.equal(body.annotations.length, 1);
+    assert.equal(body.annotations[0].note, "核对首条");
+    assert.ok(!("preview" in body.annotations[0]));
+    const chip = document.querySelector('[aria-label="这条消息的引用"] button');
+    assert.ok(chip);
+    await act(async () => chip.click());
+    assert.ok(
+      document.querySelector(".qd-reference-source mark") ||
+        document.querySelector("[data-reply-source]"),
+    );
+  } finally {
+    await close();
+  }
+});
+test("source rejection preserves the question and annotations until the user removes the invalid reference", async () => {
+  const f = fixture({ existing: true });
+  const original = f.requestCloud;
+  let rejected = 0;
+  f.requestCloud = async (route, options = {}) => {
+    if (route.endsWith("/send") && options.body?.annotations?.length) {
+      rejected++;
+      throw Object.assign(Error("引用来源已不可用。"), { status: 404 });
+    }
+    return original(route, options);
+  };
+  const close = await mount(f);
+  try {
+    await act(async () => field("引用回答").click());
+    await edit("聊天消息", "再检查一次");
+    await act(async () => field("发送").click());
+    assert.equal(rejected, 1);
+    assert.equal(
+      document.querySelectorAll('[aria-label="待发送引用"] li').length,
+      1,
+    );
+    assert.equal(field("聊天消息").value, "再检查一次");
+    assert.match(document.body.textContent, /来源已不可用/);
+    await act(async () => field("移除引用 1").click());
+    await act(async () => field("发送").click());
+    assert.equal(
+      f.calls.find((x) => x.route.endsWith("/send")).body.text,
+      "再检查一次",
+    );
+  } finally {
+    await close();
+  }
+});
 const recallProjects = [
   {
     bindingId: "bound",

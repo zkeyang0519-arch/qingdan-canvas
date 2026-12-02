@@ -17,6 +17,8 @@ import {
   Maximize,
   Share2,
   Download,
+  LoaderCircle,
+  Check,
   Search,
   X,
   Trash2,
@@ -59,6 +61,7 @@ import {
   SearchPanel,
   HelpPanel,
   TrashPanel,
+  DialogSurface,
   Modal,
 } from "./canvas/Panels.jsx";
 import {
@@ -67,7 +70,6 @@ import {
   makeBlock,
   patchObjects,
   deleteObjects,
-  duplicateObjects,
   takeOutObject,
   deleteCollectedObjects,
   getView,
@@ -149,6 +151,14 @@ export default function CanvasWorkspace({
     );
   const [sharing, setSharing] = useState(false),
     [imagePreview, setImagePreview] = useState(null);
+  const [shareError, setShareError] = useState("");
+  const [shareMessage, setShareMessage] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [located, setLocated] = useState(null);
+  const locationTimer = useRef(null);
+  const exportingRef = useRef(false);
+  const inviteRequest = useRef(0);
+  const inviteBusy = useRef(false);
   const [reference, setReference] = useState(null);
   const [operationsOpen, setOperationsOpen] = useState(false);
   const [menuDialog, setMenuDialog] = useState(null),
@@ -165,6 +175,19 @@ export default function CanvasWorkspace({
     setToast({ text, action });
     toastTimer.current = setTimeout(() => setToast(null), action ? 8000 : 4000);
   }, []);
+  useEffect(
+    () => () => {
+      clearTimeout(toastTimer.current);
+      clearTimeout(locationTimer.current);
+      inviteRequest.current++;
+    },
+    [],
+  );
+  const markLocated = (id) => {
+    clearTimeout(locationTimer.current);
+    setLocated(id);
+    locationTimer.current = setTimeout(() => setLocated(null), 2000);
+  };
   const exitEdit = useCallback(() => {
     setEditing(null);
     workspace.end();
@@ -331,6 +354,7 @@ export default function CanvasWorkspace({
         y: size.height / 2 - (placed.y + placed.height / 2) * scale,
       });
       setSelection([object.id]);
+      markLocated(object.id);
     }
   };
   const fit = () =>
@@ -348,6 +372,7 @@ export default function CanvasWorkspace({
       return;
     }
     exitEdit();
+    const before = workspace.current.current;
     update((s) =>
       deleteObjects(
         s,
@@ -355,10 +380,28 @@ export default function CanvasWorkspace({
       ),
     );
     setSelection([]);
+    const batch = workspace.current.current.trash.find(
+      (item) => !before.trash.some((previous) => previous.id === item.id),
+    );
+    if (batch)
+      showToast("已移入本机回收站", {
+        label: "撤销",
+        run: () => restoreFromTrash(batch.id),
+      });
+  };
+  const restoreFromTrash = (id) => {
+    if (!workspace.current.current.trash.some((item) => item.id === id)) return;
+    update((s) => restoreTrash(s, id));
+    showToast(
+      workspace.current.current.trash.some((entry) => entry.id === id)
+        ? "暂时无法恢复，请检查原清单是否已锁定。"
+        : "已从回收站恢复",
+    );
   };
   const locate = (id) => {
     const object = workspace.current.current.objects.find((o) => o.id === id);
     if (!object) return;
+    markLocated(id);
     setPanel(null);
     const parents = ancestors(workspace.current.current.objects, id);
     const enclosingCollection = parents.find((o) => o.type === "collection");
@@ -393,6 +436,9 @@ export default function CanvasWorkspace({
     setSelection([id]);
   };
   const backup = async () => {
+    if (exportingRef.current) return;
+    exportingRef.current = true;
+    setExporting(true);
     try {
       const bytes = await exportArchive(
         workspace.current.current,
@@ -405,6 +451,9 @@ export default function CanvasWorkspace({
       showToast("已导出包含图片的画布备份");
     } catch (err) {
       showToast(err.message);
+    } finally {
+      exportingRef.current = false;
+      setExporting(false);
     }
   };
   const pickReference = (noteId, blockId) => {
@@ -446,10 +495,26 @@ export default function CanvasWorkspace({
       const created = objects
         .filter((o) => !previousIds.has(o.id))
         .map((o) => o.id);
-      if (created.length) setSelection(created);
+      if (created.length) {
+        setSelection(created);
+        markLocated(created[0]);
+      }
     } else if (action.id === "delete") {
       canvas.current?.animateCollection(before, workspace.current.current);
       setSelection([]);
+    } else if (
+      [
+        "lock",
+        "unlock",
+        "front",
+        "back",
+        "rename",
+        "convert",
+        "colors",
+      ].includes(action.id)
+    ) {
+      if (workspace.current.current !== before)
+        markLocated(action.target.objectId);
     } else if (action.id === "dissolve") {
       setSelection((previous) =>
         previous.filter((id) => objects.some((o) => o.id === id)),
@@ -520,12 +585,20 @@ export default function CanvasWorkspace({
         return applyMenuAction(action);
     }
   };
+  const runHistory = (direction) => {
+    if (workspace[direction]())
+      showToast(direction === "undo" ? "已撤销上一步" : "已重做上一步");
+  };
   useEffect(() => {
     const key = (event) => {
       if (
         event.defaultPrevented ||
         event.isComposing ||
-        event.target.closest("input,textarea,[contenteditable=true]")
+        event.target.closest?.(
+          'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"],[role="menu"]',
+        ) ||
+        imagePreview ||
+        operationsOpen
       )
         return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
@@ -557,10 +630,16 @@ export default function CanvasWorkspace({
         event.target.closest("button,[role=option]")
       )
         return;
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+      const command = event.ctrlKey || event.metaKey;
+      const letter = event.key.toLowerCase();
+      if (
+        command &&
+        !event.altKey &&
+        (letter === "z" || (event.ctrlKey && !event.metaKey && letter === "y"))
+      ) {
         event.preventDefault();
         exitEdit();
-        event.shiftKey ? workspace.redo() : workspace.undo();
+        runHistory(letter === "y" || event.shiftKey ? "redo" : "undo");
       } else if (
         (event.ctrlKey || event.metaKey) &&
         event.key.toLowerCase() === "d"
@@ -568,7 +647,11 @@ export default function CanvasWorkspace({
         event.preventDefault();
         exitEdit();
         if (arranged) canvas.current?.duplicateSelected();
-        else update((s) => duplicateObjects(s, selection));
+        else
+          applyMenuAction({
+            id: "duplicate",
+            target: { ids: selection, objectId: selection[0] },
+          });
       } else if (
         event.key.toLowerCase() === "n" &&
         !event.ctrlKey &&
@@ -604,26 +687,41 @@ export default function CanvasWorkspace({
   });
   const shareNow = async (rotate = false) => {
     setPanel("share");
-    if (share && !rotate) return;
+    if (inviteBusy.current || (share && !rotate)) return;
+    const request = ++inviteRequest.current;
+    inviteBusy.current = true;
     setSharing(true);
+    setShareError("");
+    setShareMessage("");
     try {
       const result = await api(`/api/rooms/${room.id}/invite`, {
         method: "POST",
         body: {},
       });
+      if (request !== inviteRequest.current) return;
       setShare(inviteLink(room.id, result.invite));
+      setShareMessage(
+        rotate && share ? "已生成新链接，旧链接已失效。" : "邀请链接已准备好。",
+      );
     } catch (err) {
-      showToast(err.message);
+      if (request === inviteRequest.current)
+        setShareError(err.message || "无法生成邀请链接，请重试。");
     } finally {
-      setSharing(false);
+      if (request === inviteRequest.current) {
+        inviteBusy.current = false;
+        setSharing(false);
+      }
     }
   };
   const copyShare = async () => {
+    if (!share || inviteBusy.current || shareError) return;
+    const request = inviteRequest.current;
     try {
       await navigator.clipboard.writeText(share);
-      showToast("邀请链接已复制");
+      if (request === inviteRequest.current) setShareMessage("邀请链接已复制");
     } catch {
-      showToast("请选中邀请链接并复制");
+      if (request === inviteRequest.current)
+        setShareMessage("请选中邀请链接并复制");
     }
   };
   useEffect(() => {
@@ -646,7 +744,9 @@ export default function CanvasWorkspace({
           error={preparationError}
         />
         <span className="brand-mark" />
-        <p>{workspace.error || "正在打开画布…"}</p>
+        <p role={workspace.error ? "alert" : "status"}>
+          {workspace.error || "正在打开画布…"}
+        </p>
         <button onClick={onLeave}>返回画布列表</button>
       </div>
     );
@@ -737,6 +837,12 @@ export default function CanvasWorkspace({
               <span
                 className={`sync-indicator ${workspace.status}`}
                 role="status"
+                aria-atomic="true"
+                title={
+                  workspace.status === "offline"
+                    ? "当前修改保留在本机，重新连接后继续同步"
+                    : label
+                }
               >
                 <span className="status-dot" />
                 {label}
@@ -799,11 +905,17 @@ export default function CanvasWorkspace({
               </button>
               <button
                 className="icon-button"
-                aria-label="导出备份"
-                title="导出含图片的备份"
+                aria-label={exporting ? "正在打包备份" : "导出备份"}
+                aria-busy={exporting}
+                disabled={exporting}
+                title={exporting ? "正在打包图片与画布…" : "导出含图片的备份"}
                 onClick={backup}
               >
-                <Download size={18} />
+                {exporting ? (
+                  <LoaderCircle size={18} className="spin" />
+                ) : (
+                  <Download size={18} />
+                )}
               </button>
               <button
                 className="icon-button hide-small"
@@ -916,6 +1028,7 @@ export default function CanvasWorkspace({
             </Suspense>
           ) : arranged ? (
             <ArrangedWorkspace
+              onHistory={runHistory}
               workspace={workspace}
               boardId={room.id}
               editing={editing}
@@ -942,6 +1055,8 @@ export default function CanvasWorkspace({
               workspace={workspace}
               boardId={room.id}
               view={view}
+              temporaryVisible={located}
+              onObjectPlaced={markLocated}
               onView={onView}
               selection={selection}
               setSelection={setSelection}
@@ -1013,7 +1128,7 @@ export default function CanvasWorkspace({
                 disabled={!workspace.canUndo || readOnly}
                 onClick={() => {
                   exitEdit();
-                  workspace.undo();
+                  runHistory("undo");
                 }}
                 aria-label="撤销"
               >
@@ -1021,7 +1136,7 @@ export default function CanvasWorkspace({
               </button>
               <button
                 disabled={!workspace.canRedo || readOnly}
-                onClick={() => workspace.redo()}
+                onClick={() => runHistory("redo")}
                 aria-label="重做"
               >
                 <Redo2 size={19} />
@@ -1044,13 +1159,17 @@ export default function CanvasWorkspace({
             <div className="canvas-banner" role="alert">
               {workspace.error}
               <button onClick={workspace.retry}>重试</button>
-              <button onClick={backup}>导出备份</button>
+              <button onClick={backup} disabled={exporting}>
+                {exporting ? "正在打包…" : "导出备份"}
+              </button>
             </div>
           )}
           {workspace.conflict && (
             <div className="canvas-banner conflict" role="alert">
               <span>{workspace.conflict}</span>
-              <button onClick={backup}>先导出草稿</button>
+              <button onClick={backup} disabled={exporting}>
+                {exporting ? "正在打包…" : "先导出草稿"}
+              </button>
               <button onClick={() => workspace.resolve("local")}>
                 保留我的冲突内容
               </button>
@@ -1168,6 +1287,7 @@ export default function CanvasWorkspace({
           )}
           {container && !operationsOpen && (
             <CollectionPanel
+              located={located}
               container={container}
               state={state}
               workspace={workspace}
@@ -1225,17 +1345,21 @@ export default function CanvasWorkspace({
               state={state}
               readOnly={readOnly}
               onClose={() => setPanel(null)}
-              onRestore={(id) => update((s) => restoreTrash(s, id))}
+              onRestore={restoreFromTrash}
             />
           )}
           {panel === "help" && <HelpPanel onClose={() => setPanel(null)} />}
           {panel === "share" && (
-            <div className="dialog-backdrop">
-              <section
+            <div
+              className="dialog-backdrop"
+              onClick={(event) => {
+                if (event.target === event.currentTarget) setPanel(null);
+              }}
+            >
+              <DialogSurface
                 className="dialog"
-                role="dialog"
-                aria-modal="true"
                 aria-label="邀请协作"
+                onClose={() => setPanel(null)}
               >
                 <button
                   className="dialog-close icon-button"
@@ -1251,37 +1375,67 @@ export default function CanvasWorkspace({
                   邀请链接
                   <textarea
                     readOnly
-                    value={share || "正在生成邀请链接…"}
-                    onFocus={(e) => e.target.select()}
+                    value={sharing || shareError ? "" : share}
+                    placeholder={
+                      sharing
+                        ? share
+                          ? "正在重置邀请链接…"
+                          : "正在生成邀请链接…"
+                        : "尚无可复制的链接"
+                    }
+                    onFocus={(event) => event.target.select()}
                   />
                 </label>
                 <button
                   className="primary wide"
                   onClick={copyShare}
-                  disabled={!share || sharing}
+                  disabled={!share || sharing || !!shareError}
                 >
-                  <Copy size={16} />
-                  复制邀请链接
+                  {shareMessage === "邀请链接已复制" ? (
+                    <Check size={16} />
+                  ) : (
+                    <Copy size={16} />
+                  )}
+                  {shareMessage === "邀请链接已复制"
+                    ? "已复制邀请链接"
+                    : "复制邀请链接"}
                 </button>
                 <div className="share-note">
                   重置会让旧链接失效，已加入的成员仍可访问。
                 </div>
+                {shareError && (
+                  <p className="form-error" role="alert">
+                    {shareError}
+                  </p>
+                )}
+                <p className="share-feedback" role="status" aria-atomic="true">
+                  {sharing
+                    ? share
+                      ? "正在重置邀请链接…"
+                      : "正在生成邀请链接…"
+                    : shareMessage}
+                </p>
                 <button
                   className="text-button"
                   disabled={sharing}
                   onClick={() => void shareNow(true)}
                 >
-                  重置邀请链接
+                  {shareError ? "重试生成邀请链接" : "重置邀请链接"}
                 </button>
-              </section>
+              </DialogSurface>
             </div>
           )}
           {imagePreview && (
-            <div
+            <DialogSurface
               className="image-lightbox"
+              aria-label="图片预览"
+              onClose={() => setImagePreview(null)}
               onClick={() => setImagePreview(null)}
             >
-              <button aria-label="关闭预览">
+              <button
+                aria-label="关闭预览"
+                onClick={() => setImagePreview(null)}
+              >
                 <X />
               </button>
               <img
@@ -1292,7 +1446,7 @@ export default function CanvasWorkspace({
                 }
                 alt="图片预览"
               />
-            </div>
+            </DialogSurface>
           )}
           {toast && (
             <div className="toast cloud-toast" role="status">
