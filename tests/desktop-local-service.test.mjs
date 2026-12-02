@@ -1,9 +1,28 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { createServer } from "node:http";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { createManagedLocalService } from "../desktop/local-service.cjs";
+import { createExperienceServer } from "../scripts/lib/agent-experience-server.mjs";
+import { createDesktopOnlineApi } from "../desktop/online-api.cjs";
+
+async function onLoopback(t, server) {
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const port = server.address().port;
+  const close = async () => {
+    if (!server.listening) return;
+    const closed = new Promise((resolve) => server.close(resolve));
+    server.closeAllConnections();
+    await closed;
+  };
+  t.after(close);
+  return { port, close };
+}
 
 async function fixture(t, options = {}) {
   const directory = await mkdtemp(path.resolve(".tmp/local-service-test-"));
@@ -75,6 +94,8 @@ async function fixture(t, options = {}) {
 }
 test("managed service coalesces starts, persists outside the bundle and confirms its own process exit", async (t) => {
   const f = await fixture(t);
+  assert.equal((await f.service.initialize()).status, "stopped");
+  assert.equal(f.children.length, 0);
   await Promise.all([f.service.start(), f.service.start()]);
   assert.equal(f.children.length, 1);
   assert.equal(f.service.state().status, "online");
@@ -91,16 +112,254 @@ test("managed service coalesces starts, persists outside the bundle and confirms
   assert.equal(f.service.state().status, "stopped");
   assert.deepEqual(JSON.parse(await readFile(retained, "utf8")), config);
   assert.deepEqual(f.commands.slice(-3), ["pause", "checkpoint", "stop"]);
-  assert.equal((await f.service.start()).status, "online");
+  assert.equal((await f.service.initialize()).status, "online");
   assert.equal(f.children.length, 2);
 });
-test("an independent local service is detected without starting, stopping or replacing it", async (t) => {
-  const f = await fixture(t, { isPortInUse: async () => true });
-  assert.equal((await f.service.start()).status, "external");
+for (const publicHost of ["127.0.0.1", "localhost"])
+  test(`first launch discovers the experience server on ${publicHost} without enabling a managed child`, async (t) => {
+    const web = await onLoopback(t, createServer());
+    const app = await onLoopback(
+      t,
+      createExperienceServer({
+        upstream: `http://127.0.0.1:${web.port}`,
+        publicHost,
+      }),
+    );
+    const address = `http://${publicHost}:${app.port}`;
+    const identity = await fetch(address + "/api/local-service/version");
+    assert.equal((await identity.json()).service, "qingdan-agent");
+    const f = await fixture(t, {
+      publicHost,
+      ports: { app: app.port, web: web.port },
+      isPortInUse: undefined,
+    });
+    const found = await f.service.initialize();
+    assert.equal(found.status, "external");
+    assert.equal(found.enabled, false);
+    assert.equal(found.managed, false);
+    assert.equal((await f.service.start()).status, "external");
+    assert.deepEqual(await f.service.openWorkspace(), {
+      url: address + "/app",
+    });
+    await f.service.pause();
+    await f.service.stop();
+    assert.equal(f.children.length, 0);
+    assert.deepEqual(f.commands, []);
+    assert.equal(
+      (await fetch(address + "/api/local-service/version")).status,
+      200,
+    );
+  });
+test("a new installation passively discovers compatible legacy servers and rechecks before opening", async (t) => {
+  let body = { protocol: 1, managed: false };
+  const requests = [];
+  const app = await onLoopback(
+    t,
+    createServer((req, res) => {
+      requests.push({
+        method: req.method,
+        path: req.url,
+        cookie: req.headers.cookie,
+        authorization: req.headers.authorization,
+      });
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    }),
+  );
+  const web = await onLoopback(t, createServer());
+  await web.close();
+  const f = await fixture(t, {
+    ports: { app: app.port, web: web.port },
+    isPortInUse: undefined,
+  });
+  assert.equal((await f.service.initialize()).status, "external");
+  body = { managed: true, protocol: 1, version: "0.3.12-beta.12" };
+  assert.equal((await f.service.refreshDiscovery()).status, "external");
+  body = { service: "different-product", managed: false, protocol: 1 };
+  await assert.rejects(f.service.openWorkspace({ accountId: "test-account" }));
+  assert.equal(f.service.state().status, "conflict");
+  assert.equal((await f.service.start()).status, "conflict");
+  body = { managed: false, protocol: 1 };
+  assert.equal((await f.service.refreshDiscovery()).status, "external");
+  await app.close();
+  await assert.rejects(f.service.openWorkspace());
+  assert.equal(f.service.state().status, "stopped");
   assert.equal(f.children.length, 0);
-  await f.service.pause();
-  await f.service.stop();
+  assert.ok(requests.length >= 4);
+  for (const req of requests) {
+    assert.deepEqual(req, {
+      method: "GET",
+      path: "/api/local-service/version",
+      cookie: undefined,
+      authorization: undefined,
+    });
+  }
+});
+test("a foreign app listener or a web port on its own is a conflict, not a workspace", async (t) => {
+  let reply = [200, "text/html", "<html>Other app</html>"];
+  const app = await onLoopback(
+    t,
+    createServer((_req, res) => {
+      res.writeHead(reply[0], { "content-type": reply[1] });
+      res.end(reply[2]);
+    }),
+  );
+  const web = await onLoopback(t, createServer());
+  const f = await fixture(t, {
+    ports: { app: app.port, web: web.port },
+    isPortInUse: undefined,
+  });
+  assert.equal((await f.service.initialize()).status, "conflict");
+  for (const other of [
+    [200, "application/json", '{"version":"1.0"}'],
+    [
+      200,
+      "application/json",
+      '{"service":"qingdan-agent","protocol":99,"managed":false}',
+    ],
+    [404, "application/json", '{"protocol":1,"managed":false}'],
+  ]) {
+    reply = other;
+    assert.equal((await f.service.start()).status, "conflict");
+  }
+  await app.close();
+  assert.equal((await f.service.start()).status, "conflict");
+  await assert.rejects(f.service.openWorkspace());
+  await web.close();
+  assert.equal((await f.service.refreshDiscovery()).status, "stopped");
+  assert.equal(f.children.length, 0);
   assert.deepEqual(f.commands, []);
+  assert.equal((await f.service.start()).status, "online");
+  assert.equal(f.children.length, 1);
+});
+test("pre-version services need both local Worker health and the independent Agent bridge", async (t) => {
+  const agentBridge = createDesktopOnlineApi({});
+  const desktopBridge = createDesktopOnlineApi({
+    instanceId: "existing-desktop",
+  });
+  t.after(() => {
+    agentBridge.close();
+    desktopBridge.close();
+  });
+  const health = {
+    ok: true,
+    environment: "local",
+    services: ["Workers", "Durable Objects", "D1", "R2"],
+  };
+  let healthBody = health;
+  let bridge = agentBridge;
+  let versionStatus = 401;
+  let versionBody = { error: "请先登录" };
+  const requests = [];
+  const app = await onLoopback(
+    t,
+    createServer((req, res) => {
+      const url = new URL(req.url, `http://${req.headers.host}`);
+      requests.push([req.method, url.pathname]);
+      assert.equal(req.headers.cookie, undefined);
+      assert.equal(req.headers.authorization, undefined);
+      if (url.pathname === "/api/local-desktop/online/probe" && bridge) {
+        return void bridge(req, res, url);
+      }
+      const version = url.pathname === "/api/local-service/version";
+      res.writeHead(version ? versionStatus : 200, {
+        "content-type": "application/json",
+      });
+      res.end(
+        JSON.stringify(
+          version
+            ? versionBody
+            : url.pathname === "/api/health"
+              ? healthBody
+              : { ok: true },
+        ),
+      );
+    }),
+  );
+  const web = await onLoopback(t, createServer());
+  const f = await fixture(t, {
+    ports: { app: app.port, web: web.port },
+    isPortInUse: undefined,
+  });
+  assert.equal((await f.service.initialize()).status, "external");
+  assert.deepEqual(requests, [
+    ["GET", "/api/local-service/version"],
+    ["GET", "/api/health"],
+    ["POST", "/api/local-desktop/online/probe"],
+  ]);
+  versionStatus = 404;
+  assert.equal((await f.service.refreshDiscovery()).status, "external");
+  bridge = desktopBridge;
+  assert.equal((await f.service.refreshDiscovery()).status, "conflict");
+  bridge = null;
+  assert.equal((await f.service.refreshDiscovery()).status, "conflict");
+  bridge = agentBridge;
+  healthBody = { ok: true };
+  assert.equal((await f.service.refreshDiscovery()).status, "conflict");
+  healthBody = { ...health, environment: "production" };
+  assert.equal((await f.service.refreshDiscovery()).status, "conflict");
+  healthBody = health;
+  versionStatus = 200;
+  versionBody = { protocol: 1, managed: false, service: "other" };
+  requests.length = 0;
+  assert.equal((await f.service.refreshDiscovery()).status, "conflict");
+  assert.deepEqual(requests, [["GET", "/api/local-service/version"]]);
+  assert.equal(f.children.length, 0);
+});
+test(
+  "a listener that accepts HTTP and never replies becomes a port conflict",
+  { timeout: 10000 },
+  async (t) => {
+    const app = await onLoopback(
+      t,
+      createServer(() => {}),
+    );
+    const web = await onLoopback(t, createServer());
+    await web.close();
+    const f = await fixture(t, {
+      ports: { app: app.port, web: web.port },
+      isPortInUse: undefined,
+    });
+    assert.equal((await f.service.initialize()).status, "conflict");
+    assert.equal(f.children.length, 0);
+  },
+);
+test("discovery never follows redirects into another channel", async (t) => {
+  let redirectedRequests = 0;
+  const other = await onLoopback(
+    t,
+    createServer((_req, res) => {
+      redirectedRequests++;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          service: "qingdan-agent",
+          protocol: 1,
+          managed: false,
+        }),
+      );
+    }),
+  );
+  const app = await onLoopback(
+    t,
+    createServer((_req, res) => {
+      res.writeHead(302, {
+        location: `http://127.0.0.1:${other.port}/api/local-service/version`,
+      });
+      res.end();
+    }),
+  );
+  const web = await onLoopback(t, createServer());
+  await web.close();
+  const f = await fixture(t, {
+    publicHost: "localhost",
+    ports: { app: app.port, web: web.port },
+    isPortInUse: undefined,
+  });
+  assert.equal((await f.service.initialize()).status, "conflict");
+  await assert.rejects(f.service.openWorkspace());
+  assert.equal(redirectedRequests, 0);
+  assert.equal(f.children.length, 0);
 });
 test("incompatible data and bundle versions stop startup without deleting user data", async (t) => {
   const f = await fixture(t);

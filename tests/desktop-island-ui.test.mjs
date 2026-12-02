@@ -350,6 +350,7 @@ async function mount(
     desktop = false,
     wrapper = false,
     overrides = {},
+    bridgeOverrides,
     count = 1,
     supportsJade = true,
     supportsTwinIsland = false,
@@ -377,6 +378,7 @@ async function mount(
     hookCalls: 0,
   };
   const { bridge, calls } = bridgeFixture();
+  Object.assign(bridge, bridgeOverrides);
   calls.placement.supportsJade = supportsJade;
   calls.placement.supportsTwinIsland = supportsTwinIsland;
   calls.placement.supportsRetainedTwinIsland = supportsRetainedTwinIsland;
@@ -2313,6 +2315,38 @@ test("色块渲染在隐藏、离屏、减少动态效果与卸载时停止，�
   mounted = false;
   assert.equal(frames.size, 0);
   assert.equal(mediaListeners.size, 0);
+});
+
+test("设置在端口冲突时只重新检测，已识别的独立服务才可以打开", async (t) => {
+  const calls = [];
+  let status = "conflict";
+  const { host } = await mount(t, {
+    desktop: true,
+    supportsTwinIsland: true,
+    supportsRetainedTwinIsland: true,
+    bridgeOverrides: {
+      getLocalService: async () => {
+        calls.push("detect");
+        return {
+          status,
+          managed: false,
+          error: status === "conflict" ? "端口已被占用" : "",
+        };
+      },
+      openLocalWorkspace: async () => calls.push("open"),
+      startLocalService: async () => calls.push("start"),
+      retryLocalService: async () => calls.push("retry"),
+    },
+  });
+  await click(button(host, "展开轻岛"));
+  await click(button(host, "轻岛设置"));
+  const settings = host.querySelector('[aria-label="本地服务设置"]');
+  assert.match(settings.textContent, /端口已被占用/);
+  assert.doesNotMatch(settings.textContent, /打开工作区/);
+  status = "external";
+  await click(button(settings, "重新检测"));
+  await click(button(settings, "打开工作区"));
+  assert.deepEqual(calls, ["detect", "detect", "open"]);
 });
 
 test("设置内检查、下载、重启并更新走原生控制器，保存失败可重试且不改调色", async (t) => {

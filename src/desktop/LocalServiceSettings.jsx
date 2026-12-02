@@ -56,9 +56,11 @@ export default function LocalServiceSettings({ bridge }) {
             run(
               online
                 ? "openLocalWorkspace"
-                : state.status === "error"
-                  ? "retryLocalService"
-                  : "startLocalService",
+                : state.status === "conflict"
+                  ? "getLocalService"
+                  : state.status === "error"
+                    ? "retryLocalService"
+                    : "startLocalService",
             )
           }
         >
@@ -66,9 +68,11 @@ export default function LocalServiceSettings({ bridge }) {
             ? "正在准备…"
             : online
               ? "打开工作区"
-              : state?.status === "error"
-                ? "重试连接"
-                : "添加本地服务"}
+              : state?.status === "conflict"
+                ? "重新检测"
+                : state?.status === "error"
+                  ? "重试连接"
+                  : "添加本地服务"}
         </button>
       </div>
       <p
@@ -77,9 +81,11 @@ export default function LocalServiceSettings({ bridge }) {
       >
         {error ||
           state?.error ||
-          (online
-            ? "已连接，可使用本机 Agent 与 MCP 工具。"
-            : "启用内置服务后，在本机运行 Agent；配置与执行回执保存在独立数据目录。")}
+          (state?.status === "external"
+            ? "已找到独立运行的轻单 Agent 服务。"
+            : online
+              ? "已连接，可使用本机 Agent 与 MCP 工具。"
+              : "启用内置服务后，在本机运行 Agent；配置与执行回执保存在独立数据目录。")}
       </p>
       {state?.status === "online" && (
         <button
@@ -90,11 +96,11 @@ export default function LocalServiceSettings({ bridge }) {
           停用本地服务
         </button>
       )}
-      {state?.status === "external" && (
+      {["external", "stopped", "unsupported"].includes(state?.status) && (
         <button
           className="island-service-stop"
           disabled={busy}
-          onClick={() => run("retryLocalService")}
+          onClick={() => run("getLocalService")}
         >
           重新检测
         </button>

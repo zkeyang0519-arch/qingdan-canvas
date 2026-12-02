@@ -4,6 +4,9 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 const net = require("node:net");
+const {
+  verifyExternalService: probeWorkspace,
+} = require("./service-discovery.cjs");
 
 async function atomicJson(file, value) {
   await fs.mkdir(path.dirname(file), { recursive: true });
@@ -60,6 +63,7 @@ function createManagedLocalService({
   changed = () => {},
   spawnProcess = spawn,
   isPortInUse = portInUse,
+  verifyExternalService = probeWorkspace,
   environment = process.env,
   ports = { app: 8790, web: 8788 },
   publicHost = "127.0.0.1",
@@ -89,6 +93,7 @@ function createManagedLocalService({
   };
   let child,
     starting,
+    inspecting,
     stopping,
     config,
     manifest,
@@ -137,20 +142,59 @@ function createManagedLocalService({
   async function load() {
     config ||= await readJson(configFile, { enabled: false });
     manifest ||= await readJson(path.join(root, "runtime.json"), null);
-    if (!manifest)
-      return publish({
-        status: "unsupported",
-        enabled: config.enabled,
-        error: "当前安装包未内置本地服务。",
-      });
     if (
-      manifest.version !== version ||
-      manifest.protocol !== 1 ||
-      manifest.dataSchema !== 1
+      manifest &&
+      (manifest.version !== version ||
+        manifest.protocol !== 1 ||
+        manifest.dataSchema !== 1)
     )
       throw Error("界面与本地服务版本或协议不一致，请修复安装包。");
-    publish({ enabled: config.enabled });
-    return state;
+  }
+  function idleState() {
+    return {
+      status: manifest ? "stopped" : "unsupported",
+      managed: true,
+      enabled: config.enabled,
+      error: manifest ? "" : "当前安装包未内置本地服务。",
+    };
+  }
+  async function discover() {
+    const [appBusy, webBusy] = await Promise.all([
+      isPortInUse(ports.app),
+      isPortInUse(ports.web),
+    ]);
+    if (!appBusy && !webBusy) return null;
+    if (appBusy && (await verifyExternalService(state.url)))
+      return {
+        status: "external",
+        managed: false,
+        enabled: config.enabled,
+        error: "",
+      };
+    const occupied = [appBusy && ports.app, webBusy && ports.web]
+      .filter(Boolean)
+      .join("、");
+    return {
+      status: "conflict",
+      managed: false,
+      enabled: config.enabled,
+      error: `端口 ${occupied} 已被占用，未确认是轻单 Agent 服务。请检查占用端口的程序后重新检测。`,
+    };
+  }
+  function refreshDiscovery() {
+    if (starting || stopping || child) return Promise.resolve(state);
+    if (!inspecting) {
+      inspecting = (async () => {
+        await load();
+        const found = await discover();
+        if (starting || stopping || child) return state;
+        if (!found && state.status === "error") return state;
+        return publish(found || idleState());
+      })().finally(() => {
+        inspecting = null;
+      });
+    }
+    return inspecting;
   }
   function rpc(action, input = {}) {
     if (!child?.connected)
@@ -213,15 +257,10 @@ function createManagedLocalService({
     }
     let claimedToken;
     starting = (async () => {
+      if (inspecting) await inspecting;
       await load();
-      if (!manifest) return state;
-      if ((await isPortInUse(ports.app)) || (await isPortInUse(ports.web))) {
-        return publish({
-          status: "external",
-          managed: false,
-          error: "已有独立本地服务运行，沿用其配置和连接；轻岛不会关闭它。",
-        });
-      }
+      const found = await discover();
+      if (found || !manifest) return publish(found || idleState());
       const previous = await readJson(stateFile, null);
       if (
         previous &&
@@ -396,11 +435,17 @@ function createManagedLocalService({
     async initialize() {
       await load();
       if (config.enabled) return start();
-      return state;
+      return refreshDiscovery();
     },
+    refreshDiscovery,
     start,
     async openWorkspace(identity) {
-      if (state.status === "external") return { url: state.url };
+      if (state.status === "external") {
+        const current = await refreshDiscovery();
+        if (current.status !== "external" || starting || stopping || child)
+          throw Error(current.error || "独立轻单服务已断开，请重新检测。");
+        return { url: current.url };
+      }
       if (state.status !== "online") throw Error("本地服务尚未就绪。");
       return rpc("open-workspace", identity);
     },
@@ -411,7 +456,7 @@ function createManagedLocalService({
     async status() {
       if (starting || stopping)
         return { tasks: [], unknown: ["本地服务正在启动或退出"] };
-      if (state.status === "external") {
+      if (state.status === "external" || state.status === "conflict") {
         const owner = await readJson(lockFile, null);
         if (owner && (alive(owner.childPid) || alive(owner.parentPid)))
           return {

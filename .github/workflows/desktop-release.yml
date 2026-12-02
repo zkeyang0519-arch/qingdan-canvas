@@ -121,4 +121,4 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Verify published download page
-        run: npm run desktop:download:check -- --online --wait
+        run: npm run desktop:download:check -- --release --online --wait

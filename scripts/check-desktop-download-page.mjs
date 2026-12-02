@@ -3,62 +3,63 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   validateDesktopDownloadPage,
   validatePreviewDownloadPage,
+  verifyPublishedDesktopDownload,
 } from "./lib/desktop-download-page.mjs";
-import {
-  fetchDesktopAsset,
-  releaseBase,
-  validateDesktopRelease,
-} from "./lib/desktop-installation.mjs";
+import { fetchDesktopAsset } from "./lib/desktop-installation.mjs";
 
 const args = process.argv.slice(2);
 const online = args.includes("--online");
 const preview = args.includes("--preview");
 const wait = args.includes("--wait");
+const assets = args.includes("--assets");
+const release = args.includes("--release");
 const pageUrl = "https://todo.zky.lol/download/";
+
+async function pageHtml() {
+  if (!online)
+    return readFile(
+      new URL("../public/download/index.html", import.meta.url),
+      "utf8",
+    );
+  const response = await fetch(pageUrl, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error(`线上下载页返回 HTTP ${response.status}。`);
+  return response.text();
+}
 
 try {
   if (
-    args.some((arg) => !["--preview", "--online", "--wait"].includes(arg)) ||
-    (wait && !online)
+    args.some(
+      (arg) =>
+        !["--preview", "--online", "--wait", "--assets", "--release"].includes(
+          arg,
+        ),
+    ) ||
+    (wait && !online) ||
+    (release && preview)
   ) {
     throw new Error(
-      "用法：npm run desktop:download:check -- [--preview] [--online [--wait]]",
+      "用法：npm run desktop:download:check -- [--preview | --release] [--assets | --online [--wait]]",
     );
   }
-  const { version } = JSON.parse(
-    await readFile(
-      new URL(
-        preview ? "../src-tauri/tauri.conf.json" : "../package.json",
-        import.meta.url,
-      ),
-      "utf8",
-    ),
-  );
+  // A development version can be ahead of the installer offered to existing users.
+  let expectedVersion;
+  if (preview || release) {
+    const config = preview ? "../src-tauri/tauri.conf.json" : "../package.json";
+    expectedVersion = JSON.parse(
+      await readFile(new URL(config, import.meta.url), "utf8"),
+    ).version;
+  }
   const validate = preview
     ? validatePreviewDownloadPage
     : validateDesktopDownloadPage;
-  if (!online) {
-    validate(
-      await readFile(
-        new URL("../public/download/index.html", import.meta.url),
-        "utf8",
-      ),
-      version,
-    );
-    console.log(
-      `下载页源码与${preview ? "轻量版" : "正式版"} ${version} 一致。`,
-    );
-  } else {
-    const deadline = Date.now() + (wait ? 5 * 60_000 : 0);
-    while (true) {
-      try {
-        const response = await fetch(pageUrl, {
-          cache: "no-store",
-          signal: AbortSignal.timeout(15_000),
-        });
-        if (!response.ok)
-          throw new Error(`线上下载页返回 HTTP ${response.status}。`);
-        const page = validate(await response.text(), version);
+  const deadline = Date.now() + (wait ? 5 * 60_000 : 0);
+  while (true) {
+    try {
+      const page = validate(await pageHtml(), expectedVersion);
+      if (online || assets) {
         if (preview) {
           for (const url of [...page.installers, page.notes]) {
             const asset = await fetchDesktopAsset(url, {
@@ -66,39 +67,18 @@ try {
             });
             await asset.body?.cancel();
           }
-          console.log(`线上轻量版 ${version} 的三个安装包和更新说明均可访问。`);
-          break;
+        } else {
+          await verifyPublishedDesktopDownload(page);
         }
-        const feed = await fetchDesktopAsset(
-          `${releaseBase}/latest/download/latest.yml`,
-          { signal: AbortSignal.timeout(15_000) },
-        );
-        if (!feed.ok) throw new Error(`正式更新源返回 HTTP ${feed.status}。`);
-        const release = validateDesktopRelease(await feed.text());
-        if (release.version !== version) {
-          throw new Error(
-            `最新正式版仍为 ${release.version}，预期 ${version}。`,
-          );
-        }
-        const installer = await fetchDesktopAsset(release.url, {
-          signal: AbortSignal.timeout(15_000),
-        });
-        try {
-          if (!installer.ok)
-            throw new Error(`正式安装包下载返回 HTTP ${installer.status}。`);
-          const size = installer.headers.get("content-length");
-          if (size !== null && Number(size) !== release.size)
-            throw new Error("正式安装包大小与更新清单不一致。");
-        } finally {
-          await installer.body?.cancel();
-        }
-        console.log(`线上下载页与正式更新源 ${version} 一致：${pageUrl}`);
-        break;
-      } catch (error) {
-        if (Date.now() >= deadline) throw error;
-        console.log(`等待下载页部署：${error.message}`);
-        await delay(Math.min(10_000, deadline - Date.now()));
       }
+      console.log(
+        `${online ? "线上下载页" : "下载页源码"}已核对${preview ? "轻量版" : "正式版"} ${page.version}${online || assets ? "，公开安装包及更新说明可访问" : ""}。`,
+      );
+      break;
+    } catch (error) {
+      if (Date.now() >= deadline) throw error;
+      console.log(`等待下载页部署：${error.message}`);
+      await delay(Math.min(10_000, deadline - Date.now()));
     }
   }
 } catch (error) {

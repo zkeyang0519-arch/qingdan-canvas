@@ -27,5 +27,6 @@ const run = (file, args) =>
       code === 0 ? resolve() : reject(new Error(`命令退出：${code}`)),
     );
   });
+await run("./check-desktop-download-page.mjs", ["--assets"]);
 await run("../node_modules/vite/bin/vite.js", ["build"]);
 await run("../node_modules/wrangler/bin/wrangler.js", ["deploy"]);

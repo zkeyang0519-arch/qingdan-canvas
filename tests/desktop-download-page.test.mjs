@@ -5,6 +5,7 @@ import { JSDOM } from "jsdom";
 import {
   validateDesktopDownloadPage,
   validatePreviewDownloadPage,
+  verifyPublishedDesktopDownload,
 } from "../scripts/lib/desktop-download-page.mjs";
 
 const html = await readFile(
@@ -15,12 +16,59 @@ const script = await readFile(
   new URL("../public/download/download.js", import.meta.url),
   "utf8",
 );
-const { version } = JSON.parse(
-  await readFile(new URL("../package.json", import.meta.url), "utf8"),
-);
+const page = validateDesktopDownloadPage(html);
+const { version } = page;
 
-test("正式版发布时下载页版本、安装包和说明必须与包版本一致", () => {
+test("日常下载页使用已公布的版本，指定正式发布目标时也必须匹配", () => {
   assert.equal(validateDesktopDownloadPage(html, version).version, version);
+  const next = version.replace(/\d+$/, (patch) => String(Number(patch) + 1));
+  assert.throws(() => validateDesktopDownloadPage(html, next), /未更新/);
+  assert.throws(
+    () =>
+      validateDesktopDownloadPage(
+        html.replace(version + " · Windows", "即将发布"),
+      ),
+    /版本号无效/,
+  );
+});
+
+test("部署前核实公开更新源、安装包及说明，拒绝不存在的开发版", async () => {
+  const name = `Qingdao-Setup-${version}-x64.exe`;
+  const sha512 = Buffer.alloc(64, 3).toString("base64");
+  const feed = JSON.stringify({
+    version,
+    path: name,
+    sha512,
+    files: [{ url: name, sha512, size: 145 }],
+  });
+  const urls = [];
+  const fetchRelease = async (url) => {
+    urls.push(url);
+    if (url.endsWith("/latest/download/latest.yml")) return new Response(feed);
+    if (url === page.installer)
+      return new Response(null, { headers: { "content-length": "145" } });
+    return new Response(null, { status: url === page.notes ? 200 : 404 });
+  };
+  await verifyPublishedDesktopDownload(page, fetchRelease);
+  assert.deepEqual(urls.slice(1), [page.installer, page.notes]);
+  const unreleased = version.replace(/\d+$/, (patch) =>
+    String(Number(patch) + 1),
+  );
+  await assert.rejects(
+    verifyPublishedDesktopDownload(
+      validateDesktopDownloadPage(html.replaceAll(version, unreleased)),
+      fetchRelease,
+    ),
+    /正式更新源/,
+  );
+  await assert.rejects(
+    verifyPublishedDesktopDownload(page, (url) =>
+      url === page.installer
+        ? new Response(null, { status: 404 })
+        : fetchRelease(url),
+    ),
+    /无法取得轻岛更新/,
+  );
 });
 
 test("轻量版版本、三个架构的安装包和更新说明必须一起更新", async () => {

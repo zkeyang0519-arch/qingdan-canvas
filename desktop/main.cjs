@@ -1160,6 +1160,13 @@ async function createWindow({ handoff = false } = {}) {
     ) {
       await handoffStatus("正在恢复本地工作区…");
       await localServiceReady;
+      if (
+        app.isPackaged &&
+        !process.env.QINGDAN_DESKTOP_URL &&
+        !["online", "external"].includes(localService.state().status)
+      ) {
+        application = localApplication;
+      }
     }
     void loadApplication();
   }
@@ -1254,7 +1261,7 @@ ipcMain.handle("qingdan-desktop:recover-update", (event) => {
 });
 ipcMain.handle("qingdan-desktop:local-service", async (event, action) => {
   guard(event);
-  if (action === "status") return localService.state();
+  if (action === "status") return localService.refreshDiscovery();
   if (updateBusy() || updates?.state().scheduled)
     throw Error("更新流程进行中，请先完成或取消预约。");
   if (action === "start") return localService.start();
@@ -1262,7 +1269,9 @@ ipcMain.handle("qingdan-desktop:local-service", async (event, action) => {
   if (action === "stop") return localService.disable();
   if (action === "open") {
     if (localService.state().status === "external") {
-      await shell.openExternal(localService.state().url);
+      const target = await localService.openWorkspace();
+      guard(event);
+      await shell.openExternal(target.url);
       return localService.state();
     }
     const source = new URL(window.webContents.getURL());

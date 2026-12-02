@@ -163,7 +163,10 @@ export function createExperienceServer({
       if (localEntry && url.pathname === "/local/desktop-signin")
         return await localEntry(req, res, url);
       if (url.pathname === "/api/local-service/version" && req.method === "GET")
-        return json(res, runtimeVersion || { protocol: 1, managed: false });
+        return json(res, {
+          ...(runtimeVersion || { protocol: 1, managed: false }),
+          service: "qingdan-agent",
+        });
       if (
         req.method === "POST" &&
         admissionsPaused?.() &&

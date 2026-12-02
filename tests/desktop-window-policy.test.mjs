@@ -438,8 +438,9 @@ test("desktop reconnect leaves the page intact after save failure, timeout or ca
   assert.equal(changed, false);
 });
 
-async function mainFixture({ resumeUrl } = {}) {
+async function mainFixture({ resumeUrl, localService } = {}) {
   const listeners = new Map();
+  const openedUrls = [];
   let capturedWindow;
   const electron = {
     BrowserWindow: class {
@@ -449,6 +450,11 @@ async function mainFixture({ resumeUrl } = {}) {
       }
     },
     nativeImage: { createFromBitmap: () => ({}) },
+    shell: {
+      openExternal: async (url) => {
+        openedUrls.push(url);
+      },
+    },
     app: {
       getVersion: () => "0.3.12",
       setPath() {},
@@ -457,7 +463,9 @@ async function mainFixture({ resumeUrl } = {}) {
       quit() {},
     },
     ipcMain: {
-      handle() {},
+      handle(name, handler) {
+        listeners.set(name, handler);
+      },
       on(name, listener) {
         listeners.set(name, listener);
       },
@@ -475,6 +483,11 @@ async function mainFixture({ resumeUrl } = {}) {
     require(name) {
       if (name === "electron") return electron;
       if (name === "node:fs") return { mkdirSync() {}, writeFileSync() {} };
+      if (name === "./local-service.cjs" && localService)
+        return {
+          ...require("../desktop/local-service.cjs"),
+          createManagedLocalService: () => localService,
+        };
       if (name === "./resume-state.cjs" && resumeUrl)
         return {
           ...require("../desktop/resume-state.cjs"),
@@ -503,9 +516,44 @@ async function mainFixture({ resumeUrl } = {}) {
   return {
     host: context.hostHarness,
     listeners,
+    openedUrls,
     captured: () => capturedWindow,
   };
 }
+
+test("the desktop IPC opens an external workspace only after the local service revalidates its address", async () => {
+  const state = { status: "external", url: "http://127.0.0.1:44110/app" };
+  const target = "http://127.0.0.1:44111/app";
+  let available = false;
+  let checks = 0;
+  const fixture = await mainFixture({
+    localService: {
+      state: () => state,
+      async openWorkspace() {
+        checks++;
+        if (!available) throw Error("独立轻单服务已断开");
+        return { url: target };
+      },
+    },
+  });
+  const mainFrame = { url: "http://127.0.0.1:8790/app" };
+  const sender = { mainFrame };
+  fixture.host.setWindow(
+    { isDestroyed: () => false, webContents: sender },
+    false,
+  );
+  const open = () =>
+    fixture.listeners.get("qingdan-desktop:local-service")(
+      { sender, senderFrame: mainFrame },
+      "open",
+    );
+  await assert.rejects(open(), /独立轻单服务已断开/);
+  assert.deepEqual(fixture.openedUrls, []);
+  available = true;
+  await open();
+  assert.equal(checks, 2);
+  assert.deepEqual(fixture.openedUrls, [target]);
+});
 
 test("restored workspace keeps the narrow native bridge on its saved loopback origin", async () => {
   const restored = "http://127.0.0.1:52472/app?room=saved-project";
