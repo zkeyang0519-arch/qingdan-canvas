@@ -3,35 +3,19 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { getMakeNsisPath } from "app-builder-lib/out/toolsets/windows.js";
 import { cleanupInstallation } from "../desktop/cleanup-installation.cjs";
+
+let compiler;
+test.before(async () => {
+  if (process.platform === "win32") compiler = await getMakeNsisPath();
+});
 
 test(
   "native NSIS update moves a long-path installation atomically on its own volume",
   { skip: process.platform !== "win32", timeout: 30000 },
   async (t) => {
-    const cache = path.join(process.env.LOCALAPPDATA, "electron-builder/Cache");
-    let compiler;
-    for (const folder of (await fs.readdir(cache)).filter((name) =>
-      name.startsWith("nsis-"),
-    )) {
-      for (const item of await fs.readdir(path.join(cache, folder))) {
-        const file = path.join(cache, folder, item, "Bin/makensis.exe");
-        if (
-          await fs.access(file).then(
-            () => true,
-            () => false,
-          )
-        ) {
-          compiler = file;
-          break;
-        }
-      }
-      if (compiler) break;
-    }
-    if (!compiler)
-      return t.skip(
-        "Run desktop packaging first to provision the NSIS compiler.",
-      );
+    await fs.mkdir(path.resolve(".tmp"), { recursive: true });
     const base = await fs.realpath(path.resolve(".tmp"));
     const root = await fs.mkdtemp(path.join(base, "nsis-atomic-"));
     t.after(async () => {
@@ -78,10 +62,11 @@ test(
       "SectionEnd",
     ].join("\n");
     await fs.writeFile(script, content);
-    const run = (file, args) =>
+    const run = (file, args, env = process.env) =>
       new Promise((resolve, reject) => {
         const child = spawn(file, args, {
           cwd: root,
+          env,
           windowsHide: true,
           stdio: "pipe",
         });
@@ -95,7 +80,10 @@ test(
             : reject(Error("NSIS exit " + code + ": " + out)),
         );
       });
-    await run(compiler, ["/V2", script]);
+    await run(compiler.path, ["/V2", script], {
+      ...process.env,
+      ...compiler.env,
+    });
     await run(executable, ["/S"]);
     const names = (await fs.readdir(root)).filter((name) =>
       /^installed\.previous-\d+-[-\d]+$/.test(name),
