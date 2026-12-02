@@ -175,7 +175,7 @@ export default function ExecutionOutput({
       <>
         {finalText ? (
           <div className="agent-execution-result">
-            <ChatMarkdown text={finalText} timeline />
+            <ChatMarkdown text={finalText} assistant />
             <AnswerActions text={finalText} onQuote={onQuote} />
           </div>
         ) : !run.error && !["cancelled", "failed"].includes(run.status) ? (

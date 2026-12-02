@@ -1,0 +1,52 @@
+.agent-reply-file {
+  max-width: 35rem;
+  margin: 0.65em 0;
+  padding: 0.5em 0.8em;
+  border: 1px solid var(--agent-line, #dce3dc);
+  border-radius: 8px;
+  font: inherit;
+}
+.agent-reply-file figcaption,
+.agent-reply-file figcaption span,
+.agent-reply-file button {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+}
+.agent-reply-file figcaption {
+  justify-content: space-between;
+}
+.agent-reply-file figcaption span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agent-reply-file svg {
+  flex: none;
+}
+.agent-reply-file button {
+  flex: none;
+  padding: 0.25em 0.4em;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--agent-accent, #456b50);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.agent-reply-file button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.agent-reply-file summary {
+  width: fit-content;
+  color: var(--agent-muted, #5e6b62);
+  font-size: 13px;
+  cursor: pointer;
+}
+.agent-chat-markdown .agent-reply-file pre {
+  max-height: 16em;
+  margin-top: 0.4em;
+  padding: 0.4em 0;
+  overflow: auto;
+}

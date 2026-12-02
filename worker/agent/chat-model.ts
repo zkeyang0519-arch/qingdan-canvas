@@ -496,7 +496,7 @@ export async function generateChatReply(
             role: "system",
             content: [
               context.instructions,
-              "只返回一个符合以下结构的 JSON 对象，不添加 Markdown 代码围栏。",
+              "只返回一个符合以下结构的 JSON 对象，Markdown 仅放在 text 字段，整个对象不加代码围栏。",
               JSON.stringify(agentReplyJsonSchema),
               '无建议时的 JSON 示例：\n{"text":"我们可以先明确目标。","tasks":[],"memories":[]}',
             ].join("\n\n"),

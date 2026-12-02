@@ -117,10 +117,13 @@ test("历史意图和显式选择进入只读查询，普通问答保持零工�
   const { turn, pi, directory, provider } = await setup(
     t,
     ({ body }, n) => {
+      const prompt = JSON.stringify([body.instructions, body.input]);
       if (n === 4) {
         assert.equal(body.tools?.length || 0, 0);
+        assert.doesNotMatch(prompt, /qingdan-chart/);
         return textItem("晚上八点");
       }
+      assert.match(prompt, /qingdan-chart/);
       assert.deepEqual(
         body.tools.map((v) => v.name).sort(),
         n === 1

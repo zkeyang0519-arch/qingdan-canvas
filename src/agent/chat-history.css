@@ -25,12 +25,18 @@
   color: #52634f;
 }
 .agent-history-sources {
+  margin-top: 9px;
+  font-size: 12px;
+  color: var(--agent-muted);
+}
+.agent-history-sources > summary {
+  width: fit-content;
+}
+.agent-history-source-list {
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
-  align-items: center;
-  margin-top: 0.5rem;
-  font-size: 0.8rem;
+  margin-top: 6px;
 }
 .agent-history-sources button {
   text-align: left;

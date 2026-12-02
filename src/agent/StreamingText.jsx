@@ -96,7 +96,7 @@ export default function StreamingMarkdown({
   animate,
   streamKey,
   onProgress,
-  timeline = false,
+  assistant = false,
 }) {
   const value = useStreamingText(text, { animate, streamKey, onProgress });
   return (
@@ -104,7 +104,11 @@ export default function StreamingMarkdown({
       className="agent-streaming-markdown"
       data-streaming={value !== text || undefined}
     >
-      <ChatMarkdown text={value} timeline={timeline} />
+      <ChatMarkdown
+        text={value}
+        assistant={assistant}
+        streaming={Boolean(animate) || value !== text}
+      />
     </div>
   );
 }

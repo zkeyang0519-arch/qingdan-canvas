@@ -319,6 +319,7 @@ export default function TaskProgress({
                   ) : (
                     <StreamingMarkdown
                       text={item.text || item.command}
+                      assistant={item.kind === "model" && Boolean(item.text)}
                       animate={
                         item.status === "running" && task.status === "running"
                       }

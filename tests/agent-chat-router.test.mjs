@@ -330,6 +330,7 @@ test(
     const calls = await (
       await mf.dispatchFetch("https://app.test/fixture/calls")
     ).json();
+    assert.match(calls.at(-1).instructions, /qingdan-chart/);
     assert.ok(JSON.stringify(calls.at(-1)).includes("新偏好标记"));
     assert.ok(!JSON.stringify(calls.at(-1)).includes("旧偏好标记"));
     await call("/api/agent/chat/memory", {

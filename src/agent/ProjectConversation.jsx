@@ -357,7 +357,7 @@ export function ConversationMessages({
           >
             {job.partialText && (
               <StreamingMarkdown
-                timeline
+                assistant
                 text={job.partialText}
                 animate={["queued", "running"].includes(job.status)}
                 streamKey={job.id}

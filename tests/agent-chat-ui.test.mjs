@@ -553,7 +553,10 @@ test("点击结构化历史来源定位原消息且保留草稿，权限撤销�
   const close = await mount(f);
   try {
     await edit("聊天消息", "保留正在写的草稿");
-    const citation = document.querySelector(".agent-history-sources button");
+    const sources = document.querySelector("details.agent-history-sources");
+    assert.equal(sources.open, false);
+    await act(async () => sources.querySelector("summary").click());
+    const citation = sources.querySelector("button");
     assert.match(citation.textContent, /报表.*上线安排/);
     assert.equal(reads, 0);
     await act(async () => citation.click());

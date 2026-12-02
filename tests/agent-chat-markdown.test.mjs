@@ -6,6 +6,10 @@ import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
+import {
+  parseReplyChart,
+  replyChartPlainText,
+} from "../shared/reply-chart.mjs";
 
 const dom = new JSDOM('<div id="root"></div>', {
   url: "http://127.0.0.1:8788",
@@ -210,83 +214,56 @@ test("chat headings keep literal hash characters that belong to the title", asyn
   assert.equal(message.querySelector("h3").textContent, "标题");
 });
 
-test("assistant timeline keeps the overall conclusion before ordered content sections", async () => {
+test("assistant summaries keep native heading hierarchy, nested lists, tables and code", async () => {
   const message = await render(
-    "## 基础体验已就绪\n\n先看 **结论**。\n\n### 已完成\n\n正文与重点已分开。\n\n```js\nconst ready = true;\n```\n\n### 下一步\n\n| 项目 | 状态 |\n| --- | --- |\n| 阅读 | 待确认 |",
-    { timeline: true },
+    "## 总结\n\n先看 **结论**。\n\n### 已完成\n\n- **重点**\n  - 内层说明\n- **限制**\n\n```js\nconst ready = true;\n```\n\n### 下一步\n\n| 项目 | 状态 |\n| --- | --- |\n| 阅读 | 待确认 |",
+    { assistant: true },
   );
-  const sections = [
-    ...message.querySelectorAll(".agent-chat-timeline-section"),
-  ];
-  assert.equal(message.firstElementChild.tagName, "H2");
-  assert.equal(message.firstElementChild.textContent, "基础体验已就绪");
   assert.deepEqual(
-    sections.map((section) => section.querySelector("h3").textContent),
-    ["已完成", "下一步"],
+    [...message.querySelectorAll("h2,h3")].map((h) => h.textContent),
+    ["总结", "已完成", "下一步"],
   );
+  assert.equal(message.querySelector("strong").textContent, "结论");
+  assert.equal(message.querySelector("li > ul > li").textContent, "内层说明");
   assert.equal(
-    sections[0].querySelector("pre code").textContent,
+    message.querySelector("code").textContent,
     "const ready = true;",
   );
-  assert.equal(sections[1].querySelector("td").textContent, "阅读");
-  assert.equal(message.querySelectorAll("h2, h3").length, 3);
-  assert.equal(message.querySelector("p strong").textContent, "结论");
+  assert.equal(message.querySelector("td").textContent, "阅读");
+  assert.equal(message.querySelector(".agent-chat-timeline-list"), null);
 });
 
-test("assistant timeline groups peer headings while retaining nested headings in their section", async () => {
-  const message = await render(
-    "先看进展。\n\n## 已完成\n\n说明。\n\n### 细节\n\n[文档](https://example.com)\n\n## 待确认\n\n需要验收。",
-    { timeline: true },
-  );
-  const sections = [
-    ...message.querySelectorAll(".agent-chat-timeline-section"),
-  ];
-  assert.equal(message.firstElementChild.tagName, "P");
-  assert.equal(sections.length, 2);
-  assert.equal(sections[0].querySelector("h3").textContent, "细节");
-  assert.equal(sections[0].querySelector("a").href, "https://example.com/");
-  assert.equal(sections[1].textContent, "待确认需要验收。");
-  assert.equal(message.querySelectorAll("input, [role=progressbar]").length, 0);
-});
-
-test("assistant timeline decorates titled lists without changing nested, ordered or task-list meaning", async () => {
+test("only assistant lists whose items begin with dates or times become timelines", async () => {
   const text =
-    "- **字体**\n  正文保持细体。\n  - 内层说明\n- **宽度**\n  保持八成宽度。\n\n3. 已有序号\n4. 下一项\n\n- [x] 已完成\n- [ ] 待确认\n\n- 普通条目\n- 第二条";
-  let message = await render(text);
-  assert.equal(message.querySelectorAll(".agent-chat-timeline-list").length, 0);
-  message = await render(text, { timeline: true });
-  const timeline = message.querySelector(".agent-chat-timeline-list");
-  assert.ok(timeline);
-  assert.equal(timeline.tagName, "UL");
-  assert.equal(timeline.children.length, 2);
-  assert.equal(timeline.querySelector("li > ul > li").textContent, "内层说明");
-  assert.equal(message.querySelectorAll(".agent-chat-timeline-list").length, 1);
-  assert.equal(message.querySelector("ol").start, 3);
-  assert.deepEqual(
-    [...message.querySelectorAll("input")].map((input) => input.checked),
-    [true, false],
+    "先挂作品。\n\n3. **09:00** 布展\n4. 14:00 开门\n\n- 12 月 1 日 提议\n- **2026-12-02** 确认\n\n其他事项：\n\n- 09:00 检查\n- 等回复";
+  assert.equal(
+    (await render(text)).querySelector(".agent-chat-timeline-list"),
+    null,
   );
+  const message = await render(text, { assistant: true });
+  const timelines = message.querySelectorAll(".agent-chat-timeline-list");
+  assert.equal(timelines.length, 2);
+  assert.equal(timelines[0].tagName, "OL");
+  assert.equal(timelines[0].start, 3);
+  assert.equal(timelines[1].tagName, "UL");
+  assert.equal(message.firstElementChild.textContent, "先挂作品。");
 });
 
-test("assistant timeline keeps partial streams readable when additional sections arrive", async () => {
-  let message = await render("### 第一步\n\n正在 **整理", { timeline: true });
-  assert.equal(message.textContent, "第一步正在 **整理");
-  assert.equal(
-    message.querySelectorAll(".agent-chat-timeline-section").length,
-    0,
+test("only completed assistant suggestions have locally checkable tasks; quotes stay literal", async () => {
+  const text = "- [ ] 准备标签\n- [x] 已确认时间\n\n> - [ ] 原话";
+  let message = await render(text, { assistant: true, streaming: true });
+  assert.ok(
+    [...message.querySelectorAll("input")].every((input) => input.disabled),
   );
-  message = await render(
-    "### 第一步\n\n正在 **整理**。\n\n### 第二步\n\n核对 `<tag>` 与 [链接](javascript:alert(1))。",
-    { timeline: true },
-  );
-  assert.equal(
-    message.querySelectorAll(".agent-chat-timeline-section").length,
-    2,
-  );
-  assert.equal(message.querySelector("strong").textContent, "整理");
-  assert.equal(message.querySelector("code").textContent, "<tag>");
-  assert.equal(message.querySelectorAll("a, tag, script").length, 0);
-  assert.ok(message.textContent.endsWith("核对 <tag> 与 链接。"));
+  message = await render(text, { assistant: true });
+  const [first, next, quoted] = message.querySelectorAll("input");
+  assert.equal(first.checked, false);
+  await act(async () => first.click());
+  assert.equal(first.checked, true);
+  assert.equal(next.checked, true);
+  assert.equal(quoted.disabled, true);
+  message = await render("- [ ] 新的建议", { assistant: true });
+  assert.equal(message.querySelector("input").checked, false);
 });
 
 test("chat code copy does not confirm an older snapshot after streamed code changes", async () => {
@@ -303,4 +280,187 @@ test("chat code copy does not confirm an older snapshot after streamed code chan
   message = await render("```js\nlet value = 1;\n```");
   await act(async () => finishCopy());
   assert.equal(message.querySelector("button").textContent, "复制");
+});
+
+const sampleChart = {
+  type: "bar",
+  title: "收支",
+  unit: "元",
+  rows: [
+    ["支出", -20],
+    ["无变化", 0],
+    ["收入", 40],
+  ],
+};
+
+function chartFence(chart) {
+  return ["```qingdan-chart", JSON.stringify(chart), "```"].join("\n");
+}
+
+test("only complete assistant chart fences render a labeled chart, with a common signed baseline", async () => {
+  const text = chartFence(sampleChart);
+  let message = await render(text);
+  assert.equal(
+    message.querySelector("pre code").textContent,
+    JSON.stringify(sampleChart),
+  );
+  message = await render(text, { assistant: true });
+  assert.equal(message.querySelector("figcaption").textContent, "收支（元）");
+  assert.deepEqual(
+    [...message.querySelectorAll("dt")].map((n) => n.textContent),
+    ["支出", "无变化", "收入"],
+  );
+  assert.deepEqual(
+    [...message.querySelectorAll(".agent-chart-number")].map(
+      (n) => n.textContent,
+    ),
+    ["-20", "0", "40"],
+  );
+  const bars = [...message.querySelectorAll(".agent-chart-bar")];
+  assert.equal(bars[0].style.left, "0%");
+  assert.equal(bars[1].style.width, "0%");
+  assert.ok(Math.abs(parseFloat(bars[2].style.left) - 100 / 3) < 0.01);
+  message = await render(text.slice(0, -3), {
+    assistant: true,
+    streaming: true,
+  });
+  assert.ok(message.querySelector('[role="status"]'));
+  assert.doesNotMatch(message.textContent, /"rows"/);
+  message = await render(text.slice(0, -3), { assistant: true });
+  assert.ok(message.querySelector("pre code").textContent.includes('"rows"'));
+  assert.equal(message.querySelector("figure"), null);
+});
+
+test("line charts retain ordered exact values including flat series and escaped labels", async () => {
+  const rows = [
+    ["<label>", 0.00000001],
+    ["第 2 天", 0.00000001],
+  ];
+  const text = chartFence({ type: "line", unit: "秒", rows });
+  const message = await render(text, { assistant: true });
+  assert.equal(
+    message.querySelector("polyline").getAttribute("points"),
+    "0,50 100,50",
+  );
+  assert.equal(message.querySelector("label"), null);
+  assert.equal(message.querySelector("details dt").textContent, "<label>");
+  assert.equal(message.querySelector("details dd").textContent, "1e-8 秒");
+  assert.equal(
+    message.querySelectorAll("details dl > div").length,
+    rows.length,
+  );
+});
+
+test("malformed or ambiguous chart data remain code; copying preserves ordinary, nested and quoted fences", async () => {
+  for (const chart of [
+    {
+      ...sampleChart,
+      rows: [
+        ["A", null],
+        ["B", 2],
+      ],
+    },
+    {
+      ...sampleChart,
+      rows: [
+        ["A", 1],
+        ["A", 2],
+      ],
+    },
+    { ...sampleChart, rows: [["A", 1]] },
+    { ...sampleChart, extraData: 1 },
+    {
+      ...sampleChart,
+      rows: [
+        ["A", 1e18],
+        ["B", 1],
+      ],
+    },
+  ]) {
+    const text = chartFence(chart);
+    assert.equal(parseReplyChart(JSON.stringify(chart)), null);
+    assert.equal(replyChartPlainText(text), text);
+    const message = await render(text, { assistant: true });
+    assert.equal(
+      message.querySelector("pre code").textContent,
+      JSON.stringify(chart),
+    );
+  }
+  const text = chartFence(sampleChart);
+  const examples = [
+    "````md",
+    text,
+    "````",
+    "",
+    text
+      .split("\n")
+      .map((line) => "> " + line)
+      .join("\n"),
+  ].join("\n");
+  const message = await render(examples, { assistant: true });
+  assert.equal(message.querySelector("figure"), null);
+  assert.equal(replyChartPlainText(examples), examples);
+  const compound = (examples + "\n\n" + text + "\n尾注").replaceAll(
+    "\n",
+    "\r\n",
+  );
+  assert.equal(
+    replyChartPlainText(compound),
+    examples.replaceAll("\n", "\r\n") +
+      "\r\n\r\n收支\r\n支出：-20 元\r\n无变化：0 元\r\n收入：40 元\r\n尾注",
+  );
+});
+
+test("assistant file cards expose the complete text and preserve empty lines, tabs and line endings", async () => {
+  const body = "\t姓名,时间  \r\n\r\n<template>,09:00\n";
+  const file = '```csv file="签到表.csv"\r\n' + body + "```";
+  const message = await render("已整理好。\n\n" + file, { assistant: true });
+  const card = message.querySelector(".agent-reply-file");
+  assert.equal(card.querySelector("figcaption span").textContent, "签到表.csv");
+  assert.equal(card.querySelector("pre code").textContent, body);
+  assert.equal(card.querySelector("template"), null);
+  assert.equal(
+    card.querySelector("button").getAttribute("aria-label"),
+    "保存 签到表.csv",
+  );
+  assert.equal(card.querySelector("button").disabled, false);
+  const empty = await render('~~~txt file="空文档.txt"\n~~~', {
+    assistant: true,
+  });
+  assert.equal(empty.querySelector(".agent-reply-file code").textContent, "");
+});
+
+test("downloads are unavailable for unfinished replies, ordinary code, quoted content or unsafe filenames", async () => {
+  const start = '```csv file="清单.csv"\na,b\n';
+  let message = await render(start, { assistant: true, streaming: true });
+  assert.equal(message.querySelector(".agent-reply-file"), null);
+  const closed = start + "```";
+  message = await render(closed, { assistant: true, streaming: true });
+  assert.ok(message.querySelector(".agent-reply-file button").disabled);
+  message = await render(closed);
+  assert.equal(message.querySelector(".agent-reply-file"), null);
+  message = await render(
+    closed
+      .split("\n")
+      .map((line) => "> " + line)
+      .join("\n"),
+    { assistant: true },
+  );
+  assert.equal(message.querySelector(".agent-reply-file"), null);
+  for (const info of [
+    "csv",
+    'csv file="../note.csv"',
+    'csv file="C:\\note.csv"',
+    'csv file="草稿.md"',
+    'txt file="LPT1.txt"',
+    'txt file="NUL .txt"',
+    'txt file="x\u202Etxt.txt"',
+    'html file="page.html"',
+  ]) {
+    message = await render([`\`\`\`${info}`, "data", "```"].join("\n"), {
+      assistant: true,
+    });
+    assert.equal(message.querySelector(".agent-reply-file"), null, info);
+    assert.equal(message.querySelector("pre code").textContent, "data", info);
+  }
 });

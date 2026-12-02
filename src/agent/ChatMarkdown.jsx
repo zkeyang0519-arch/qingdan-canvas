@@ -1,9 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
+import {
+  closingFence,
+  isReplyChartFence,
+  markdownFence as fencePattern,
+  parseReplyChart,
+} from "../../shared/reply-chart.mjs";
+import ReplyChart from "./ReplyChart.jsx";
+import ReplyTextFile, { replyFileName } from "./ReplyTextFile.jsx";
 import "./chat-markdown.css";
 
 const maxDepth = 20;
-const fencePattern = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const headingPattern = /^ {0,3}(#{1,6})[ \t]+(.+?)\s*$/;
 const quotePattern = /^ {0,3}>[ \t]?(.*)$/;
 const rulePattern = /^ {0,3}(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/;
@@ -320,7 +327,11 @@ function startsBlock(lines, position) {
   );
 }
 
-function blocks(lines, depth = 0) {
+// Times and dates give a list a chronological meaning; headings alone just group prose.
+const startsWithDateOrTime =
+  /^(?:\*\*|__)?(?:\d{1,2}[:：]\d{2}(?!\d)|\d{4}[-/]\d{1,2}[-/]\d{1,2}(?!\d)|(?:\d{4}\s*年\s*)?\d{1,2}\s*月\s*\d{1,2}\s*[日号])/u;
+
+function blocks(lines, options, depth = 0) {
   if (depth > maxDepth) return <p>{lines.join("\n")}</p>;
   const nodes = [];
   let position = 0;
@@ -333,19 +344,52 @@ function blocks(lines, depth = 0) {
     const key = position;
     const fence = line.match(fencePattern);
     if (fence) {
-      const marker = fence[1];
-      const endPattern = new RegExp(
-        `^ {0,3}${marker[0]}{${marker.length},}\\s*$`,
-      );
+      const endPattern = closingFence(fence[1]);
       const code = [];
       position++;
       while (position < lines.length && !endPattern.test(lines[position]))
         code.push(lines[position++]);
-      if (position < lines.length) position++;
+      const closed = position < lines.length;
+      if (closed) position++;
+      const source = code.join("\n");
+      if (options.assistant && depth === 0 && closed && options.lineEndings) {
+        const name = replyFileName(fence);
+        if (name) {
+          // Each body line ends before the closing fence. Keep those original
+          // terminators (including CRLF) and every space in a downloaded file.
+          const fileSource = code
+            .map((line, index) => line + options.lineEndings[key + 1 + index])
+            .join("");
+          nodes.push(
+            <ReplyTextFile
+              key={`${key}:${name}`}
+              name={name}
+              source={fileSource}
+              streaming={options.streaming}
+            />,
+          );
+          continue;
+        }
+      }
+      if (options.assistant && depth === 0 && isReplyChartFence(fence)) {
+        if (!closed && options.streaming) {
+          nodes.push(
+            <p key={key} role="status" className="agent-chart-pending">
+              正在整理图表…
+            </p>,
+          );
+          continue;
+        }
+        const chart = closed && parseReplyChart(source);
+        if (chart) {
+          nodes.push(<ReplyChart key={key} chart={chart} />);
+          continue;
+        }
+      }
       nodes.push(
         <CodeBlock
           key={key}
-          code={code.join("\n")}
+          code={source}
           language={fence[2].trim().split(/\s+/)[0]}
         />,
       );
@@ -372,7 +416,9 @@ function blocks(lines, depth = 0) {
       const quote = [];
       while (position < lines.length && quotePattern.test(lines[position]))
         quote.push(lines[position++].replace(quotePattern, "$1"));
-      nodes.push(<blockquote key={key}>{blocks(quote, depth + 1)}</blockquote>);
+      nodes.push(
+        <blockquote key={key}>{blocks(quote, options, depth + 1)}</blockquote>,
+      );
       continue;
     }
     const alignment = line.includes("|") && tableAlignment(lines[position + 1]);
@@ -428,6 +474,7 @@ function blocks(lines, depth = 0) {
     const list = listMarker(line);
     if (list) {
       const items = [];
+      let dated = options.assistant && depth === 0;
       while (position < lines.length) {
         const current = listMarker(lines[position]);
         if (
@@ -437,6 +484,7 @@ function blocks(lines, depth = 0) {
         )
           break;
         const itemKey = position;
+        dated &&= startsWithDateOrTime.test(current.text);
         const task = current.text.match(/^\[([ xX])\][ \t]+(.*)$/);
         const content = [task ? task[2] : current.text];
         position++;
@@ -476,24 +524,35 @@ function blocks(lines, depth = 0) {
           >
             {task && (
               <input
+                key={current.text}
                 type="checkbox"
-                checked={task[1].toLowerCase() === "x"}
-                disabled
+                defaultChecked={task[1].toLowerCase() === "x"}
+                disabled={
+                  !options.assistant || options.streaming || depth !== 0
+                }
+                title={
+                  options.assistant && !options.streaming && depth === 0
+                    ? "在这条回答中勾选"
+                    : undefined
+                }
                 aria-label={task[2]}
               />
             )}
-            {blocks(content, depth + 1)}
+            {blocks(content, options, depth + 1)}
           </li>,
         );
       }
+      const List = list.ordered ? "ol" : "ul";
+      const isTimeline = dated && items.length > 1;
       nodes.push(
-        list.ordered ? (
-          <ol key={key} start={list.start}>
-            {items}
-          </ol>
-        ) : (
-          <ul key={key}>{items}</ul>
-        ),
+        <List
+          key={key}
+          start={list.ordered ? list.start : undefined}
+          className={isTimeline ? "agent-chat-timeline-list" : undefined}
+          role={isTimeline ? "list" : undefined}
+        >
+          {items}
+        </List>,
       );
       continue;
     }
@@ -510,83 +569,20 @@ function blocks(lines, depth = 0) {
   return nodes;
 }
 
-function timelineBlocks(content) {
-  const headings = content.flatMap((node, index) =>
-    typeof node.type === "string" && /^h[1-6]$/.test(node.type)
-      ? [{ index, level: Number(node.type[1]) }]
-      : [],
-  );
-  // Keep an overall title above its lower-level sections. Peer headings are
-  // content groups, not assertions that a task has succeeded or finished.
-  const overallTitle =
-    headings.length > 1 &&
-    headings[0].index === 0 &&
-    headings.slice(1).every((heading) => heading.level > headings[0].level);
-  const candidates = overallTitle ? headings.slice(1) : headings;
-  const level = Math.min(...candidates.map((heading) => heading.level));
-  const starts = new Set(
-    candidates
-      .filter((heading) => heading.level === level)
-      .map((heading) => heading.index),
-  );
-  if (starts.size >= 2) {
-    const introduction = [];
-    const sections = [];
-    let current;
-    content.forEach((node, index) => {
-      if (starts.has(index)) {
-        current = { key: node.key, nodes: [] };
-        sections.push(current);
-      }
-      (current ? current.nodes : introduction).push(node);
+export default function ChatMarkdown({
+  text,
+  assistant = false,
+  streaming = false,
+}) {
+  const content = useMemo(() => {
+    const message = String(text ?? "");
+    const lineEndings =
+      assistant && /file="/i.test(message) ? message.match(/\r\n?|\n/g) : null;
+    return blocks(message.split(/\r\n?|\n/), {
+      assistant,
+      streaming,
+      lineEndings,
     });
-    return [
-      ...introduction,
-      <div className="agent-chat-timeline" key={`timeline:${sections[0].key}`}>
-        {sections.map((section) => (
-          <section className="agent-chat-timeline-section" key={section.key}>
-            {section.nodes}
-          </section>
-        ))}
-      </div>,
-    ];
-  }
-  return content.map((node) => {
-    if (node.type !== "ul") return node;
-    const items = React.Children.toArray(node.props.children);
-    const titled =
-      items.length >= 2 &&
-      items.every((item) => {
-        if (item.props.className === "agent-chat-task-item") return false;
-        const firstBlock = React.Children.toArray(item.props.children)[0];
-        if (firstBlock?.type !== "p") return false;
-        const firstInline = React.Children.toArray(
-          firstBlock.props.children,
-        ).find((child) => typeof child !== "string" || child.trim());
-        return firstInline?.type === "strong";
-      });
-    return titled
-      ? React.cloneElement(node, {
-          className: "agent-chat-timeline-list",
-          role: "list",
-        })
-      : node;
-  });
-}
-
-export default function ChatMarkdown({ text, timeline = false }) {
-  const content = useMemo(
-    () =>
-      blocks(
-        String(text ?? "")
-          .replace(/\r\n?/g, "\n")
-          .split("\n"),
-      ),
-    [text],
-  );
-  return (
-    <div className="agent-chat-markdown">
-      {timeline ? timelineBlocks(content) : content}
-    </div>
-  );
+  }, [text, assistant, streaming]);
+  return <div className="agent-chat-markdown">{content}</div>;
 }

@@ -261,29 +261,33 @@ export function HistorySources({ sources, call, onUnavailable }) {
         item.messageId === opened.messageId,
     );
   return (
-    <div className="agent-history-sources" aria-label="历史来源">
-      <span>历史来源</span>
-      {sources.map((source) => (
-        <button
-          type="button"
-          key={JSON.stringify([
-            source.bindingId,
-            source.chatId,
-            source.messageId,
-          ])}
-          onClick={() => setOpened(source)}
-          aria-haspopup="dialog"
-        >
-          {[
-            source.projectTitle,
-            source.threadTitle,
-            source.createdAt &&
-              new Date(source.createdAt).toLocaleString("zh-CN"),
-          ]
-            .filter(Boolean)
-            .join(" · ") || "查看原文"}
-        </button>
-      ))}
+    <>
+      <details className="agent-history-sources">
+        <summary>查看 {sources.length} 条历史来源</summary>
+        <div className="agent-history-source-list">
+          {sources.map((source) => (
+            <button
+              type="button"
+              key={JSON.stringify([
+                source.bindingId,
+                source.chatId,
+                source.messageId,
+              ])}
+              onClick={() => setOpened(source)}
+              aria-haspopup="dialog"
+            >
+              {[
+                source.projectTitle,
+                source.threadTitle,
+                source.createdAt &&
+                  new Date(source.createdAt).toLocaleString("zh-CN"),
+              ]
+                .filter(Boolean)
+                .join(" · ") || "查看原文"}
+            </button>
+          ))}
+        </div>
+      </details>
       {active && (
         <SourceWindow
           source={active}
@@ -292,6 +296,6 @@ export function HistorySources({ sources, call, onUnavailable }) {
           onClose={() => setOpened(null)}
         />
       )}
-    </div>
+    </>
   );
 }

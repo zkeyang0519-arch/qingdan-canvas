@@ -298,6 +298,10 @@ test("Pi RPC 只接收可见对话和工具资料，原生进程发起问答、�
     assert.equal(req.body.model, "gpt-6.1-sol");
     assert.equal(req.body.stream, true);
     assert.equal(req.body.store, false);
+    assert.match(
+      JSON.stringify([req.body.instructions, req.body.input]),
+      /qingdan-chart/,
+    );
     assert.ok(Array.isArray(req.body.input));
     for (const tool of req.body.tools) {
       assert.equal(tool.type, "function");

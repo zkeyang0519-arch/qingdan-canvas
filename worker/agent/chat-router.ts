@@ -3,6 +3,7 @@ import { filmInternal } from "./film-route";
 import { FilmStore } from "./film-store";
 import { z } from "zod";
 import { requestsChatHistory } from "../../shared/agent/chat-history-intent.mjs";
+import { replyFormat } from "../../shared/agent/reply-format.mjs";
 import type { Env } from "../types";
 import { body, check, failure, HttpError, json } from "../http";
 import {
@@ -214,6 +215,7 @@ type Proposal = {
 };
 const instructions = [
   "你是轻单 Agent，负责中文需求讨论、整理可执行待办和提出记忆候选。默认用简洁自然语言交流，信息不够时先澄清，不编造事实。",
+  replyFormat,
   "你只能看到当前聊天与明确提供的背景。没有读取代码或执行任务的工具，不得声称已读项目文件、已执行代码或任务、已保存清单或记忆。",
   "普通讨论时 tasks 和 memories 可为空。用户明确要求整理、拆分或生成待办时，将待办按可执行顺序放入 tasks，每项包含清晰正文、独立执行要求和可观察的完成标准；最多50项。不要把同一待办拆成重复项。",
   "待办先由用户检查并保存到真实清单，再通过批次提交执行；不要把聊天中的‘开始执行’当成已执行或已经取得任何审批。",

@@ -252,7 +252,7 @@ function ChatMessage({
       )}
       <ChatMarkdown
         text={message.text}
-        timeline={message.role === "assistant"}
+        assistant={message.role === "assistant"}
       />
       {message.role === "assistant" &&
         !message.invalidated &&
@@ -278,24 +278,24 @@ function ChatMessage({
         />
       )}
       {message.role === "assistant" && (
-        <AnswerActions
-          text={message.text}
-          onQuote={onQuote}
-          onFilm={onFilm}
-          disabled={busy}
-        />
+        <div className="agent-reply-footer">
+          <AnswerActions
+            text={message.text}
+            onQuote={onQuote}
+            onFilm={onFilm}
+            disabled={busy}
+          />
+          <ElapsedTime
+            startedAt={startedAt}
+            endedAt={message.createdAt}
+            active={false}
+          />
+        </div>
       )}
       {filmRef && onFilmReference && (
         <button onClick={() => onFilmReference(filmRef[1], filmRef[2])}>
           查看此制作版本
         </button>
-      )}
-      {message.role === "assistant" && (
-        <ElapsedTime
-          startedAt={startedAt}
-          endedAt={message.createdAt}
-          active={false}
-        />
       )}
       {message.tasks?.length > 0 && (
         <TaskProposal

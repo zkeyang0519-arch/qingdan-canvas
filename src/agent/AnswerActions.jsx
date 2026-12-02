@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Check, Clapperboard, Copy, Quote } from "lucide-react";
+import { replyChartPlainText } from "../../shared/reply-chart.mjs";
 
 export function appendQuotedReply(draft, text) {
   const quote = text
@@ -24,7 +25,7 @@ export default function AnswerActions({
   async function copy() {
     try {
       if (!navigator.clipboard?.writeText) throw Error("Clipboard unavailable");
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(replyChartPlainText(text));
       setStatus("已复制");
     } catch {
       setStatus("复制失败，请选择正文复制。");
@@ -39,7 +40,7 @@ export default function AnswerActions({
         message?.contains(selection.anchorNode) &&
         message.contains(selection.focusNode)
         ? selected
-        : text,
+        : replyChartPlainText(text),
     );
   }
   return (
@@ -66,7 +67,7 @@ export default function AnswerActions({
       {onFilm && (
         <button
           type="button"
-          onClick={() => onFilm(text)}
+          onClick={() => onFilm(replyChartPlainText(text))}
           title="带入短片制作"
           aria-label="带入短片制作"
         >
