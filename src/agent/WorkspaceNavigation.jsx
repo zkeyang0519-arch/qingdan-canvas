@@ -95,9 +95,10 @@ export default function WorkspaceNavigation({
     navigate(view);
   }
   function link([key, label, Icon, accessibleName]) {
+    // The rail paints hover and selection together with its sliding marker.
     return (
       <Button
-        variant="ghost"
+        variant={null}
         key={key}
         type="button"
         className="studio-link qd:h-10 qd:w-full qd:justify-start qd:gap-3 qd:rounded-xl qd:max-[760px]:justify-center qd:max-[760px]:gap-0 qd:max-[760px]:px-1 qd:max-[760px]:text-xs"
