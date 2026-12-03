@@ -1,7 +1,8 @@
 import type { Env } from "../types";
 import { trustedExecutionOrigin } from "./trusted-origin";
 import { body, check, json, sameOrigin, validId } from "../http";
-import { digest, requireSession, token } from "../auth";
+import { digest, membership, requireSession, token } from "../auth";
+import { webAgentEnabled } from "../agent-availability";
 import { bindingView, type BindingRow, type DeviceRow } from "./types";
 const hub = (env: Env, id: string) =>
   env.RUNNER_HUBS.get(env.RUNNER_HUBS.idFromName(id));
@@ -241,6 +242,14 @@ export async function runnerRoute(
     const room = await env.DB.prepare("SELECT owner_id FROM rooms WHERE id=?")
       .bind(input.canvasId)
       .first<{ owner_id: string }>();
+    if (
+      request.method === "GET" &&
+      webAgentEnabled(env) &&
+      room?.owner_id !== user.id
+    ) {
+      await membership(env, input.canvasId, user.id);
+      return json({ binding: null });
+    }
     check(room?.owner_id === user.id, "只有画布所有者可以绑定设备。", 403);
     const previous = await env.DB.prepare(
       "SELECT * FROM agent_bindings WHERE canvas_id=? AND section_id=?",

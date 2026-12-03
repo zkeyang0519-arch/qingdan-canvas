@@ -1,14 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { build } from "esbuild";
 const { Miniflare, Log, LogLevel, convertV4MiniflareOptions } = createRequire(
   new URL("../node_modules/wrangler/package.json", import.meta.url),
 )("miniflare");
 
-async function fixture(t, environment) {
+async function fixture(t, environment, { webAgent = false } = {}) {
   await mkdir(".tmp", { recursive: true });
   const directory = await mkdtemp(path.resolve(".tmp/agent-release-gate-"));
   const probes = `
@@ -26,6 +27,7 @@ async function fixture(t, environment) {
         return super.fetch(request);
       }
     };
+    export { CanvasRoom } from './worker/index';
     export class ProbeRunner extends probe(RunnerHub) {}
     export class ProbeChat extends probe(AgentChatRouter) {}
     export default {fetch(request, env, ctx) {
@@ -57,19 +59,48 @@ async function fixture(t, environment) {
     log: new Log(LogLevel.ERROR),
     d1Databases: ["DB"],
     durableObjects: {
+      ROOMS: { className: "CanvasRoom", useSQLite: true },
       RUNNER_HUBS: { className: "ProbeRunner", useSQLite: true },
       AGENT_CHATS: { className: "ProbeChat", useSQLite: true },
     },
     bindings: {
       APP_ENV: environment,
+      WEB_AGENT_ENABLED: String(webAgent),
       RUNNER_ENABLED: "true",
       CHAT_ENABLED: "true",
       EXECUTION_ENABLED: "true",
       PROJECT_SUMMARY_ENABLED: "true",
       BATCH_QUEUE_ENABLED: "true",
     },
-    outboundService: () =>
-      new Response("External network disabled", { status: 503 }),
+    outboundService: (req) => {
+      if (
+        webAgent &&
+        req.url === "https://model.example/v1/chat/completions" &&
+        req.headers.get("Authorization") === "Bearer fixture-key"
+      )
+        return Response.json({
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                content: JSON.stringify({
+                  text: "已整理待办",
+                  tasks: [
+                    {
+                      text: "测试网页项目",
+                      instruction: "检查回复",
+                      acceptance: "看到真实待办",
+                    },
+                  ],
+                  memories: [],
+                }),
+              },
+              finish_reason: "stop",
+            },
+          ],
+        });
+      return new Response("External network disabled", { status: 503 });
+    },
   });
   Object.assign(options, {
     isolatedResourcePersistencePath: path.join(directory, "isolated"),
@@ -82,13 +113,213 @@ async function fixture(t, environment) {
     await mf.dispose();
     await rm(directory, { recursive: true, force: true });
   });
-  return (pathname, init) =>
+  const request = (pathname, init) =>
     mf.dispatchFetch("https://release.invalid" + pathname, init);
+  if (webAgent) {
+    const db = await mf.getD1Database("DB");
+    for (const file of (await readdir("migrations"))
+      .filter((name) => name.endsWith(".sql"))
+      .sort()) {
+      const sql = (
+        await readFile(path.join("migrations", file), "utf8")
+      ).replace(/^--.*$/gm, "");
+      await db.batch(
+        sql
+          .split(";")
+          .filter((part) => part.trim())
+          .map((part) => db.prepare(part)),
+      );
+    }
+    for (const [id, raw] of [
+      ["alice", "a"],
+      ["bob", "b"],
+      ["editor", "e"],
+    ]) {
+      await db.batch([
+        db
+          .prepare(
+            "INSERT INTO accounts(id,username,name,password_hash,created_at) VALUES(?,?,?,'fixture','2026')",
+          )
+          .bind(id, id, id),
+        db
+          .prepare("INSERT INTO account_sessions VALUES(?,?,?)")
+          .bind(
+            createHash("sha256").update(raw.repeat(64)).digest("hex"),
+            id,
+            Date.now() + 600000,
+          ),
+      ]);
+    }
+    await db.batch([
+      db.prepare(
+        "INSERT INTO rooms VALUES('canvas','Canvas','alice','invite','2026')",
+      ),
+      db.prepare(
+        "INSERT INTO members VALUES('canvas','alice','owner','2026'),('canvas','editor','editor','2026')",
+      ),
+    ]);
+  }
+  return request;
 }
+
+test("官网登录后免设备完成对话并保存待办，执行授权仍需绑定设备", async (t) => {
+  const request = await fixture(t, "production", { webAgent: true });
+  const call = (path, input, user = "alice") =>
+    request(path, {
+      method: input ? "POST" : "GET",
+      headers: {
+        Cookie: "qd_session=" + user[0].repeat(64),
+        "X-QD-Account": user,
+        ...(input
+          ? {
+              Origin: "https://release.invalid",
+              "Content-Type": "application/json",
+            }
+          : {}),
+      },
+      ...(input ? { body: JSON.stringify(input) } : {}),
+    });
+  assert.deepEqual((await (await request("/api/session")).json()).features, {
+    agent: false,
+  });
+  assert.deepEqual((await (await call("/api/session")).json()).features, {
+    agent: true,
+    webAgent: true,
+  });
+  assert.equal((await request("/api/agent/chat/state")).status, 401);
+  assert.equal((await call("/api/agent/devices")).status, 200);
+  const paired = await call("/api/agent/devices/pairings", {});
+  assert.equal(paired.status, 200);
+  const { pairingCode } = await paired.json();
+  const runnerId = crypto.randomUUID();
+  const device = await request("/api/runner/pair", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      pairingCode,
+      runnerId,
+      expectedOwnerId: "alice",
+      deviceName: "测试执行电脑",
+      secretHash: createHash("sha256")
+        .update("test-device-secret")
+        .digest("hex"),
+    }),
+  });
+  assert.equal(device.status, 200, await device.clone().text());
+  assert.deepEqual(
+    (await (await call("/api/agent/devices", undefined, "bob")).json()).devices,
+    [],
+  );
+  assert.equal(
+    (await call("/api/agent/devices/" + runnerId + "/revoke", {}, "bob"))
+      .status,
+    404,
+  );
+  assert.equal(
+    (await call("/api/agent/devices/" + runnerId + "/revoke", {})).status,
+    200,
+  );
+  const scope = { bindingId: "web:canvas:ungrouped", bindingRevision: 1 };
+  const statePath =
+    "/api/agent/chat/state?bindingId=" + encodeURIComponent(scope.bindingId);
+  assert.equal((await call(statePath, undefined, "bob")).status, 403);
+  assert.equal(
+    (
+      await call(
+        "/api/agent/execution/runs?bindingId=" +
+          encodeURIComponent(scope.bindingId),
+      )
+    ).status,
+    403,
+  );
+  const models = await call("/api/agent/chat/models", {
+    action: "add",
+    service: "测试模型",
+    model: "fixture",
+    baseUrl: "https://model.example/v1",
+    apiKey: "fixture-key",
+    apiFormat: "chat_completions",
+  });
+  assert.equal(models.status, 200, await models.clone().text());
+  const { profiles } = await models.json();
+  const modelProfileId = profiles.find((p) => p.service === "测试模型").id;
+  const input = {
+    ...scope,
+    requestId: "website-send",
+    modelProfileId,
+    text: "请整理待办",
+  };
+  const sent = await call("/api/agent/chat/send", input);
+  assert.equal(sent.status, 202, await sent.clone().text());
+  const { thread, job } = await sent.json();
+  const state = async () => {
+    const response = await call(
+      statePath +
+        "&bindingRevision=1&chatId=" +
+        thread.id +
+        "&waitForJobId=" +
+        job.id,
+    );
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  };
+  let snapshot = await state();
+  for (
+    let n = 0;
+    n < 30 && ["running", "queued"].includes(snapshot.job?.status);
+    n++
+  ) {
+    await new Promise((r) => setTimeout(r, 50));
+    snapshot = await state();
+  }
+  assert.equal(snapshot.job?.status, "succeeded", JSON.stringify(snapshot.job));
+  const reply = snapshot.messages.find((m) => m.role === "assistant");
+  assert.equal(reply.text, "已整理待办");
+  const editorState = await call(statePath, undefined, "editor");
+  assert.equal(editorState.status, 200);
+  assert.deepEqual((await editorState.json()).threads, []);
+  const bindingsPath =
+    "/api/agent/bindings?canvasId=canvas&sectionId=ungrouped";
+  assert.deepEqual(
+    await (await call(bindingsPath, undefined, "editor")).json(),
+    { binding: null },
+  );
+  assert.equal((await call(bindingsPath, undefined, "bob")).status, 403);
+  const editorModels = await call(
+    "/api/agent/chat/models",
+    undefined,
+    "editor",
+  );
+  assert.ok(
+    !(await editorModels.json()).profiles.some(
+      (profile) => profile.id === modelProfileId,
+    ),
+  );
+  const save = {
+    ...scope,
+    requestId: "website-save",
+    chatId: thread.id,
+    messageId: reply.id,
+    tasks: reply.tasks,
+  };
+  const saved = await call("/api/agent/chat/save-tasks", save);
+  assert.equal(saved.status, 200, await saved.clone().text());
+  const receipt = await saved.json();
+  assert.equal(receipt.taskIds.length, 1);
+  assert.equal(
+    (await (await call("/api/agent/chat/save-tasks", save)).json()).operationId,
+    receipt.operationId,
+  );
+  assert.equal(
+    (await (await call("/api/agent/chat/send", input)).json()).job.id,
+    job.id,
+  );
+  assert.equal((await call("/api/agent/chat/send", input, "bob")).status, 403);
+});
 
 for (const environment of ["production", "preview"])
   test(
-    `${environment} rejects every Agent entry even when old flags are enabled`,
+    `${environment} with the web release disabled rejects Agent routes even when individual flags are enabled`,
     { timeout: 45000 },
     async (t) => {
       const request = await fixture(t, environment);
@@ -116,7 +347,7 @@ for (const environment of ["production", "preview"])
   );
 
 test(
-  "production Agent namespaces remain inert for requests, alarms and old sockets",
+  "disabled production Agent namespaces remain inert for requests, alarms and old sockets",
   { timeout: 45000 },
   async (t) => {
     const request = await fixture(t, "production");

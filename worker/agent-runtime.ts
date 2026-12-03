@@ -1,11 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./types";
-import { RunnerHub as DevelopmentRunnerHub } from "./execution/hub";
-import { AgentChatRouter as DevelopmentAgentChatRouter } from "./agent/chat-router";
-import {
-  agentDevelopmentEnabled,
-  agentUnavailable,
-} from "./agent-availability";
+import { RunnerHub as ActiveRunnerHub } from "./execution/hub";
+import { AgentChatRouter as ActiveAgentChatRouter } from "./agent/chat-router";
+import { agentEnabled, agentUnavailable } from "./agent-availability";
 
 interface AgentRuntime {
   fetch(request: Request): Response | Promise<Response>;
@@ -30,10 +27,8 @@ function guardedAgent(
     protected active?: AgentRuntime;
     constructor(ctx: DurableObjectState, env: Env) {
       super(ctx, env);
-      // Do not construct a development implementation in production: its
-      // constructor can initialize storage before any HTTP route is reached.
-      if (agentDevelopmentEnabled(env))
-        this.active = new Implementation(ctx, env);
+      // Disabled deployments must leave storage, alarms and old sockets idle.
+      if (agentEnabled(env)) this.active = new Implementation(ctx, env);
     }
     fetch(request: Request) {
       return this.active ? this.active.fetch(request) : agentUnavailable();
@@ -70,55 +65,51 @@ function guardedAgent(
 }
 
 // Keep deployed namespace class names and migration history unchanged.
-export class RunnerHub extends guardedAgent(DevelopmentRunnerHub) {}
-export class AgentChatRouter extends guardedAgent(DevelopmentAgentChatRouter) {
+export class RunnerHub extends guardedAgent(ActiveRunnerHub) {}
+export class AgentChatRouter extends guardedAgent(ActiveAgentChatRouter) {
   piHistoryResult(
-    ...args: Parameters<DevelopmentAgentChatRouter["piHistoryResult"]>
+    ...args: Parameters<ActiveAgentChatRouter["piHistoryResult"]>
   ) {
     return this.active
-      ? (this.active as DevelopmentAgentChatRouter).piHistoryResult(...args)
+      ? (this.active as ActiveAgentChatRouter).piHistoryResult(...args)
       : { error: "Agent 尚未在此环境开放。", status: 404 };
   }
   piHistoryCheckResult(jobId: string) {
     return this.active
-      ? (this.active as DevelopmentAgentChatRouter).piHistoryCheckResult(jobId)
+      ? (this.active as ActiveAgentChatRouter).piHistoryCheckResult(jobId)
       : { error: "Agent 尚未在此环境开放。", status: 404 };
   }
   piRetentionResult(
-    ...args: Parameters<DevelopmentAgentChatRouter["piRetentionResult"]>
+    ...args: Parameters<ActiveAgentChatRouter["piRetentionResult"]>
   ) {
     return this.active
-      ? (this.active as DevelopmentAgentChatRouter).piRetentionResult(...args)
+      ? (this.active as ActiveAgentChatRouter).piRetentionResult(...args)
       : { error: "Agent 尚未在此环境开放。", status: 404 };
   }
   executionRetentionResult(
-    ...args: Parameters<DevelopmentAgentChatRouter["executionRetentionResult"]>
+    ...args: Parameters<ActiveAgentChatRouter["executionRetentionResult"]>
   ) {
     return this.active
-      ? (this.active as DevelopmentAgentChatRouter).executionRetentionResult(
-          ...args,
-        )
+      ? (this.active as ActiveAgentChatRouter).executionRetentionResult(...args)
       : { error: "Agent 尚未在此环境开放。", status: 404 };
   }
   runtimeActivityResult(
-    ...args: Parameters<DevelopmentAgentChatRouter["runtimeActivityResult"]>
+    ...args: Parameters<ActiveAgentChatRouter["runtimeActivityResult"]>
   ) {
     if (!this.active)
       return { tasks: [], unknown: ["Agent 尚未在此环境开放。"] };
-    return (this.active as DevelopmentAgentChatRouter).runtimeActivityResult(
+    return (this.active as ActiveAgentChatRouter).runtimeActivityResult(
       ...args,
     );
   }
-  piScopeResult(
-    ...args: Parameters<DevelopmentAgentChatRouter["piScopeResult"]>
-  ) {
+  piScopeResult(...args: Parameters<ActiveAgentChatRouter["piScopeResult"]>) {
     return this.active
-      ? (this.active as DevelopmentAgentChatRouter).piScopeResult(...args)
+      ? (this.active as ActiveAgentChatRouter).piScopeResult(...args)
       : { error: "Agent 尚未在此环境开放。", status: 404 };
   }
   piContextResult(jobId: string) {
     return this.active
-      ? (this.active as DevelopmentAgentChatRouter).piContextResult(jobId)
+      ? (this.active as ActiveAgentChatRouter).piContextResult(jobId)
       : { error: "Agent 尚未在此环境开放。", status: 404 };
   }
 }

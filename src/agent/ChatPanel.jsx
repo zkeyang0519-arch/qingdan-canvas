@@ -396,6 +396,7 @@ function ChatMessage({
 function ChatWorkspace({
   accountScope,
   binding,
+  webAgent,
   call,
   loadBinding,
   openChecklist,
@@ -2287,7 +2288,7 @@ function ChatWorkspace({
               <p className="agent-note">
                 {profiles ? (
                   <>
-                    请在设置中添加 BYOK 模型连接。
+                    请在设置中添加对话模型，并填写该模型服务的 API 密钥。
                     <button type="button" onClick={() => openModelSettings()}>
                       打开设置
                     </button>
@@ -2506,18 +2507,20 @@ function ChatWorkspace({
                 className="agent-composer-context"
                 aria-label="本次聊天上下文"
               >
-                <HistoryScopePicker
-                  {...{ call, binding }}
-                  selection={historySelection}
-                  onChange={setHistorySelection}
-                  disabled={
-                    busy ||
-                    pendingJob ||
-                    pendingSend ||
-                    !state ||
-                    !!executionState?.active
-                  }
-                />
+                {!webAgent && (
+                  <HistoryScopePicker
+                    {...{ call, binding }}
+                    selection={historySelection}
+                    onChange={setHistorySelection}
+                    disabled={
+                      busy ||
+                      pendingJob ||
+                      pendingSend ||
+                      !state ||
+                      !!executionState?.active
+                    }
+                  />
+                )}
                 {embedded && !workspaceView && (
                   <>
                     <button type="button" onClick={onOpenSettings}>
@@ -2735,7 +2738,7 @@ function ChatWorkspace({
             createFirst={filmOpen?.create}
             initialText={filmOpen?.text ?? (workspaceView ? "" : draft)}
             chatId={state?.thread?.id || null}
-            binding={binding}
+            binding={binding?.kind === "canvas" ? null : binding}
             project={state?.project}
             memories={state?.memories || []}
             saveStyle={changeMemory}
@@ -2815,12 +2818,14 @@ function ChatScope({
   roomId,
   userId,
   pageId,
+  webAgent,
   requestCloud,
   requestLocal,
   openChecklist,
   ...workspaceProps
 }) {
   const [binding, setBinding] = useState(undefined);
+  const [useWebConversation, setUseWebConversation] = useState(false);
   const [error, setError] = useState("");
   const active = useRef(false);
   const revision = useRef(0);
@@ -2863,6 +2868,17 @@ function ChatScope({
     bindingRead.current = pending;
     return pending;
   }, [call, roomId, pageId]);
+  const conversationBinding = useCallback(
+    (device) =>
+      webAgent && pageId && (!device || useWebConversation)
+        ? { kind: "canvas", bindingId: `web:${roomId}:${pageId}`, revision: 1 }
+        : device,
+    [webAgent, pageId, roomId, useWebConversation],
+  );
+  const loadConversationBinding = useCallback(
+    async () => conversationBinding(await loadBinding()),
+    [conversationBinding, loadBinding],
+  );
   useEffect(() => {
     active.current = true;
     void loadBinding().catch((err) => {
@@ -2894,13 +2910,39 @@ function ChatScope({
       ? createPortal(status, workspaceProps.execution.detailHost)
       : status;
   }
+  const selectedBinding = conversationBinding(binding);
   return (
-    <ChatWorkspace
-      key={bindingKey(binding) || "unbound"}
-      accountScope={[userId, roomId, pageId]}
-      {...{ binding, call, loadBinding, openChecklist, requestLocal }}
-      {...workspaceProps}
-    />
+    <>
+      {webAgent && binding && workspaceProps.workspaceView === "chat" && (
+        <label className="agent-note">
+          对话范围{" "}
+          <select
+            aria-label="对话范围"
+            value={useWebConversation ? "web" : "device"}
+            onChange={(event) =>
+              setUseWebConversation(event.target.value === "web")
+            }
+          >
+            <option value="device">设备项目对话</option>
+            <option value="web">网页项目对话</option>
+          </select>
+        </label>
+      )}
+      <ChatWorkspace
+        key={bindingKey(selectedBinding) || "unbound"}
+        accountScope={[userId, roomId, pageId]}
+        {...{ call, openChecklist, requestLocal }}
+        binding={selectedBinding}
+        webAgent={webAgent}
+        loadBinding={loadConversationBinding}
+        {...workspaceProps}
+        execution={
+          selectedBinding?.kind === "canvas"
+            ? undefined
+            : workspaceProps.execution
+        }
+      />
+    </>
   );
 }
 

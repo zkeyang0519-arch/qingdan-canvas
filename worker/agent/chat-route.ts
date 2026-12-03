@@ -2,7 +2,7 @@ import type { Env } from "../types";
 import { body, check, json } from "../http";
 import { requireSession } from "../auth";
 import { sameOrigin } from "../http";
-import { bindingPrincipal } from "../execution/execution-auth";
+import { chatPrincipal } from "./chat-principal";
 
 export async function chatRoute(
   request: Request,
@@ -95,7 +95,7 @@ export async function chatRoute(
     : await body(request, 200000);
   const principal =
     typeof input.bindingId === "string"
-      ? await bindingPrincipal(env, user.id, input.bindingId)
+      ? await chatPrincipal(env, user.id, input.bindingId)
       : undefined;
   check(
     !input.bindingId ||

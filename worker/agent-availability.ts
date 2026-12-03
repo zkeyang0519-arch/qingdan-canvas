@@ -1,14 +1,22 @@
 import type { Env } from "./types";
 import { json } from "./http";
 
-// Public deployments remain closed even if an older per-feature flag is enabled.
-// APP_ENV is server configuration, never a client-controlled URL or preference.
-export function agentDevelopmentEnabled(env: Pick<Env, "APP_ENV">) {
-  return env.APP_ENV === "local" || env.APP_ENV === "test";
+type AgentEnvironment = Pick<Env, "APP_ENV" | "WEB_AGENT_ENABLED">;
+
+export function webAgentEnabled(env: AgentEnvironment) {
+  return env.APP_ENV === "production" && env.WEB_AGENT_ENABLED === "true";
 }
 
-export function sessionFeatures(env: Pick<Env, "APP_ENV">) {
-  return { agent: agentDevelopmentEnabled(env) };
+export function agentEnabled(env: AgentEnvironment) {
+  return (
+    env.APP_ENV === "local" || env.APP_ENV === "test" || webAgentEnabled(env)
+  );
+}
+
+export function sessionFeatures(env: AgentEnvironment, signedIn = true) {
+  if (webAgentEnabled(env))
+    return signedIn ? { agent: true, webAgent: true } : { agent: false };
+  return { agent: agentEnabled(env) };
 }
 
 export function isAgentRoute(path: string) {

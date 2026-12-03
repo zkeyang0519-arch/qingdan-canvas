@@ -24,7 +24,7 @@ import { registrationRequest } from "./registration";
 import { quickTasksEndpoint } from "./quick-tasks";
 import { desktopHandoffRoute } from "./desktop-handoff";
 import {
-  agentDevelopmentEnabled,
+  agentEnabled,
   agentUnavailable,
   isAgentRoute,
 } from "./agent-availability";
@@ -43,7 +43,7 @@ export default {
       const desktop = await desktopHandoffRoute(request, env);
       if (desktop) return desktop;
       if (
-        !agentDevelopmentEnabled(env) &&
+        !agentEnabled(env) &&
         isAgentRoute(new URL(request.url).pathname)
       )
         return agentUnavailable();

@@ -379,6 +379,7 @@ function AppContent({ desktop, onDesktopMode }) {
         user={session.user}
         initialInvite={invite}
         agentEnabled={session.features?.agent === true}
+        webAgent={session.features?.webAgent === true}
         compactOpening={desktopOpening}
         onRoomRenamed={roomRenamed}
         onLeave={() => {

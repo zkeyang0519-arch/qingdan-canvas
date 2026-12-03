@@ -657,7 +657,7 @@ test(
         const firstResponse = await upload(a);
         assert.equal(firstResponse.status, 200);
         const firstSession = await firstResponse.json();
-        assert.deepEqual(firstSession.features, { agent: false });
+        assert.deepEqual(firstSession.features, { agent: true, webAgent: true });
         const first = firstSession.user;
         assert.ok(first.avatarVersion);
         const presence = await sb.next(
@@ -699,7 +699,7 @@ test(
         const removed = await request("/api/profile/avatar", a, "DELETE");
         assert.equal(removed.status, 200);
         const removedSession = await removed.json();
-        assert.deepEqual(removedSession.features, { agent: false });
+        assert.deepEqual(removedSession.features, { agent: true, webAgent: true });
         assert.equal(removedSession.user.avatarVersion, null);
         await sb.next(
           (m) =>

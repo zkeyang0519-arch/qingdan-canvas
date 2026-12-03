@@ -13,9 +13,10 @@ import {
   trackAgentTaskVersions,
 } from "./agent-checklist";
 import {
-  authorizeExecution,
-  type ExecutionPrincipal,
-} from "./execution/execution-auth";
+  authorizeChat,
+  isCanvasChat,
+  type ChatPrincipal,
+} from "./agent/chat-principal";
 import type {
   CanvasQuery,
   DeletionSnapshot,
@@ -304,18 +305,23 @@ export class CanvasRoom extends DurableObject<Env> {
   private async internalAgentChecklist(request: Request) {
     check(request.method === "POST", "方法不支持。", 405);
     const { principal, input } = await body(request, 1024 * 1024);
-    const p = principal as ExecutionPrincipal;
+    const p = principal as ChatPrincipal;
     check(
       p &&
         validId(p.ownerId) &&
-        validId(p.bindingId) &&
-        validId(p.runnerId) &&
-        Number.isSafeInteger(p.bindingRevision) &&
-        Number.isSafeInteger(p.authEpoch),
+        (isCanvasChat(p)
+          ? typeof p.bindingId === "string" &&
+            ["create", "create_receipt"].includes(
+              String((input as { action?: string })?.action),
+            )
+          : validId(p.bindingId) &&
+            validId(p.runnerId) &&
+            Number.isSafeInteger(p.bindingRevision) &&
+            Number.isSafeInteger(p.authEpoch)),
       "执行授权无效。",
       403,
     );
-    const { binding } = await authorizeExecution(this.env, p);
+    const { binding } = await authorizeChat(this.env, p);
     const room = binding.canvas_id;
     check(
       this.ctx.id.equals(this.env.ROOMS.idFromName(room)),
@@ -323,11 +329,19 @@ export class CanvasRoom extends DurableObject<Env> {
       403,
     );
     const member = await membership(this.env, room, p.ownerId);
-    check(
-      member.owner_id === p.ownerId && member.role === "owner",
-      "只有画布所有者可以操作执行清单。",
-      403,
-    );
+    if (isCanvasChat(p)) {
+      check(
+        ["owner", "editor"].includes(member.role || ""),
+        "没有编辑此画布的权限。",
+        403,
+      );
+    } else {
+      check(
+        member.owner_id === p.ownerId && member.role === "owner",
+        "只有画布所有者可以操作执行清单。",
+        403,
+      );
+    }
     const account = await this.env.DB.prepare(
       "SELECT name FROM accounts WHERE id=?",
     )
@@ -336,7 +350,7 @@ export class CanvasRoom extends DurableObject<Env> {
     check(account, "执行账号不存在。", 403);
     // Membership/name reads above can yield; recheck the pinned execution
     // binding and device epoch at the final boundary before the local commit.
-    await authorizeExecution(this.env, p);
+    await authorizeChat(this.env, p);
     const result = this.ctx.storage.transactionSync(() => {
       if (
         !["create_receipt", "receipt", "abandon_request"].includes(

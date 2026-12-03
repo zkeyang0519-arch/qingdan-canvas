@@ -72,6 +72,7 @@ function DeviceScope({
   embedded = false,
   initialPageId,
   onBindingChanged,
+  webAgent = false,
 }) {
   const [local, setLocal] = useState(null);
   const [devices, setDevices] = useState([]);
@@ -84,6 +85,16 @@ function DeviceScope({
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [deviceName, setDeviceName] = useState("");
+  const [pairing, setPairing] = useState(null);
+  const [revokeDevice, setRevokeDevice] = useState(null);
+  useEffect(() => {
+    if (!pairing) return;
+    const timer = setTimeout(
+      () => setPairing(null),
+      Math.max(0, pairing.expiresAt - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [pairing]);
   const [root, setRoot] = useState("");
   const [sectionId, setSectionId] = useState(
     initialPageId || pages[0]?.id || "",
@@ -105,7 +116,7 @@ function DeviceScope({
         accountId: userId,
         isCurrentSession: () => mounted.current,
       }),
-      sectionId
+      sectionId && !webAgent
         ? requestCloud(
             `/api/agent/bindings?canvasId=${encodeURIComponent(roomId)}&sectionId=${encodeURIComponent(sectionId)}`,
             { accountId: userId, isCurrentSession: () => mounted.current },
@@ -141,7 +152,7 @@ function DeviceScope({
       setCloudError(bindingResult.reason.message);
     }
     setLoaded(true);
-  }, [roomId, sectionId, userId, requestCloud, requestLocal]);
+  }, [roomId, sectionId, userId, requestCloud, requestLocal, webAgent]);
 
   useEffect(() => {
     mounted.current = true;
@@ -220,6 +231,100 @@ function DeviceScope({
       if (mounted.current) setBusy(false);
     }
   }
+
+  if (webAgent)
+    return (
+      <section
+        className="agent-trial agent-device-panel"
+        aria-label="官网执行设备"
+      >
+        <h3>执行设备</h3>
+        <p className="agent-note">
+          网页对话可以直接使用。要执行电脑上的项目任务，请先连接设备并授权项目目录。
+        </p>
+        {devices.map((device) => (
+          <div className="agent-actions" key={device.runnerId}>
+            <span>
+              {device.deviceName} · {statusLabel[device.status]}
+            </span>
+            {device.status !== "revoked" &&
+              (revokeDevice === device.runnerId ? (
+                <>
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      perform(async () => {
+                        await cloudAction(
+                          "/api/agent/devices/" +
+                            encodeURIComponent(device.runnerId) +
+                            "/revoke",
+                        );
+                        setRevokeDevice(null);
+                      }, "已撤销设备授权。")
+                    }
+                  >
+                    确认撤销
+                  </button>
+                  <button disabled={busy} onClick={() => setRevokeDevice(null)}>
+                    取消
+                  </button>
+                </>
+              ) : (
+                <button
+                  disabled={busy}
+                  onClick={() => setRevokeDevice(device.runnerId)}
+                >
+                  撤销授权
+                </button>
+              ))}
+          </div>
+        ))}
+        <p>
+          在装有
+          <a
+            href="/download/#original-title"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            轻岛 Windows 原版
+          </a>
+          和 Codex CLI 的电脑上下载连接工具。将文件拖到安装目录里的{" "}
+          <code>resources\local-service\node.exe</code>{" "}
+          上运行，输入配对信息，再选择允许执行任务的项目目录。
+        </p>
+        <div className="agent-actions">
+          <a href="/download/connect-agent.mjs" download="connect-agent.mjs">
+            下载设备连接工具
+          </a>
+          <button
+            disabled={busy || !cloudReady}
+            onClick={() =>
+              perform(async () => {
+                const next = await cloudAction("/api/agent/devices/pairings");
+                if (mounted.current) setPairing(next);
+              }, "")
+            }
+          >
+            生成配对信息
+          </button>
+        </div>
+        {pairing && (
+          <label>
+            粘贴到执行电脑的连接窗口（10 分钟内有效）
+            <input
+              aria-label="设备配对信息"
+              readOnly
+              value={userId + ":" + pairing.pairingCode}
+              onFocus={(e) => e.target.select()}
+            />
+          </label>
+        )}
+        {(cloudError || actionError) && (
+          <p role="alert">{cloudError || actionError}</p>
+        )}
+        {message && <p role="status">{message}</p>}
+      </section>
+    );
 
   return (
     <div className="agent-trial agent-device-panel">

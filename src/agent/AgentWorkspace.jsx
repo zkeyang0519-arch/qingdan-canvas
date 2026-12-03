@@ -67,6 +67,7 @@ function WorkspaceScope({
   initialBatchTarget,
   startAtBatch = false,
   fullWorkspaceUrl,
+  webAgent = false,
   localQuestionInbox = false,
   chatTasksPreview = false,
   chatTaskPreviewContent,
@@ -265,7 +266,7 @@ function WorkspaceScope({
     inboxRead === "loading" ||
     notices.some((item) => !item || item.status === "loading");
   const counts = displayedCounts(page);
-  const common = { roomId, userId, requestCloud, requestLocal };
+  const common = { roomId, userId, requestCloud, requestLocal, webAgent };
   const pageList = page ? [page] : [];
   const closeSettings = useCallback(() => setProjectPickerOpen(false), []);
   const selectBindingView = (view) => {
@@ -306,6 +307,7 @@ function WorkspaceScope({
       selectedRef.current === pageId;
     const promptIfNeeded = () => {
       if (
+        webAgent ||
         fullWorkspaceUrl ||
         otherDrawerOpen.current ||
         promptedProjects.current.has(pageId)
@@ -348,6 +350,7 @@ function WorkspaceScope({
     initialRunSection,
     requestCloud,
     fullWorkspaceUrl,
+    webAgent,
   ]);
   useEffect(() => {
     let active = true,
@@ -356,6 +359,18 @@ function WorkspaceScope({
       if (reading) return;
       reading = true;
       try {
+        if (webAgent) {
+          const { devices } = await requestCloud("/api/agent/devices", {
+            accountId: userId,
+          });
+          if (active)
+            setConnection(
+              devices?.some((device) => device.status === "online")
+                ? "online"
+                : "offline",
+            );
+          return;
+        }
         const result = await requestLocal("/status", { accountId: userId });
         if (active)
           setConnection(
@@ -378,7 +393,7 @@ function WorkspaceScope({
       active = false;
       window.clearInterval(timer);
     };
-  }, [requestLocal, userId]);
+  }, [requestLocal, requestCloud, userId, webAgent]);
   const refreshChecklist = useCallback(
     (id) =>
       setRefreshTokens((prior) => ({ ...prior, [id]: (prior[id] || 0) + 1 })),
@@ -784,17 +799,20 @@ function WorkspaceScope({
               <Monitor size={16} aria-hidden="true" />
               <span>设备管理</span>
             </button>
-            <button
-              aria-pressed={settingsView === "diagnosis"}
-              onClick={() => selectBindingView("diagnosis")}
-            >
-              <Activity size={16} aria-hidden="true" />
-              <span>诊断与恢复</span>
-            </button>
+            {!webAgent && (
+              <button
+                aria-pressed={settingsView === "diagnosis"}
+                onClick={() => selectBindingView("diagnosis")}
+              >
+                <Activity size={16} aria-hidden="true" />
+                <span>诊断与恢复</span>
+              </button>
+            )}
           </div>
           {settingsView === "binding" ? (
             <ProjectBindingPicker
               {...common}
+              onOpenSettings={() => selectBindingView("setup")}
               page={page}
               onCreateProject={onCreateProject}
               onBound={({ sectionId, isLocalAgent }) => {
@@ -887,8 +905,13 @@ export default function AgentWorkspace(props) {
     <WorkspaceScope
       key={JSON.stringify([props.userId, props.roomId])}
       requestCloud={api}
-      requestLocal={localRunnerRequest}
+      requestLocal={props.webAgent ? websiteRunnerRequest : localRunnerRequest}
       {...props}
     />
   );
+}
+
+async function websiteRunnerRequest(route) {
+  if (route === "/status") return null;
+  throw Error("此操作需要在已授权的执行设备上完成。");
 }

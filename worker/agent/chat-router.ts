@@ -1,3 +1,8 @@
+import {
+  authorizeChat,
+  isCanvasChat,
+  type ChatPrincipal,
+} from "./chat-principal";
 import { DurableObject } from "cloudflare:workers";
 import { filmInternal } from "./film-route";
 import {
@@ -230,7 +235,7 @@ type Authorization = {
   historyScope?: HistoryScope;
   historyPrincipals?: ExecutionPrincipal[];
   identity: Identity;
-  principal: ExecutionPrincipal;
+  principal: ChatPrincipal;
   project?: ChatProvenance["project"];
 };
 type Proposal = {
@@ -318,17 +323,17 @@ export class AgentChatRouter extends DurableObject<Env> {
     bindingId?: string,
   ) {
     if (!bindingId) return undefined;
-    const p = value as ExecutionPrincipal;
+    const p = value as ChatPrincipal;
     check(
       p &&
         p.ownerId === identity.accountId &&
         p.bindingId === bindingId &&
         Number.isSafeInteger(p.bindingRevision) &&
-        Number.isSafeInteger(p.authEpoch),
+        (isCanvasChat(p) || Number.isSafeInteger(p.authEpoch)),
       "项目授权无效。",
       403,
     );
-    await authorizeExecution(this.env, p);
+    await authorizeChat(this.env, p);
     return p;
   }
   private authorization(userMessageId: string): Authorization | null {
@@ -349,9 +354,10 @@ export class AgentChatRouter extends DurableObject<Env> {
       .toArray()[0];
   }
   private async projectContext(
-    p?: ExecutionPrincipal,
+    p?: ChatPrincipal,
   ): Promise<ProjectContext | undefined> {
-    if (this.env.PROJECT_SUMMARY_ENABLED !== "true" || !p) return undefined;
+    if (!p || isCanvasChat(p) || this.env.PROJECT_SUMMARY_ENABLED !== "true")
+      return undefined;
     const project = (await callExecutionHub(this.env, p, "project-state", {
       bindingId: p.bindingId,
       bindingRevision: p.bindingRevision,
@@ -367,7 +373,7 @@ export class AgentChatRouter extends DurableObject<Env> {
   }
   private messageAllowed(
     message: ChatMessage,
-    p: ExecutionPrincipal,
+    p: ChatPrincipal,
     project?: ProjectContext,
   ) {
     if (message.provenance.kind === "project_summary")
@@ -396,7 +402,7 @@ export class AgentChatRouter extends DurableObject<Env> {
     bindingId?: string,
     chatId?: string,
     beforeSequence?: number,
-    p?: ExecutionPrincipal,
+    p?: ChatPrincipal,
     project?: ProjectContext,
     invalidHistorySubjects: Set<string> = new Set(),
   ) {
@@ -432,7 +438,7 @@ export class AgentChatRouter extends DurableObject<Env> {
             /\[轻单制作 ([a-zA-Z0-9_-]{1,100})\/([a-zA-Z0-9_-]{1,100})\]/,
           );
         let media: ReturnType<FilmStore["imagesForVersion"]> | undefined;
-        if (p && filmRef) {
+        if (p && !isCanvasChat(p) && filmRef) {
           this.films ??= new FilmStore(this.ctx.storage.sql, (fn) =>
             this.ctx.storage.transactionSync(fn),
           );
@@ -445,7 +451,7 @@ export class AgentChatRouter extends DurableObject<Env> {
           )
             media = this.films.imagesForVersion(version);
         }
-        if (p && message.role === "user") {
+        if (p && !isCanvasChat(p) && message.role === "user") {
           const versions = new Set(
             message.provenance.annotations
               ?.filter((r) => r.kind === "film")
@@ -608,11 +614,15 @@ export class AgentChatRouter extends DurableObject<Env> {
           input.chatId,
           await this.projectContext(p),
         );
-        await authorizeExecution(this.env, p);
+        await authorizeChat(this.env, p);
         return json({ text: item.text, filmId: item.filmId });
       }
       if (action === "history-window") {
-        check(p && input.bindingId === p.bindingId, "历史来源不可用。", 404);
+        check(
+          p && !isCanvasChat(p) && input.bindingId === p.bindingId,
+          "历史来源不可用。",
+          404,
+        );
         const result = await this.historyWindow(
           [p],
           input.bindingId,
@@ -707,7 +717,7 @@ export class AgentChatRouter extends DurableObject<Env> {
           }
           // Both grants can change while the caller waits.
           await this.identity(identity);
-          await authorizeExecution(this.env, p);
+          await authorizeChat(this.env, p);
         }
       }
       const project = ["state", "send", "remember", "save-tasks"].includes(
@@ -1037,7 +1047,7 @@ export class AgentChatRouter extends DurableObject<Env> {
             () =>
               input.action === "adopt"
                 ? this.retentionSource(job!)
-                : authorizeExecution(this.env, p!),
+                : authorizeChat(this.env, p!),
             mutate,
           );
           check(permit.ok, permit.ok ? "" : permit.reason, 409);
@@ -1146,7 +1156,7 @@ export class AgentChatRouter extends DurableObject<Env> {
   }
   private async saveTasks(
     input: any,
-    p: ExecutionPrincipal,
+    p: ChatPrincipal,
     message: ChatMessage,
     project?: ProjectContext,
   ) {
@@ -1300,7 +1310,7 @@ export class AgentChatRouter extends DurableObject<Env> {
   }
   private async annotationSource(
     ref: ReplyAnnotation,
-    p: ExecutionPrincipal,
+    p: ChatPrincipal,
     chatId?: string,
     project?: ProjectContext,
   ) {
@@ -1321,6 +1331,7 @@ export class AgentChatRouter extends DurableObject<Env> {
       await this.checkDisclosures(disclosures);
       content = m.text;
     } else if (ref.kind === "film") {
+      check(!isCanvasChat(p), "此来源需要已绑定的执行项目。", 403);
       this.films ??= new FilmStore(this.ctx.storage.sql, (fn) =>
         this.ctx.storage.transactionSync(fn),
       );
@@ -1346,6 +1357,7 @@ export class AgentChatRouter extends DurableObject<Env> {
       );
       filmId = j.filmId;
     } else {
+      check(!isCanvasChat(p), "此来源需要已绑定的执行项目。", 403);
       let afterSeq = 0;
       const events: ExecutionRunResult["events"] = [];
       let result: ExecutionRunResult;
@@ -1387,7 +1399,7 @@ export class AgentChatRouter extends DurableObject<Env> {
   }
   private async annotationSources(
     refs: ReplyAnnotation[] | undefined,
-    p: ExecutionPrincipal,
+    p: ChatPrincipal,
     chatId?: string,
     project?: ProjectContext,
   ) {
@@ -1395,12 +1407,12 @@ export class AgentChatRouter extends DurableObject<Env> {
     const selected = await Promise.all(
       refs.map((ref) => this.annotationSource(ref, p, chatId, project)),
     );
-    await authorizeExecution(this.env, p);
+    await authorizeChat(this.env, p);
     return selected;
   }
   private async jobAnnotations(
     job: ChatJob,
-    p: ExecutionPrincipal,
+    p: ChatPrincipal,
     project?: ProjectContext,
   ) {
     const refs = this.store.readMessage(
@@ -1448,7 +1460,7 @@ export class AgentChatRouter extends DurableObject<Env> {
     check(this.store.allHistorySourcesVisible(refs), "历史来源已失效。", 409);
   }
   private async invalidHistorySubjects(
-    p: ExecutionPrincipal,
+    p: ChatPrincipal,
     chatId?: string,
     before = Number.MAX_SAFE_INTEGER,
   ) {
@@ -1489,7 +1501,7 @@ export class AgentChatRouter extends DurableObject<Env> {
     const auth = this.authorization(job.userMessageId);
     check(auth?.identity.accountId === owner, "历史入口不可用。", 403);
     await this.identity(auth.identity);
-    await authorizeExecution(this.env, auth.principal);
+    await authorizeChat(this.env, auth.principal);
     const project = await this.projectContext(auth.principal);
     check(
       !auth.project || sameProjectSource(auth.project, projectSource(project)),
@@ -1643,6 +1655,11 @@ export class AgentChatRouter extends DurableObject<Env> {
       check(parsed.success, "历史请求格式无效。", 400);
       const q = parsed.data,
         { job, auth } = await this.historyJob(q.jobId);
+      check(
+        !isCanvasChat(auth.principal),
+        "此历史工具需要已绑定的执行项目。",
+        403,
+      );
       const allowed = auth.historyPrincipals ?? [auth.principal];
       const pins = q.bindingId
         ? allowed.filter((p) => p.bindingId === q.bindingId)
@@ -1736,7 +1753,7 @@ export class AgentChatRouter extends DurableObject<Env> {
       403,
     );
     await this.identity(auth.identity);
-    await authorizeExecution(this.env, auth.principal);
+    await authorizeChat(this.env, auth.principal);
     check(
       this.store.getMemoryEpoch() === job.memoryEpoch,
       "任务引用的记忆已变化。",
@@ -1880,7 +1897,7 @@ export class AgentChatRouter extends DurableObject<Env> {
       const auth = this.authorization(initial.userMessageId);
       check(auth, "聊天授权记录不存在，请重新发送。", 409);
       await this.identity(auth.identity);
-      await authorizeExecution(this.env, auth.principal);
+      await authorizeChat(this.env, auth.principal);
       const project = await this.projectContext(auth.principal);
       check(
         !auth.project ||
@@ -1943,7 +1960,7 @@ export class AgentChatRouter extends DurableObject<Env> {
       )
         return;
       await this.identity(auth.identity);
-      await authorizeExecution(this.env, auth.principal);
+      await authorizeChat(this.env, auth.principal);
       const latestProject = await this.projectContext(auth.principal);
       check(
         !auth.project ||
@@ -2092,7 +2109,7 @@ export class AgentChatRouter extends DurableObject<Env> {
       409,
     );
     await this.identity(auth.identity);
-    await authorizeExecution(this.env, auth.principal);
+    await authorizeChat(this.env, auth.principal);
     const visible = new Set(
       this.store.taskMessageIds(job.bindingId, job.chatId),
     );
@@ -2123,7 +2140,7 @@ export class AgentChatRouter extends DurableObject<Env> {
       409,
     );
     await this.identity(auth.identity);
-    await authorizeExecution(this.env, auth.principal);
+    await authorizeChat(this.env, auth.principal);
     const visible = new Set(
       this.store.taskMessageIds(source.bindingId, source.chatId),
     );

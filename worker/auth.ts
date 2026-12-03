@@ -72,7 +72,7 @@ export async function sessionEndpoint(request: Request, env: Env) {
       user: existing ? publicUser(existing) : null,
       ...(existing ? { sessionExpiresAt: existing.expires_at } : {}),
       legacyRoomCount: legacy?.room_count || 0,
-      features: sessionFeatures(env),
+      features: sessionFeatures(env, !!existing),
     });
   }
   check(request.method === "POST", "方法不支持。", 405);

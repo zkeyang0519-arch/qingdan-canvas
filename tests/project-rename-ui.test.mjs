@@ -454,6 +454,47 @@ for (const features of [undefined, { agent: false }])
     );
   });
 
+test("官网用户进入 Agent 时可直接使用网页项目对话，无需连接本机服务", async (t) => {
+  localStorage.clear();
+  sessionStorage.clear();
+  const requests = apiFixture(t, undefined, (url) => {
+    if (url === "/api/session")
+      return response({ user, features: { agent: true, webAgent: true } });
+    if (url === "/api/agent/devices")
+      return response({ enabled: true, devices: [] });
+    if (url.startsWith("/api/agent/bindings?"))
+      return response({ binding: null });
+    if (url.startsWith("/api/agent/chat/state"))
+      return response({
+        threads: [],
+        thread: null,
+        messages: [],
+        memories: [],
+        job: null,
+        provider: { configured: true, model: "test-model" },
+        memoryEpoch: 0,
+      });
+  });
+  const { host } = await mount(t);
+  await click(host.querySelector(".room-card"));
+  await click(button(host, "Agent"));
+  assert.ok(host.querySelector(".agent-workspace"));
+  assert.equal(document.querySelector('[aria-label="关闭绑定 agent"]'), null);
+  assert.ok(
+    requests.some(
+      ({ url }) =>
+        url.startsWith("/api/agent/chat/state?") &&
+        new URL(url, "https://release.invalid").searchParams.get(
+          "bindingId",
+        ) === "web:project-a:ungrouped",
+    ),
+  );
+  assert.equal(
+    requests.some(({ url }) => url.startsWith("/api/local-")),
+    false,
+  );
+});
+
 test("同账号重新校验后停用 Agent 会立即卸载操作区", async (t) => {
   let enabled = true;
   apiFixture(t, undefined, (url) =>

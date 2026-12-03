@@ -7,6 +7,7 @@ export interface Env {
   ROOMS: DurableObjectNamespace<CanvasRoom>;
   RUNNER_HUBS: DurableObjectNamespace<RunnerHub>;
   AGENT_CHATS: DurableObjectNamespace<AgentChatRouter>;
+  WEB_AGENT_ENABLED?: string;
   RUNNER_ENABLED?: string;
   EXECUTION_ENABLED?: string;
   CHAT_ENABLED?: string;

@@ -54,12 +54,13 @@
   ],
   "vars": {
     "APP_ENV": "production",
+    "WEB_AGENT_ENABLED": "true",
     "MCP_ENABLED": "false",
-    "RUNNER_ENABLED": "false",
-    "EXECUTION_ENABLED": "false",
-    "CHAT_ENABLED": "false",
-    "PROJECT_SUMMARY_ENABLED": "false",
-    "BATCH_QUEUE_ENABLED": "false",
+    "RUNNER_ENABLED": "true",
+    "EXECUTION_ENABLED": "true",
+    "CHAT_ENABLED": "true",
+    "PROJECT_SUMMARY_ENABLED": "true",
+    "BATCH_QUEUE_ENABLED": "true",
   },
   "observability": {
     "enabled": true,

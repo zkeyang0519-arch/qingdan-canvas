@@ -1,17 +1,14 @@
 import type { Env } from "./types";
 import { HttpError } from "./http";
-import {
-  authorizeExecution,
-  type ExecutionPrincipal,
-} from "./execution/execution-auth";
+import { authorizeChat, type ChatPrincipal } from "./agent/chat-principal";
 
 // Only Worker-constructed principals cross this private Durable Object boundary.
 export async function callAgentChecklist(
   env: Env,
-  principal: ExecutionPrincipal,
+  principal: ChatPrincipal,
   input: unknown,
 ): Promise<Record<string, any>> {
-  const { binding } = await authorizeExecution(env, principal);
+  const { binding } = await authorizeChat(env, principal);
   const response = await env.ROOMS.get(
     env.ROOMS.idFromName(binding.canvas_id),
   ).fetch("https://canvas.internal/internal/agent-checklist", {

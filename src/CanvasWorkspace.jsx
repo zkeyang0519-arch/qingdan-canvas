@@ -131,6 +131,7 @@ export default function CanvasWorkspace({
   onLeave,
   onRoomRenamed,
   agentEnabled = false,
+  webAgent = false,
 }) {
   const workspace = useRoomWorkspace(room, user);
   const { state, update, readOnly } = workspace;
@@ -1013,6 +1014,7 @@ export default function CanvasWorkspace({
             >
               <AgentWorkspace
                 key={`${user.id}/${room.id}`}
+                webAgent={webAgent}
                 roomId={room.id}
                 userId={user.id}
                 pages={todoPages(state, room.id)}
