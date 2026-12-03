@@ -5,3 +5,5 @@
 - 画布邀请失败后可重试，导出备份时能看到打包状态；排列清单支持键盘排序，轻岛拖动时会标出预计停靠的边缘。
 
 已有 Windows 正式版用户可在「轻岛设置 → 检查更新」下载此版本，准备好后点「重启并更新」。首次安装请前往[轻岛下载页](https://todo.zky.lol/download/)。
+
+轻单也提供同一下载页的 [Cloudflare 备用入口](https://qingdan-canvas.zkeyang0519.workers.dev/download/)。
