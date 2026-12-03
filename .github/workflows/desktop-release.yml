@@ -78,7 +78,8 @@ jobs:
           if ($visibility -ne 'PUBLIC') { throw "The configured update feed must be anonymously readable; configure a public release repository before publishing." }
       - run: npm ci
       - run: npm run check
-      - run: node --test tests/desktop-*.test.mjs tests/animal-runners.test.mjs
+      # Avoid competing with other test files during native PowerShell/.NET cold starts.
+      - run: node --test --test-concurrency=1 tests/desktop-*.test.mjs tests/animal-runners.test.mjs
       - run: npm run desktop:package
       - name: Inspect installer payload
         run: npm run desktop:inspect

@@ -114,12 +114,14 @@ test("Windows lookup passes URLs as data and never interpolates them into PowerS
 });
 
 test("Windows native focus helper compiles; empty input exits before inspecting any windows", {
-  skip: process.platform !== "win32", timeout: 20000,
-}, async () => {
+  skip: process.platform !== "win32",
+  // This smoke test includes cold PowerShell startup and compilation of the C# helper.
+  timeout: 60_000,
+}, async (t) => {
   const { stdout } = await promisify(execFile)(
     path.win32.join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe"),
     ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsWorkspaceFocus],
-    { windowsHide: true, timeout: 15000, env: { ...process.env, QINGDAO_WORKSPACE_TARGET: "" } },
+    { windowsHide: true, signal: t.signal, env: { ...process.env, QINGDAO_WORKSPACE_TARGET: "" } },
   );
   assert.equal(stdout.trim(), "unavailable");
 });
