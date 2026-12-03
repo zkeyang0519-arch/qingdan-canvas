@@ -61,14 +61,17 @@ export async function discoverCodex(options = {}) {
         "node_modules/@openai/codex/node_modules/@openai/codex-win32-x64",
         "node_modules/@openai/codex-win32-x64",
       ])
-        await add(
-          paths.join(
-            folder,
-            prefix,
-            "vendor/x86_64-pc-windows-msvc/codex/codex.exe",
-          ),
-          "本机 npm 安装",
-        );
+        for (const subdir of ["bin", "codex"])
+          await add(
+            paths.join(
+              folder.replace(/^"|"$/g, ""),
+              prefix,
+              "vendor/x86_64-pc-windows-msvc",
+              subdir,
+              "codex.exe",
+            ),
+            "本机 npm 安装",
+          );
     }
   }
   const known =

@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, Monitor } from "lucide-react";
 import CodexProjectPicker from "./CodexProjectPicker.jsx";
+import ComputerWorkspacePicker from "./ComputerWorkspacePicker.jsx";
 import "./binding-picker.css";
 
 export default function ProjectBindingPicker(props) {
@@ -21,6 +22,7 @@ function BindingScope({
   onCreateProject,
   onBound,
   onOpenSettings,
+  webAgent = false,
 }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -335,6 +337,14 @@ function BindingScope({
           <h3>Codex 项目目录</h3>
           {page?.title && <span title={page.title}>关联到 {page.title}</span>}
         </div>
+        {webAgent && selectedDevice?.status === "online" && (
+          <ComputerWorkspacePicker
+            key={`picker-${selectedDevice.runnerId}`}
+            userId={userId}
+            runnerId={selectedDevice.runnerId}
+            onGranted={() => setDeviceAttempt((n) => n + 1)}
+          />
+        )}
         {error && (
           <p className="agent-error" role="alert">
             {error}

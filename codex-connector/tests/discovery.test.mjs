@@ -46,6 +46,25 @@ if (discoverCodex) {
     });
     assert.equal(r.candidates[0].command, exe);
   });
+  test("discovers the executable behind a current Windows npm installation", async (t) => {
+    const prefix = await dir(t);
+    const exe = path.join(
+      prefix,
+      "node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe",
+    );
+    await mkdir(path.dirname(exe), { recursive: true });
+    await writeFile(exe, "fixture");
+    const { candidates } = await discoverCodex({
+      platform: "win32",
+      env: { PATH: '"' + prefix + '"' },
+      packageLocations: [],
+      knownLocations: [],
+    });
+    assert.deepEqual(
+      candidates.map((c) => c.command),
+      [exe],
+    );
+  });
   test("invalid manual path never silently switches to PATH", async (t) => {
     const d = await dir(t);
     await writeFile(path.join(d, "codex.exe"), "test");

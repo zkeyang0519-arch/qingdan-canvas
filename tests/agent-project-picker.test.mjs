@@ -630,6 +630,53 @@ if (Picker) {
     assert.equal(f.bound.length, 1);
   });
 
+  test("website opens the native chooser and refreshes only after local approval", async (t) => {
+    const device = {
+      runnerId: "bba138b9-e787-4f35-b7a4-40b8c11bd892",
+      status: "online",
+      workspaces: [],
+    };
+    const f = fixture({
+      devices: [device],
+      props: { webAgent: true, requestLocal: async () => null },
+    });
+    const modes = [];
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+      assert.match(
+        url,
+        /^http:\/\/127\.0\.0\.1:\d+\/qingdan\/workspace-picker$/,
+      );
+      const data = JSON.parse(options.body);
+      assert.deepEqual(Object.keys(data).sort(), [
+        "mode",
+        "ownerId",
+        "runnerId",
+      ]);
+      assert.equal(data.ownerId, "alice");
+      assert.equal(data.runnerId, device.runnerId);
+      modes.push(data.mode);
+      if (data.mode === "folder")
+        device.workspaces.push({
+          workspaceId: "w",
+          name: "选中的项目",
+          displayPath: "D:/chosen",
+        });
+      return Response.json({
+        granted: data.mode === "folder" ? 1 : 0,
+        message: data.mode === "folder" ? "已授权 1 个目录。" : "已取消选择。",
+      });
+    });
+    await f.mount();
+    await chooseAgent(device.runnerId);
+    await click(button("选择 Codex 项目"));
+    assert.match(document.body.textContent, /已取消选择/);
+    await click(button("浏览电脑文件夹"));
+    await click(button("新建文件夹"));
+    assert.deepEqual(modes, ["projects", "folder", "create"]);
+    assert.ok(button("选择执行项目 选中的项目"));
+    assert.equal(f.bound.length, 0);
+  });
+
   test("a remote device losing project authorization before selection cannot replace the binding", async () => {
     const device = {
       runnerId: "remote-runner",

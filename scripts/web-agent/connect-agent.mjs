@@ -1,14 +1,30 @@
 import { createHash } from "node:crypto";
-import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  readFile,
+  realpath,
+  rename,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:net";
 import { hostname } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import {
+  discoverDesktop,
+  executionRuntime,
+  listDesktopProjects,
+  directoryForGrant,
+  createWorkspaceFolder,
+} from "./codex.mjs";
+import { nativePicker, openPickerBridge } from "./workspace-picker.mjs";
 
-// Runs on the execution PC using the Node and Runner shipped with Qingdao.
 const origin = "https://todo.zky.lol";
+// Injected from the release lockfile when building the standalone download.
+const locked = __QINGDAN_EXECUTION_PACKAGE__;
 async function connect() {
   if (process.platform !== "win32" || !process.env.LOCALAPPDATA)
     throw Error("请在 Windows 执行电脑上运行此连接工具。");
@@ -38,7 +54,7 @@ async function connect() {
     output: process.stdout,
   });
   const lock = createServer((socket) => socket.end());
-  let controller;
+  let controller, bridge;
   try {
     console.log("轻单官网执行设备 · " + origin);
     const line = (
@@ -70,32 +86,29 @@ async function connect() {
       lock.listen("\\\\.\\pipe\\qingdan-web-runner-" + accountKey, resolve);
     });
     await mkdir(stateDir, { recursive: true });
+    const desktop = await discoverDesktop();
+    console.log(
+      desktop
+        ? "已自动找到 Codex：" + desktop.version
+        : "正在准备轻单的兼容 Codex。",
+    );
+    const engine = await executionRuntime(
+      base,
+      path.dirname(process.execPath),
+      desktop,
+      locked,
+    );
     controller = new RunnerDeviceController({
       stateDir,
       serverOrigin: origin,
       executionEnabled: true,
+      executionCodex: engine,
     });
     const before = controller.status(ownerId);
     if (!before.paired && !pairingCode)
       throw Error("请重新运行并输入官网配对信息。");
     for (const workspace of before.workspaces)
       console.log("已授权目录：" + workspace.displayPath);
-    const directory = (
-      await prompt.question(
-        before.workspaces.length
-          ? "输入要新增授权的项目绝对路径，或回车沿用已授权目录："
-          : "允许官网任务使用哪个项目目录？请输入该目录的绝对路径：",
-      )
-    )
-      .trim()
-      .replace(/^"(.*)"$/, "$1");
-    if (
-      (!directory && !before.workspaces.length) ||
-      (directory &&
-        (!path.isAbsolute(directory) ||
-          path.resolve(directory) === path.parse(path.resolve(directory)).root))
-    )
-      throw Error("请选择一个具体的项目目录。");
     await controller.start();
     if (!before.paired)
       await controller.pair({
@@ -103,8 +116,6 @@ async function connect() {
         pairingCode,
         deviceName: hostname().slice(0, 100),
       });
-    if (directory)
-      await controller.registerWorkspace(ownerId, { root: directory });
     await controller.setEnabled(ownerId, true);
     const pendingAccount = accountFile + "." + process.pid;
     await writeFile(pendingAccount, JSON.stringify({ ownerId, connectionId }));
@@ -120,20 +131,121 @@ async function connect() {
       await delay(500);
       status = controller.status(ownerId);
     }
-    for (const workspace of status.workspaces)
-      await controller.executionContext(ownerId, workspace.workspaceId);
+    const runnerId = status.runnerId;
+    let disconnecting = false;
+    const checkDevice = () => {
+      const state = controller.status(ownerId);
+      if (
+        disconnecting ||
+        !state.paired ||
+        state.runnerId !== runnerId ||
+        state.connectionStatus !== "online"
+      )
+        throw Error("设备连接已变化，请等设备上线后重新选择。");
+    };
+    const sync = async (workspace) => {
+      try {
+        await controller.executionContext(ownerId, workspace.workspaceId);
+        return true;
+      } catch (error) {
+        console.error(
+          "目录已授权，项目上下文同步失败：",
+          workspace.displayPath,
+          error.message,
+        );
+        return false;
+      }
+    };
+    let choosing = false;
+    const choose = async (mode, signal) => {
+      if (choosing) throw Error("请先完成这台电脑上已打开的授权窗口。");
+      checkDevice();
+      choosing = true;
+      try {
+        const projects =
+          mode === "projects"
+            ? await listDesktopProjects(desktop || engine)
+            : [];
+        signal?.throwIfAborted();
+        const selected = await nativePicker(mode, projects, signal);
+        let granted = 0,
+          pending = 0,
+          failed = 0;
+        for (const item of selected) {
+          signal?.throwIfAborted();
+          checkDevice();
+          try {
+            const root = item.parent
+              ? await createWorkspaceFolder(item.parent, item.name)
+              : await directoryForGrant(item.path);
+            checkDevice();
+            const state = await controller.registerWorkspace(ownerId, {
+              root,
+              name: (item.name || path.basename(root)).slice(0, 100),
+            });
+            granted++;
+            const canonical = await realpath(root);
+            const workspace = state.workspaces.find(
+              (w) => w.displayPath.toLowerCase() === canonical.toLowerCase(),
+            );
+            if (!workspace || !(await sync(workspace))) pending++;
+          } catch (error) {
+            failed++;
+            console.error("目录授权未完成：", error.message);
+          }
+        }
+        const message = !selected.length
+          ? "已取消选择。"
+          : `已授权 ${granted} 个目录。` +
+            (pending
+              ? `其中 ${pending} 个等待同步，请在连接窗口核对后重新选择。`
+              : "") +
+            (failed ? `另有 ${failed} 个未完成，请查看连接窗口。` : "");
+        console.log(message);
+        return { granted, message };
+      } finally {
+        choosing = false;
+      }
+    };
+    try {
+      bridge = await openPickerBridge({ ownerId, runnerId, choose });
+    } catch (error) {
+      console.error(
+        "浏览器授权入口未启动，仍可在此窗口选择项目。",
+        error.code || "",
+      );
+    }
+    for (const workspace of status.workspaces) await sync(workspace);
     console.log(
-      "回到官网，在「项目绑定」选择在线设备和项目。执行期间请保留此窗口。",
+      "设备已上线。可在官网「项目绑定」选择 Codex 项目或浏览这台电脑的文件夹。执行期间请保留此窗口。",
     );
+    if (!status.workspaces.length)
+      await choose("projects").catch((error) => console.error(error.message));
     for (;;) {
-      await prompt.question("回车断开连接并退出。");
+      const action = (
+        await prompt.question(
+          "[P] 选择 Codex 项目  [F] 浏览电脑文件夹  [N] 新建文件夹  [回车] 断开并退出：",
+        )
+      )
+        .trim()
+        .toLowerCase();
+      if (["p", "f", "n"].includes(action)) {
+        await choose({ p: "projects", f: "folder", n: "create" }[action]).catch(
+          (error) => console.error(error.message),
+        );
+        continue;
+      }
+      if (action || choosing) continue;
+      disconnecting = true;
       await controller.pauseAdmissions();
       const active = controller.updateActivity();
       if (!active.tasks.length && !active.unknown.length) break;
       controller.resumeAdmissions();
+      disconnecting = false;
       console.log("还有任务正在执行或等待确认，请在官网处理后再退出。");
     }
   } finally {
+    bridge?.close();
     prompt.close();
     await controller?.close();
     if (lock.listening) lock.close();

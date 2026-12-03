@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
 import CodexProjectPicker from "./CodexProjectPicker.jsx";
+import ComputerWorkspacePicker from "./ComputerWorkspacePicker.jsx";
 
 export async function localRunnerRequest(
   route,
@@ -247,6 +248,13 @@ function DeviceScope({
             <span>
               {device.deviceName} · {statusLabel[device.status]}
             </span>
+            {device.status === "online" && (
+              <ComputerWorkspacePicker
+                userId={userId}
+                runnerId={device.runnerId}
+                onGranted={refresh}
+              />
+            )}
             {device.status !== "revoked" &&
               (revokeDevice === device.runnerId ? (
                 <>
@@ -288,12 +296,15 @@ function DeviceScope({
           >
             轻岛 Windows 原版
           </a>
-          和 Codex CLI 的电脑上下载连接工具。将文件拖到安装目录里的{" "}
-          <code>resources\local-service\node.exe</code>{" "}
-          上运行，输入配对信息，再选择允许执行任务的项目目录。
+          的电脑上解压连接工具，双击「启动轻单连接」。首次连接时粘贴配对信息，已配对的电脑可按回车沿用。工具会自动查找
+          Codex，你可以选择 Codex
+          项目、浏览已有文件夹，或新建工作区文件夹。确认后，所选目录会出现在官网。
         </p>
         <div className="agent-actions">
-          <a href="/download/connect-agent.mjs" download="connect-agent.mjs">
+          <a
+            href="/download/qingdan-connector.zip"
+            download="qingdan-connector.zip"
+          >
             下载设备连接工具
           </a>
           <button

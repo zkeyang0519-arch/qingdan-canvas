@@ -2,6 +2,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { readFileSync } from "node:fs";
+import { webAgentDownload } from "./scripts/web-agent/download.mjs";
 const buildVersion =
   process.env.QINGDAO_BUILD_VERSION ||
   JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"))
@@ -9,6 +10,7 @@ const buildVersion =
 
 export default defineConfig({
   plugins: [
+    webAgentDownload(),
     {
       name: "qingdan-build-version",
       transformIndexHtml: () => [
