@@ -8,6 +8,7 @@ import {
   wakeInstalledDesktop,
   probeInstalledDesktop,
   desktopDownloadPage,
+  desktopLaunchError,
   desktopPreviewSelected,
   selectDesktopChannel,
 } from "./online-launch.js";
@@ -61,13 +62,7 @@ async function requestLaunch(origin, accountId, roomId, signal) {
         : response.status === 404
           ? "本机服务尚未提供桌面启动入口。请重启本机轻单服务后重试。"
           : `本机桌面启动请求失败（${response.status}）。`;
-    throw Error(
-      response.status !== 404 &&
-        typeof result?.error === "string" &&
-        result.error.trim()
-        ? result.error
-        : fallback,
-    );
+    throw desktopLaunchError(response.status === 404 ? null : result, fallback);
   }
   if (result?.started !== true || result?.applied !== true)
     throw Error("本机服务未确认启动轻岛，请从本机入口检查后重试。");
@@ -171,7 +166,7 @@ export default function DesktopLaunchButton({ user, room }) {
         setNotice({
           kind: "error",
           text: error.message,
-          localLink: !online && !preview,
+          localLink: !online && !preview && !error.needsInstall,
           needsInstall: error.needsInstall === true,
         });
     } finally {
@@ -266,7 +261,7 @@ export default function DesktopLaunchButton({ user, room }) {
                       })
                     }
                   >
-                    下载轻岛（轻量版 / 原版）
+                    前往下载页
                   </a>
                   <button type="button" onClick={() => void launch()}>
                     已安装，打开轻岛

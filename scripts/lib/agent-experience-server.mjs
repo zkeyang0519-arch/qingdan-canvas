@@ -249,6 +249,7 @@ export function createExperienceServer({
           res,
           {
             error: error.message,
+            ...(error.needsInstall === true ? { needsInstall: true } : {}),
             ...(error.code === "OWNER_MISMATCH" ? { code: error.code } : {}),
           },
           error.status || 409,

@@ -240,6 +240,7 @@ function createDesktopOnlineApi({
           error.desktopInstall === true
             ? error.message
             : "无法完成线上轻岛启动，请确认本机服务和网络正常后重试。",
+        ...(error.needsInstall === true ? { needsInstall: true } : {}),
       });
     }
   };

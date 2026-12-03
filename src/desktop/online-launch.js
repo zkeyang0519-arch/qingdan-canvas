@@ -34,6 +34,19 @@ export function desktopPreviewSelected() {
   }
 }
 export const desktopDownloadPage = "/download/";
+export function desktopLaunchError(result, fallback) {
+  const message =
+    typeof result?.error === "string" && result.error.trim()
+      ? result.error
+      : fallback;
+  return Object.assign(Error(message), {
+    // Previously released local services report a missing app only in the text.
+    needsInstall:
+      result?.needsInstall === true ||
+      /^(?:尚未安装|还没有安装)轻岛[，。]/u.test(message),
+  });
+}
+
 export function wakeInstalledDesktop() {
   // A fixed protocol has no credentials or commands. Browser permission to
   // open the installed app remains a user-controlled, first-use action.
@@ -82,11 +95,7 @@ async function post(url, body, signal, accountId) {
   }
   signal.throwIfAborted();
   if (!response.ok)
-    throw Error(
-      typeof result?.error === "string"
-        ? result.error
-        : "轻岛启动失败，请刷新网页后重试。",
-    );
+    throw desktopLaunchError(result, "轻岛启动失败，请刷新网页后重试。");
   return result;
 }
 const pause = (ms, signal) =>

@@ -259,12 +259,46 @@ test("线上未连接到已安装应用时说明浏览器权限并提供首次�
   assert.match(status().textContent, /已安装，打开轻岛/);
 });
 
-test("统一下载页将版本选择传回原画布，安装后通过对应协议和端口接入", async (t) => {
+const notInstalledMessage =
+  "尚未安装轻岛，请从官网下载页安装后再打开；网页不会自动运行安装器。";
+
+test("本机服务报告未安装时，可从通知打开下载页并在原画布重试", async (t) => {
+  let installed = false;
+  t.mock.method(globalThis, "fetch", async () =>
+    installed
+      ? Response.json({ started: true, applied: true })
+      : Response.json(
+          { error: "请先安装桌面应用。", needsInstall: true },
+          { status: 409 },
+        ),
+  );
+  const fixture = await mount(t);
+  const canvasUrl = window.location.href;
+  await click(fixture.button());
+  assert.match(status().textContent, /请先安装桌面应用/);
+  const link = status().querySelector('a[href^="/download/"]');
+  assert.ok(link, "未安装通知应包含下载页链接");
+  assert.equal(link.textContent, "前往下载页");
+  assert.equal(status().querySelectorAll("a").length, 1);
+  assert.equal(link.target, "_blank");
+  await click(link);
+  assert.equal(window.location.href, canvasUrl);
+  installed = true;
+  await click(
+    [...status().querySelectorAll("button")].find(
+      (item) => item.textContent === "已安装，打开轻岛",
+    ),
+  );
+  assert.match(status().textContent, /已打开当前画布的轻岛/);
+});
+
+test("线上经本机服务确认未安装后，从通知进入下载页并将版本选择传回原画布", async (t) => {
   let installed = false;
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url) => {
     calls.push(url);
-    if (!installed) throw new TypeError("Failed to fetch");
+    if (!installed && url.startsWith("http://127.0.0.1:8791/"))
+      throw new TypeError("Failed to fetch");
     if (url.endsWith("prepare"))
       return Response.json({
         requestId: "a".repeat(32),
@@ -272,6 +306,8 @@ test("统一下载页将版本选择传回原画布，安装后通过对应协�
       });
     if (url === "/api/desktop/handoff")
       return Response.json({ ticket: "c".repeat(64) });
+    if (!installed)
+      return Response.json({ error: notInstalledMessage }, { status: 503 });
     return Response.json({ started: true, applied: true });
   });
   window.BroadcastChannel = globalThis.BroadcastChannel;
@@ -280,7 +316,11 @@ test("统一下载页将版本选择传回原画布，安装后通过对应协�
   });
   const fixture = await mount(t, "https://todo.zky.lol");
   await click(fixture.button());
-  const downloadUrl = status().querySelector("a").href;
+  assert.match(status().textContent, /尚未安装轻岛/);
+  const downloadLink = status().querySelector('a[href^="/download/"]');
+  assert.ok(downloadLink, "未安装通知应包含下载页链接");
+  assert.equal(downloadLink.target, "_blank");
+  const downloadUrl = downloadLink.href;
   const downloadDom = new JSDOM(
     await readFile(
       new URL("../public/download/index.html", import.meta.url),
@@ -397,6 +437,7 @@ test("服务不可达、认证失败和未确认启动都提供准确失败提�
   assert.ok(status().querySelector("a"));
   await click(fixture.button());
   assert.match(status().textContent, /请先在本机入口登录当前账号/);
+  assert.equal(status().querySelector('a[href^="/download/"]'), null);
   assert.equal(
     expired,
     0,

@@ -108,7 +108,10 @@ test("first installation downloads, verifies and installs before reporting the e
 
 test("opening from a webpage cannot authorize an initial installation", async (t) => {
   const f = await fixture(t);
-  await assert.rejects(f.ensure(), /官网下载页安装/);
+  await assert.rejects(f.ensure(), {
+    message: /官网下载页安装/,
+    needsInstall: true,
+  });
   assert.deepEqual(f.events, []);
 });
 test("an equal or newer installed version opens without downloading, closing or downgrading", async (t) => {

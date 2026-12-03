@@ -12,8 +12,8 @@ const yaml = require("js-yaml");
 const execute = promisify(execFile);
 export const releaseBase =
   "https://github.com/zkeyang0519-arch/qingdan-canvas/releases";
-const publicError = (message) =>
-  Object.assign(Error(message), { desktopInstall: true });
+const publicError = (message, details) =>
+  Object.assign(Error(message), { desktopInstall: true }, details);
 const maxInstallerSize = 512 * 1024 * 1024;
 const versionParts = (version) =>
   typeof version === "string" &&
@@ -248,6 +248,7 @@ export function createDesktopInstallation({
     if (!allowInitialInstall)
       throw publicError(
         "尚未安装轻岛，请从官网下载页安装后再打开；网页不会自动运行安装器。",
+        { needsInstall: true },
       );
     let latest;
     try {
@@ -283,6 +284,7 @@ export function createDesktopInstallation({
       }
       throw publicError(
         "还没有安装轻岛，且暂时无法下载安装包。请检查网络或从项目发布页安装后重试。",
+        { needsInstall: true },
       );
     }
     if (
