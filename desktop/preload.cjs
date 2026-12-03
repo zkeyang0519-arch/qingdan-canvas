@@ -48,6 +48,29 @@ if (
       recoverUpdate: () => ipcRenderer.invoke("qingdan-desktop:recover-update"),
       getLocalService: () =>
         ipcRenderer.invoke("qingdan-desktop:local-service", "status"),
+      agentConnection: (action) => {
+        if (
+          ![
+            "status",
+            "connect",
+            "repair",
+            "stop",
+            "projects",
+            "folder",
+            "create",
+          ].includes(action)
+        )
+          throw Error("不支持的官网 Agent 操作。");
+        return ipcRenderer.invoke("qingdan-desktop:agent", action);
+      },
+      onAgentConnection: (callback) => {
+        if (typeof callback !== "function")
+          throw TypeError("A connection callback is required");
+        const listener = (_event, state) => callback(state);
+        ipcRenderer.on("qingdan-desktop:agent-state", listener);
+        return () =>
+          ipcRenderer.removeListener("qingdan-desktop:agent-state", listener);
+      },
       startLocalService: () =>
         ipcRenderer.invoke("qingdan-desktop:local-service", "start"),
       retryLocalService: () =>

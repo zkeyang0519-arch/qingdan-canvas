@@ -59,6 +59,15 @@ if (
 )
   throw Error("Packaged version differs from the release source.");
 const serviceRoot = path.join(resources, "local-service");
+const bundledConnector = await fs.readFile(
+  path.join(resources, "web", "download", "connect-agent.mjs"),
+  "utf8",
+);
+if (
+  !bundledConnector.includes("--desktop") ||
+  !bundledConnector.includes("need-pairing")
+)
+  throw Error("The installer is missing the desktop Agent connector.");
 const service = JSON.parse(
   await fs.readFile(path.join(serviceRoot, "runtime.json"), "utf8"),
 );

@@ -70,7 +70,7 @@ jobs:
           $hasPublisher = -not [string]::IsNullOrWhiteSpace($env:QINGDAO_PUBLISHER_NAME)
           $hasCertificatePassword = -not [string]::IsNullOrWhiteSpace($env:WIN_CSC_KEY_PASSWORD)
           # Unsigned releases require approval per tag. Any signing configuration still takes precedence.
-          $approvedUnsignedTags = @('v0.3.12', 'v0.3.13')
+          $approvedUnsignedTags = @('v0.3.12', 'v0.3.13', 'v0.3.14')
           $signingRequested = $env:QINGDAO_RELEASE_TAG -cnotin $approvedUnsignedTags -or $env:QINGDAO_REQUIRE_SIGNING -eq 'true' -or $hasCertificate -or $hasPublisher -or $hasCertificatePassword
           if ($signingRequested -and (-not $hasCertificate -or -not $hasPublisher)) { throw "Signing was requested: configure both WIN_CSC_LINK and QINGDAO_PUBLISHER_NAME, plus WIN_CSC_KEY_PASSWORD if required by the certificate." }
           "QINGDAO_REQUIRE_SIGNING=$($signingRequested.ToString().ToLowerInvariant())" >> $env:GITHUB_ENV

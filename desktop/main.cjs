@@ -109,6 +109,7 @@ let rendererContext = null,
   rendererIslandReady = false,
   readyWaiter = null,
   handoffNavigation = false;
+let agentAccountId = null;
 let dragSession = null,
   lastPlacement = "";
 const localService = createManagedLocalService({
@@ -126,6 +127,31 @@ const localService = createManagedLocalService({
       window.webContents.send("qingdan-desktop:local-service-state", state);
   },
 });
+const agentConnection = require("./agent-connection.cjs").createAgentConnection(
+  {
+    runtimeRoot:
+      app.isPackaged && process.resourcesPath
+        ? path.join(process.resourcesPath, "local-service")
+        : path.join(root, ".tmp/local-service-package"),
+    connector: path.join(
+      app.isPackaged && process.resourcesPath
+        ? path.join(process.resourcesPath, "web")
+        : path.join(root, "dist"),
+      "download/connect-agent.mjs",
+    ),
+    changed: () => {
+      if (
+        window &&
+        !window.isDestroyed() &&
+        isTrustedPage(window.webContents.getURL(), application)
+      )
+        window.webContents.send(
+          "qingdan-desktop:agent-state",
+          agentConnection.view(agentAccountId),
+        );
+    },
+  },
+);
 const updateBusy = () =>
   ["preparing", "saving", "stopping", "installing"].includes(
     updates?.state().status,
@@ -453,8 +479,10 @@ function requestSavedAction(kind) {
   if (actionPromise) return actionPromise;
   if (!window || window.isDestroyed()) {
     if (kind === "quit") {
-      quitting = true;
-      app.quit();
+      return agentConnection.stop().then(() => {
+        quitting = true;
+        app.quit();
+      });
     }
     return Promise.resolve();
   }
@@ -504,6 +532,7 @@ function requestSavedAction(kind) {
             }
             show();
           } else {
+            await agentConnection.stop();
             quitting = true;
             clearTimeout(positionTimer);
             window.destroy();
@@ -591,6 +620,7 @@ async function activateHandoff(
     ? parseAppUrl(session.origin + "/app").href
     : legacyHandoffApplication;
   await checkActive();
+  agentConnection.retireUnless(session.accountId);
   if (
     reuse &&
     new URL(targetApplication).origin === new URL(application).origin
@@ -913,6 +943,7 @@ async function createWindow({ handoff = false } = {}) {
       if (mainFrame && !isInPlace) {
         if (dragSession) dragWindow("cancel");
         rendererContext = null;
+        agentAccountId = null;
         rendererIslandReady = false;
         lastPlacement = "";
       }
@@ -1055,7 +1086,31 @@ async function createWindow({ handoff = false } = {}) {
     })(),
     updater: nativeUpdater,
     version: app.getVersion(),
-    runtime: localService,
+    runtime: {
+      ...localService,
+      async status() {
+        const [local, web] = await Promise.all([
+          localService.status(),
+          agentConnection.activity(),
+        ]);
+        return {
+          tasks: [...local.tasks, ...web.tasks],
+          unknown: [...local.unknown, ...web.unknown],
+        };
+      },
+      async pause() {
+        await Promise.all([localService.pause(), agentConnection.pause()]);
+        return { paused: true };
+      },
+      async resume() {
+        await Promise.all([localService.resume(), agentConnection.resume()]);
+        return { resumed: true };
+      },
+      async stop() {
+        await agentConnection.stop();
+        return localService.stop();
+      },
+    },
     channel: channel.id,
     persist: (state) =>
       atomicJson(path.join(profile, "update-state.json"), {
@@ -1198,6 +1253,16 @@ ipcMain.handle("qingdan-desktop:drag", (event, action, origin) => {
 ipcMain.handle("qingdan-desktop:context", (event, input) => {
   guard(event);
   rendererContext = validateContext(input);
+  const accountHint =
+    rendererContext?.accountId ?? input.signedInAccountId ?? null;
+  if (
+    accountHint !== null &&
+    (typeof accountHint !== "string" ||
+      !/^[a-zA-Z0-9_-]{1,100}$/.test(accountHint))
+  )
+    throw Error("无效的轻岛账号。");
+  agentAccountId = accountHint;
+  agentConnection.retireUnless(agentAccountId);
   saveResume(
     profile,
     rendererContext
@@ -1263,6 +1328,86 @@ ipcMain.handle("qingdan-desktop:cancel-update", (event) => {
 ipcMain.handle("qingdan-desktop:recover-update", (event) => {
   guard(event);
   return updates?.recover();
+});
+ipcMain.handle("qingdan-desktop:agent", async (event, action) => {
+  guard(event);
+  const owner = agentAccountId;
+  if (action === "status") return agentConnection.view(owner);
+  if (
+    updateBusy() ||
+    updates?.state().scheduled ||
+    actionPromise ||
+    handoffNavigation ||
+    quitting
+  )
+    throw Error("轻岛正在切换、保存或更新，请稍后再试。");
+  if (!owner || agentConnection.view(owner).status === "other")
+    throw Error("请等待当前账号和画布就绪。");
+  if (action === "stop") {
+    await agentConnection.stop();
+    return agentConnection.view(owner);
+  }
+  if (!["connect", "repair", "projects", "folder", "create"].includes(action))
+    throw Error("不支持的官网 Agent 操作。");
+  const origin = new URL(event.senderFrame.url).origin;
+  if (
+    ![
+      "https://todo.zky.lol",
+      "https://qingdan-canvas.zkeyang0519.workers.dev",
+    ].includes(origin)
+  )
+    throw Error("请从轻单官网的画布打开轻岛，再连接官网 Agent。");
+  const current = () => {
+    guard(event);
+    if (
+      agentAccountId !== owner ||
+      new URL(event.senderFrame.url).origin !== origin ||
+      actionPromise ||
+      quitting ||
+      handoffNavigation ||
+      updateBusy() ||
+      updates?.state().scheduled
+    )
+      throw Error("登录或窗口状态已变化，请重新连接。");
+  };
+  async function request(route, method = "GET") {
+    current();
+    const cookies = await event.sender.session.cookies.get({
+      url: origin,
+      name: "qd_session",
+    });
+    const cookie = cookies.find(
+      (c) => c.path === "/" && /^[a-f0-9]{64}$/.test(c.value),
+    );
+    if (!cookie) throw Error("请先在轻岛登录官网账号。");
+    current();
+    const response = await fetch(origin + route, {
+      method,
+      headers: {
+        Cookie: "qd_session=" + cookie.value,
+        "X-QD-Account": owner,
+        ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
+      },
+      ...(method === "POST" ? { body: "{}" } : {}),
+      redirect: "error",
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) throw Error("官网账号验证失败，请检查网络和登录状态。");
+    const result = await response.json();
+    current();
+    return result;
+  }
+  const session = await request("/api/session");
+  if (session.user?.id !== owner || session.features?.webAgent !== true)
+    throw Error("请使用当前已登录的官网 Agent 账号。");
+  if (action === "connect" || action === "repair")
+    return agentConnection.start(
+      owner,
+      async () =>
+        (await request("/api/agent/devices/pairings", "POST")).pairingCode,
+      action === "repair",
+    );
+  return agentConnection.pick(owner, action);
 });
 ipcMain.handle("qingdan-desktop:local-service", async (event, action) => {
   guard(event);

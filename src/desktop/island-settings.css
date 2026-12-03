@@ -45,6 +45,40 @@
 .island-settings-row strong {
   font-weight: 500;
 }
+.dynamic-island .island-agent-connection {
+  margin: 4px 0;
+  padding: 6px 8px;
+  border: 1px solid var(--island-line);
+  border-radius: 9px;
+}
+.desktop-frame .home .island-agent-connection {
+  margin-bottom: 18px;
+  padding: 10px 14px;
+  border: 1px solid #d9dfd2;
+  border-radius: 10px;
+  background: #f5f7f0;
+}
+.island-agent-connection .agent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+.dynamic-island .island-agent-connection button,
+.desktop-frame .home .island-agent-connection button {
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--island-line, #c9d4c1);
+  border-radius: 7px;
+  padding: 3px 7px;
+}
+.island-agent-connection button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
 .island-settings-row small {
   color: var(--island-muted);
   font-size: 10px;

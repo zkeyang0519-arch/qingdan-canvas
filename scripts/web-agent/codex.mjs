@@ -32,7 +32,9 @@ export async function executionRuntime(
   desktop,
   locked,
   report = console.log,
+  signal,
 ) {
+  signal?.throwIfAborted();
   const pin = JSON.parse(
     await readFile(path.join(service, "runner/protocol-version.json"), "utf8"),
   );
@@ -68,7 +70,10 @@ export async function executionRuntime(
     const archive = path.join(stage, "package.tgz");
     const response = await fetch(locked.url, {
       redirect: "error",
-      signal: AbortSignal.timeout(300000),
+      signal: AbortSignal.any([
+        AbortSignal.timeout(300000),
+        ...(signal ? [signal] : []),
+      ]),
     });
     if (!response.ok || !response.body)
       throw Error("Codex 兼容组件下载失败，请检查网络后重试。");
@@ -92,7 +97,7 @@ export async function executionRuntime(
     await exec(
       path.join(process.env.SystemRoot, "System32", "tar.exe"),
       ["-xf", archive, "-C", stage, "package/vendor"],
-      { windowsHide: true, timeout: 180000 },
+      { windowsHide: true, timeout: 180000, signal },
     );
     await rm(archive);
     const { stdout } = await exec(path.join(stage, binary), ["--version"], {

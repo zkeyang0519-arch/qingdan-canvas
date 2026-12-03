@@ -19,6 +19,7 @@ import {
   saveInputDrafts,
 } from "./input-drafts.js";
 import DesktopUpdateStatus from "./DesktopUpdateStatus.jsx";
+import AgentConnection from "./AgentConnection.jsx";
 import "./jade-island.css";
 import "./twins-island.css";
 import "./glass-island.css";
@@ -297,7 +298,12 @@ function ConnectedWorkspace({
           closeLabel="隐藏轻岛"
           closeText="隐藏到托盘"
           onDisable={() => bridge.hide()}
-          panelNotice={recovery}
+          panelNotice={
+            <>
+              {recovery}
+              <AgentConnection bridge={bridge} />
+            </>
+          }
           panelToolbar={
             <>
               <div className="desktop-island-toolbar">

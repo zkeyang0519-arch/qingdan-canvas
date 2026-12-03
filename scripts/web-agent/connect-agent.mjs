@@ -21,11 +21,20 @@ import {
   createWorkspaceFolder,
 } from "./codex.mjs";
 import { nativePicker, openPickerBridge } from "./workspace-picker.mjs";
+import { runDesktopHost } from "./desktop-host.mjs";
 
 const origin = "https://todo.zky.lol";
 // Injected from the release lockfile when building the standalone download.
 const locked = __QINGDAN_EXECUTION_PACKAGE__;
-async function connect() {
+async function readConnection(file) {
+  try {
+    return JSON.parse(await readFile(file, "utf8"));
+  } catch (error) {
+    if (error.code === "ENOENT" || error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+async function connect(host, repair = false) {
   if (process.platform !== "win32" || !process.env.LOCALAPPDATA)
     throw Error("请在 Windows 执行电脑上运行此连接工具。");
   const runtime = path.join(
@@ -43,28 +52,41 @@ async function connect() {
   const base = path.join(process.env.LOCALAPPDATA, "QingdanRunner", "website");
   await mkdir(base, { recursive: true });
   const accountFile = path.join(base, "last-connection.json");
-  const previous = await readFile(accountFile, "utf8")
-    .then(JSON.parse)
-    .catch((error) => {
-      if (error.code === "ENOENT" || error instanceof SyntaxError) return null;
-      throw error;
-    });
-  const prompt = createInterface({
-    input: process.stdin,
-    output: process.stdout,
-  });
+  const last = await readConnection(accountFile);
+  const accountPath = (id) =>
+    path.join(
+      base,
+      "account-" + createHash("sha256").update(id).digest("hex") + ".json",
+    );
+  const previous = host
+    ? ((await readConnection(accountPath(host.ownerId))) ?? last)
+    : last;
+  const prompt = host
+    ? null
+    : createInterface({
+        input: process.stdin,
+        output: process.stdout,
+      });
   const lock = createServer((socket) => socket.end());
   let controller, bridge;
   try {
     console.log("轻单官网执行设备 · " + origin);
-    const line = (
-      await prompt.question(
-        previous
-          ? "回车重新连接上次的账号，或粘贴新账号的官网配对信息："
-          : "请粘贴官网「设备管理」生成的配对信息：",
-      )
-    ).trim();
-    const [ownerId, pairingCode, ...rest] = line
+    const reuse =
+      !repair &&
+      previous?.ownerId === host?.ownerId &&
+      /^[a-f0-9]{32}$/.test(previous?.connectionId || "");
+    const line = host
+      ? reuse
+        ? ""
+        : host.ownerId + ":" + (await host.pairing())
+      : (
+          await prompt.question(
+            previous
+              ? "回车重新连接上次的账号，或粘贴新账号的官网配对信息："
+              : "请粘贴官网「设备管理」生成的配对信息：",
+          )
+        ).trim();
+    let [ownerId, pairingCode, ...rest] = line
       ? line.split(":")
       : [previous?.ownerId];
     if (
@@ -87,7 +109,8 @@ async function connect() {
     });
     await mkdir(stateDir, { recursive: true });
     const desktop = await discoverDesktop();
-    console.log(
+    const report = host ? host.progress : console.log;
+    report(
       desktop
         ? "已自动找到 Codex：" + desktop.version
         : "正在准备轻单的兼容 Codex。",
@@ -97,34 +120,54 @@ async function connect() {
       path.dirname(process.execPath),
       desktop,
       locked,
+      report,
+      host?.signal,
     );
+    host?.assertStarting();
     controller = new RunnerDeviceController({
       stateDir,
       serverOrigin: origin,
       executionEnabled: true,
       executionCodex: engine,
     });
+    await host?.attach(controller);
+    host?.assertStarting();
     const before = controller.status(ownerId);
+    if (host && !before.paired && !pairingCode)
+      pairingCode = await host.pairing();
     if (!before.paired && !pairingCode)
       throw Error("请重新运行并输入官网配对信息。");
     for (const workspace of before.workspaces)
       console.log("已授权目录：" + workspace.displayPath);
     await controller.start();
+    host?.assertStarting();
     if (!before.paired)
       await controller.pair({
         ownerId,
         pairingCode,
         deviceName: hostname().slice(0, 100),
       });
+    host?.assertStarting();
     await controller.setEnabled(ownerId, true);
-    const pendingAccount = accountFile + "." + process.pid;
-    await writeFile(pendingAccount, JSON.stringify({ ownerId, connectionId }));
-    await rename(pendingAccount, accountFile);
-    console.log("正在连接官网并同步已授权项目…");
+    for (const file of [accountPath(ownerId), accountFile]) {
+      const pendingAccount = file + "." + process.pid;
+      await writeFile(
+        pendingAccount,
+        JSON.stringify({ ownerId, connectionId }),
+      );
+      await rename(pendingAccount, file);
+    }
+    report("正在连接官网并同步已授权项目…");
     const deadline = Date.now() + 45000;
     let status = controller.status(ownerId);
     while (status.connectionStatus !== "online") {
-      if (status.connectionStatus === "revoked" || Date.now() >= deadline)
+      host?.assertStarting();
+      if (status.connectionStatus === "revoked")
+        throw Object.assign(
+          Error("设备授权已撤销。请点重新配对后再次选择工作区。"),
+          { code: "DEVICE_REVOKED" },
+        );
+      if (Date.now() >= deadline)
         throw Error(
           status.error || "设备尚未上线，请检查官网连接和设备授权后重试。",
         );
@@ -216,6 +259,30 @@ async function connect() {
       );
     }
     for (const workspace of status.workspaces) await sync(workspace);
+    if (host) {
+      await host.serve({
+        choose,
+        device: () => controller.status(ownerId),
+        activity: () => {
+          const activity = controller.updateActivity();
+          return choosing
+            ? {
+                ...activity,
+                unknown: [...activity.unknown, "工作区授权窗口已打开"],
+              }
+            : activity;
+        },
+        pause: async () => {
+          disconnecting = true;
+          await controller.pauseAdmissions();
+        },
+        resume: () => {
+          disconnecting = false;
+          controller.resumeAdmissions();
+        },
+      });
+      return;
+    }
     console.log(
       "设备已上线。可在官网「项目绑定」选择 Codex 项目或浏览这台电脑的文件夹。执行期间请保留此窗口。",
     );
@@ -246,12 +313,15 @@ async function connect() {
     }
   } finally {
     bridge?.close();
-    prompt.close();
+    prompt?.close();
     await controller?.close();
     if (lock.listening) lock.close();
   }
 }
-connect().catch((error) => {
+(process.send && process.argv.includes("--desktop")
+  ? runDesktopHost(connect)
+  : connect()
+).catch((error) => {
   console.error(
     error.code === "EADDRINUSE"
       ? "此账号的设备连接窗口已在运行。"

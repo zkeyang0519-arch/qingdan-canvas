@@ -149,6 +149,7 @@ async function mount(
     gate,
     cached = false,
     contextResult,
+    agentBridge = {},
   } = {},
 ) {
   dom.reconfigure({ url: `http://127.0.0.1:8790/app${query}` });
@@ -176,6 +177,7 @@ async function mount(
       calls.layouts.push(value);
       return Promise.resolve({ maxHeight: 900 });
     },
+    ...agentBridge,
     setContext: (value) => {
       calls.contexts.push(value);
       if (value.accountId && contextResult) return contextResult(value);
@@ -296,6 +298,35 @@ test("网页交接从session到room和草稿读取一直保持小胶囊，snapsh
   assert.ok(host.querySelector(".home"));
   assert.equal(calls.layouts.at(-1).mode, "setup");
   assert.deepEqual(calls.contexts.at(-1), { accountId: null, roomId: null });
+});
+
+test("登录轻岛后可在首页连接官网 Agent，无需先选画布", async (t) => {
+  const actions = [];
+  const { host, calls } = await mount(t, {
+    query: "",
+    agentBridge: {
+      onAgentConnection: () => () => {},
+      agentConnection: async (action) => {
+        actions.push(action);
+        return {
+          status: action === "connect" ? "connecting" : "idle",
+          running: action === "connect",
+        };
+      },
+    },
+  });
+  await settle();
+  assert.deepEqual(calls.contexts.at(-1), {
+    accountId: null,
+    roomId: null,
+    signedInAccountId: user.id,
+  });
+  const button = [...host.querySelectorAll("button")].find(
+    (b) => b.textContent.trim() === "连接官网 Agent",
+  );
+  assert.ok(button);
+  await click(button);
+  assert.ok(actions.includes("connect"));
 });
 
 test("网页交接账号缺失保持小错误胶囊，不转到登录页", async (t) => {

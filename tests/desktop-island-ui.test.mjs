@@ -1504,6 +1504,53 @@ test("只有完整 preload bridge 启用桌面模式，URL 参数不能独自启
   delete window.qingdanDesktop;
 });
 
+test("展开轻岛即可连接官网 Agent、授权目录和断开连接", async (t) => {
+  const actions = [];
+  let notify;
+  const { host } = await mount(t, {
+    desktop: true,
+    wrapper: true,
+    bridgeOverrides: {
+      onAgentConnection(fn) {
+        notify = fn;
+        return () => {
+          notify = null;
+        };
+      },
+      async agentConnection(action) {
+        actions.push(action);
+        if (action === "status" || action === "stop")
+          return { status: "idle", running: false };
+        if (action === "connect")
+          return { status: "connecting", running: true };
+        return { granted: 1, message: "已授权 1 个目录。" };
+      },
+    },
+  });
+  await click(button(host, "展开轻岛"));
+  await click(button(host, "连接官网 Agent"));
+  assert.ok(button(host, "取消连接"));
+  await act(async () =>
+    notify({ status: "online", running: true, message: "" }),
+  );
+  for (const label of [
+    "选择 Codex 项目",
+    "浏览文件夹",
+    "新建文件夹",
+    "断开连接",
+  ])
+    await click(button(host, label));
+  assert.deepEqual(actions, [
+    "status",
+    "connect",
+    "projects",
+    "folder",
+    "create",
+    "stop",
+  ]);
+  assert.ok(button(host, "连接官网 Agent"));
+});
+
 test("桌面工作区复用真实待办与固定身份，退出等待保存且报告未同步和输入", async (t) => {
   assert.equal(
     typeof DesktopIslandWorkspace,

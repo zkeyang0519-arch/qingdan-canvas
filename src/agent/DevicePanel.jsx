@@ -296,40 +296,45 @@ function DeviceScope({
           >
             轻岛 Windows 原版
           </a>
-          的电脑上解压连接工具，双击「启动轻单连接」。首次连接时粘贴配对信息，已配对的电脑可按回车沿用。工具会自动查找
-          Codex，你可以选择 Codex
-          项目、浏览已有文件夹，或新建工作区文件夹。确认后，所选目录会出现在官网。
+          0.3.14 或更高版本的电脑上展开轻岛，点「连接官网
+          Agent」。设备上线后可以选择 Codex 项目、浏览文件夹或新建工作区。
         </p>
-        <div className="agent-actions">
-          <a
-            href="/download/qingdan-connector.zip"
-            download="qingdan-connector.zip"
-          >
-            下载设备连接工具
-          </a>
-          <button
-            disabled={busy || !cloudReady}
-            onClick={() =>
-              perform(async () => {
-                const next = await cloudAction("/api/agent/devices/pairings");
-                if (mounted.current) setPairing(next);
-              }, "")
-            }
-          >
-            生成配对信息
-          </button>
-        </div>
-        {pairing && (
-          <label>
-            粘贴到执行电脑的连接窗口（10 分钟内有效）
-            <input
-              aria-label="设备配对信息"
-              readOnly
-              value={userId + ":" + pairing.pairingCode}
-              onFocus={(e) => e.target.select()}
-            />
-          </label>
-        )}
+        <details>
+          <summary>使用独立连接工具</summary>
+          <p>
+            解压后双击「启动轻单连接」。首次使用请粘贴配对信息，已配对可按回车沿用。
+          </p>
+          <div className="agent-actions">
+            <a
+              href="/download/qingdan-connector.zip"
+              download="qingdan-connector.zip"
+            >
+              下载设备连接工具
+            </a>
+            <button
+              disabled={busy || !cloudReady}
+              onClick={() =>
+                perform(async () => {
+                  const next = await cloudAction("/api/agent/devices/pairings");
+                  if (mounted.current) setPairing(next);
+                }, "")
+              }
+            >
+              生成配对信息
+            </button>
+          </div>
+          {pairing && (
+            <label>
+              粘贴到执行电脑的连接窗口（10 分钟内有效）
+              <input
+                aria-label="设备配对信息"
+                readOnly
+                value={userId + ":" + pairing.pairingCode}
+                onFocus={(e) => e.target.select()}
+              />
+            </label>
+          )}
+        </details>
         {(cloudError || actionError) && (
           <p role="alert">{cloudError || actionError}</p>
         )}

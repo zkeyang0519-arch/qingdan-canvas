@@ -20,6 +20,7 @@ import CanvasWorkspace from "./CanvasWorkspace.jsx";
 import { DialogSurface } from "./canvas/Panels.jsx";
 import DesktopFrame, { DesktopOpeningState } from "./desktop/DesktopFrame.jsx";
 import DesktopIslandWorkspace from "./desktop/DesktopIslandWorkspace.jsx";
+import AgentConnection from "./desktop/AgentConnection.jsx";
 import { getDesktopBridge } from "./desktop/bridge.js";
 import AuthScreen from "./auth/AuthScreen.jsx";
 import ProfileSettings from "./auth/ProfileSettings.jsx";
@@ -76,11 +77,17 @@ function AppContent({ desktop, onDesktopMode }) {
     onDesktopMode?.(
       room && session?.user ? "island" : desktopOpening ? "opening" : "setup",
     );
-    if (desktop && !(room && session?.user))
+    if (desktop && !(room && session?.user) && (!desktop.agentConnection || !initializing || session))
       Promise.resolve(
-        desktop.setContext?.({ accountId: null, roomId: null }),
+        desktop.setContext?.({
+          accountId: null,
+          roomId: null,
+          ...(desktop.agentConnection && session?.user?.id
+            ? { signedInAccountId: session.user.id }
+            : {}),
+        }),
       ).catch(() => {});
-  }, [room?.id, session?.user?.id, desktopOpening, desktop, onDesktopMode]);
+  }, [room?.id, session?.user?.id, initializing, desktopOpening, desktop, onDesktopMode]);
   const mergeRoomRead = (item, before) => {
     const written = roomWrites.current.get(item.id);
     // Only supersede reads that were already running when a save completed.
@@ -417,6 +424,9 @@ function AppContent({ desktop, onDesktopMode }) {
         </button>
       </header>
       <main className="home-main">
+        {desktop && session?.user && (
+          <AgentConnection key={session.user.id} bridge={desktop} />
+        )}
         <div className="home-heading">
           <div>
             <div className="eyebrow">一起，把想法变成行动</div>

@@ -265,6 +265,7 @@ test("preload grants the narrow bridge only to the app main frame", async () => 
   }
   const { bridge } = await preloadFixture();
   assert.deepEqual(Object.keys(bridge).sort(), [
+    "agentConnection",
     "cancelUpdate",
     "checkForUpdates",
     "drag",
@@ -273,6 +274,7 @@ test("preload grants the narrow bridge only to the app main frame", async () => 
     "getUpdateState",
     "hide",
     "installUpdate",
+    "onAgentConnection",
     "onBeforeQuit",
     "onLocalServiceState",
     "onPlacement",
