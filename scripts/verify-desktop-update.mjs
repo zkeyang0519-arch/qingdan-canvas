@@ -1,5 +1,6 @@
 // Real NSIS + electron-updater acceptance. Never run against a user's desktop.
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import http from "node:http";
@@ -115,6 +116,8 @@ const room = {
   createdAt: new Date().toISOString(),
 };
 const user = { id: "qa-update-user", name: "隔离验收账号" };
+const sessionToken = randomBytes(32).toString("hex"),
+  sessionExpiresAt = Date.now() + 3600000;
 const note = {
   ...createObject(room.id, "note"),
   id: "qa-note",
@@ -212,10 +215,14 @@ const server = http.createServer(async (req, res) => {
       return json(res, { jsonrpc: "2.0", id: packet.id, result });
     }
     if (url.pathname === "/api/session") {
-      if (!req.headers.cookie?.includes("qd_session=isolated-update-session"))
+      if (
+        !req.headers.cookie
+          ?.split(/;\s*/)
+          .includes("qd_session=" + sessionToken)
+      )
         return json(res, { error: "not signed in" }, 401);
       authenticatedReads++;
-      return json(res, { user });
+      return json(res, { user, sessionExpiresAt });
     }
     if (url.pathname === "/api/rooms") return json(res, { rooms: [room] });
     if (url.pathname === "/api/rooms/" + room.id) return json(res, { room });
@@ -228,7 +235,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/app" && issueSession) {
       res.setHeader(
         "Set-Cookie",
-        "qd_session=isolated-update-session; HttpOnly; SameSite=Lax; Path=/; Max-Age=3600",
+        `qd_session=${sessionToken}; HttpOnly; SameSite=Lax; Path=/; Max-Age=3600`,
       );
       issueSession = false;
     }
@@ -588,9 +595,7 @@ try {
   );
   assert.equal(new URL(page.url()).searchParams.get("room"), room.id);
   const cookie = (await browser.contexts()[0].cookies()).find(
-    (cookie) =>
-      cookie.name === "qd_session" &&
-      cookie.value === "isolated-update-session",
+    (cookie) => cookie.name === "qd_session" && cookie.value === sessionToken,
   );
   assert.ok(cookie?.httpOnly && cookie.expires > Date.now() / 1000);
   await page.getByRole("button", { name: "展开轻岛", exact: true }).click();
