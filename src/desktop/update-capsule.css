@@ -1,0 +1,117 @@
+.desktop-island-workspace[hidden] {
+  display: none;
+}
+.desktop-frame[data-mode="setup"] > .desktop-update-capsule {
+  left: auto;
+  right: 14px;
+  top: 44px;
+  z-index: 100;
+}
+.desktop-update-capsule {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  box-sizing: border-box;
+  width: 270px;
+  height: 64px;
+  padding: 9px 17px 9px 11px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  border-radius: 32px;
+  border: 1px solid #9fbaab;
+  background: #edf4eb;
+  color: #244938;
+  box-shadow:
+    inset 0 1px 0 #fff,
+    0 3px 10px #243a2918;
+  font:
+    13px/1.3 system-ui,
+    "Microsoft YaHei",
+    sans-serif;
+  animation: qd-update-morph 0.34s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.update-capsule-label {
+  display: grid;
+  gap: 3px;
+  flex: 1;
+}
+.update-capsule-label strong {
+  font-weight: 600;
+}
+.update-capsule-label small {
+  color: #496253;
+  font-size: 11px;
+}
+.desktop-update-capsule button {
+  border: 0;
+  border-radius: 8px;
+  padding: 5px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.island-update-ring {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.island-update-ring svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+.island-update-ring circle {
+  fill: none;
+  stroke-width: 3.3;
+}
+.ring-track {
+  stroke: #cbdccb;
+}
+.island-update-ring .ring-fill {
+  stroke: #387650;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.22s linear;
+}
+.island-update-ring span {
+  font-size: 10px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.desktop-update-capsule[data-measured="false"] svg {
+  animation: qd-update-orbit 1.15s linear infinite;
+}
+@keyframes qd-update-morph {
+  from {
+    transform: scale(0.86, 0.74);
+    border-radius: 22px;
+    opacity: 0.6;
+  }
+  to {
+    transform: scale(1);
+    border-radius: 32px;
+    opacity: 1;
+  }
+}
+@keyframes qd-update-orbit {
+  from {
+    transform: rotate(-90deg);
+  }
+  to {
+    transform: rotate(270deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .desktop-update-capsule,
+  .desktop-update-capsule[data-measured="false"] svg {
+    animation: none;
+  }
+  .island-update-ring .ring-fill {
+    transition: none;
+  }
+}

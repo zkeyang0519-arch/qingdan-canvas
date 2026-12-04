@@ -467,23 +467,27 @@ function ChatWorkspace({
     });
     onNavigate?.("settings");
   }
-  const [mcpOpen, setMcpOpen] = useState(() =>
-    typeof window !== "undefined" && window.location?.hash === "#mcp=waao"
-      ? waaoMcpId
-      : false,
-  );
+  const mcpAvailable = !!state?.mcpAvailable || (webAgent && !!bindingId);
+  const mcpEndpoint = webAgent ? "/api/agent/mcp" : "/local/mcp";
+  const [mcpOpen, setMcpOpen] = useState(() => {
+    const id =
+      typeof window !== "undefined" &&
+      window.location?.hash.match(/^#mcp=([\w-]{1,100})$/)?.[1];
+    return id === "waao" ? waaoMcpId : id || false;
+  });
   useEffect(() => {
     if (
-      state?.mcpAvailable &&
-      mcpOpen === waaoMcpId &&
-      window.location.hash === "#mcp=waao"
+      mcpAvailable &&
+      mcpOpen &&
+      window.location.hash ===
+        "#mcp=" + (mcpOpen === waaoMcpId ? "waao" : mcpOpen)
     )
       window.history.replaceState(
         window.history.state,
         "",
         window.location.pathname + window.location.search,
       );
-  }, [state?.mcpAvailable, mcpOpen]);
+  }, [mcpAvailable, mcpOpen]);
   const [personalState, setPersonalState] = useState(null);
   const [memoryError, setMemoryError] = useState("");
   const [received, setReceived] = useState({});
@@ -2536,14 +2540,15 @@ function ChatWorkspace({
                     <FilmButton onClick={() => openFilm()} />
                   </>
                 )}
-                {embedded && state?.mcpAvailable && (
+                {embedded && mcpAvailable && (
                   <button type="button" onClick={() => setMcpOpen(true)}>
                     <Wrench size={13} />
                     工具
                   </button>
                 )}
-                {embedded && state?.mcpAvailable && mcpOpen && (
+                {embedded && mcpAvailable && mcpOpen && (
                   <McpToolsPanel
+                    endpointBase={mcpEndpoint}
                     key={bindingId}
                     bindingId={bindingId}
                     call={call}
@@ -2683,9 +2688,10 @@ function ChatWorkspace({
             </>
           }
           tools={
-            state?.mcpAvailable && bindingId
+            mcpAvailable && bindingId
               ? (executionSettings) => (
                   <McpToolsPanel
+                    endpointBase={mcpEndpoint}
                     bindingId={bindingId}
                     call={call}
                     unavailable={state?.harnessUnavailable}

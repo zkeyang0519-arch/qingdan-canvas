@@ -238,10 +238,17 @@ function createUpdateController({
     });
     on("download-progress", (info) => {
       if (ready || requested) return;
+      const measured = Number.isFinite(info.percent)
+        ? info.percent
+        : Number.isFinite(info.transferred) &&
+            Number.isFinite(info.total) &&
+            info.total > 0
+          ? (100 * info.transferred) / info.total
+          : null;
       publish({
         status: "downloading",
-        progress: Number.isFinite(info.percent)
-          ? Math.max(0, Math.min(100, info.percent))
+        progress: Number.isFinite(measured)
+          ? Math.max(0, Math.min(100, measured))
           : null,
         transferred: info.transferred,
         total: info.total,

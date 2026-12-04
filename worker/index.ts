@@ -3,6 +3,7 @@ import { runnerRoute } from "./execution/router";
 import { executionRoute } from "./execution/execution-router";
 import { chatRoute } from "./agent/chat-route";
 import { piRoute } from "./agent/pi-route";
+import { webMcpRoute } from "./agent/web-mcp-route";
 import { runtimeMaintenanceRoute } from "./runtime-maintenance";
 import { filmRoute } from "./agent/film-route";
 import { projectSummaryRoute } from "./execution/project-summary-route";
@@ -42,11 +43,10 @@ export default {
       if (maintenance) return maintenance;
       const desktop = await desktopHandoffRoute(request, env);
       if (desktop) return desktop;
-      if (
-        !agentEnabled(env) &&
-        isAgentRoute(new URL(request.url).pathname)
-      )
+      if (!agentEnabled(env) && isAgentRoute(new URL(request.url).pathname))
         return agentUnavailable();
+      const webMcp = await webMcpRoute(request, env);
+      if (webMcp) return webMcp;
       const pi = await piRoute(request, env);
       if (pi) return pi;
       const film = await filmRoute(request, env);

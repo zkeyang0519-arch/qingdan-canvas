@@ -148,6 +148,7 @@ export default function McpToolsPanel({
   embedded = false,
   executionSettings,
   unavailable,
+  endpointBase = "/local/mcp",
 }) {
   const [servers, setServers] = useState(null);
   const [adding, setAdding] = useState(false);
@@ -159,7 +160,7 @@ export default function McpToolsPanel({
   const [serviceKind, setServiceKind] = useState("all");
   const alive = useRef(false),
     working = useRef(false);
-  const endpoint = "/local/mcp?bindingId=" + encodeURIComponent(bindingId);
+  const endpoint = endpointBase + "?bindingId=" + encodeURIComponent(bindingId);
   useEffect(() => {
     alive.current = true;
     const controller = new AbortController();

@@ -4,6 +4,9 @@ import {
   type ChatPrincipal,
 } from "./chat-principal";
 import { DurableObject } from "cloudflare:workers";
+import { WebMcp } from "./web-mcp.mjs";
+import { webMcpContext } from "./web-mcp-turn.mjs";
+import { webAgentEnabled } from "../agent-availability";
 import { filmInternal } from "./film-route";
 import {
   annotationSchema,
@@ -261,6 +264,10 @@ const instructions = [
 ].join("\n");
 
 export class AgentChatRouter extends DurableObject<Env> {
+  private cloudMcp?: WebMcp;
+  private get webMcp() {
+    return (this.cloudMcp ??= new WebMcp(this.ctx, this.env));
+  }
   private retentionStore?: RetentionStore;
   private get retention() {
     return (this.retentionStore ??= new RetentionStore(this.ctx.storage.sql));
@@ -509,6 +516,11 @@ export class AgentChatRouter extends DurableObject<Env> {
         const receipt = proposal?.receipt ? JSON.parse(proposal.receipt) : null;
         return {
           ...message,
+          ...(webAgentEnabled(this.env) &&
+            p &&
+            message.role === "user" && {
+              mcpCalls: this.webMcp.receipts(message.id, p.bindingId),
+            }),
           ...(usable && message.provenance.historySources?.length
             ? { historySources: message.provenance.historySources }
             : {}),
@@ -551,6 +563,48 @@ export class AgentChatRouter extends DurableObject<Env> {
   }
   async fetch(request: Request) {
     try {
+      if (new URL(request.url).pathname === "/web-mcp") {
+        check(
+          webAgentEnabled(this.env) && request.method === "POST",
+          "MCP 入口不可用。",
+          404,
+        );
+        const envelope = await body(request, 45000);
+        const identity = await this.identity(envelope.identity);
+        check(
+          this.ctx.id.equals(
+            this.env.AGENT_CHATS.idFromName(identity.accountId),
+          ) && typeof envelope.origin === "string",
+          "服务账号无效。",
+          403,
+        );
+        if (typeof envelope.callback === "string")
+          return json(
+            await this.webMcp.callback(
+              envelope.callback,
+              envelope.origin,
+              envelope.query,
+            ),
+          );
+        check(typeof envelope.bindingId === "string", "项目无效。");
+        await this.principal(identity, envelope.principal, envelope.bindingId);
+        const recheck = async () => {
+          await this.identity(identity);
+          await this.principal(
+            identity,
+            envelope.principal,
+            envelope.bindingId as string,
+          );
+        };
+        return json(
+          await this.webMcp.manage(
+            envelope.bindingId,
+            envelope.input,
+            envelope.origin,
+            recheck,
+          ),
+        );
+      }
       if (new URL(request.url).pathname.startsWith("/films/")) {
         this.films ??= new FilmStore(this.ctx.storage.sql, (fn) =>
           this.ctx.storage.transactionSync(fn),
@@ -1865,10 +1919,54 @@ export class AgentChatRouter extends DurableObject<Env> {
     const configuration = this.models.configuration(
       turn?.job.modelProfileId ?? "xingchi",
     );
-    return generateChatReply(configuration, context, fetch, options);
+    const toolUsage = { inputTokens: 0, outputTokens: 0 };
+    if (turn && webAgentEnabled(this.env)) {
+      const auth = this.authorization(turn.job.userMessageId);
+      check(auth, "聊天授权已过期。", 403);
+      const signal = AbortSignal.any([
+        AbortSignal.timeout(145000),
+        ...(options.signal ? [options.signal] : []),
+      ]);
+      const recheck = async () => {
+        await this.identity(auth.identity);
+        await authorizeChat(this.env, auth.principal);
+        check(
+          this.store.getJob(turn.job.id)?.status === "running" &&
+            this.store.getMemoryEpoch() === turn.job.memoryEpoch,
+          "聊天状态或授权已变化。",
+          409,
+        );
+      };
+      context = await webMcpContext(
+        this.webMcp,
+        configuration,
+        context,
+        turn,
+        signal,
+        recheck,
+        toolUsage,
+      );
+    }
+    const result = await generateChatReply(
+      configuration,
+      context,
+      fetch,
+      options,
+    );
+    if (toolUsage.inputTokens || toolUsage.outputTokens)
+      result.usage = {
+        inputTokens: toolUsage.inputTokens + (result.usage?.inputTokens || 0),
+        outputTokens:
+          toolUsage.outputTokens + (result.usage?.outputTokens || 0),
+      };
+    return result;
   }
   protected get chatLeaseMs() {
-    return piEnabled(this.env, this.env.LOCAL_PI_OWNER) ? 600000 : 60000;
+    return piEnabled(this.env, this.env.LOCAL_PI_OWNER)
+      ? 600000
+      : webAgentEnabled(this.env)
+        ? 240000
+        : 60000;
   }
   protected get supportsModelSelection() {
     return true;

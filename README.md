@@ -84,6 +84,8 @@ Windows 原版轻岛从 0.3.14 起内置官网 Agent 连接工具。在官网账
 
 ## Agent / MCP 接入
 
+官网用户在画布的「Agent → 设置 → 工具与 Agent」中连接 WAAO，或添加公开 HTTPS 的 Streamable HTTP MCP 服务。WAAO 在官网授权并核验账号后，通过「在当前项目使用 WAAO」启用；其他服务支持自动 OAuth 或 Bearer Token，可按项目勾选工具。聊天中的调用记录显示服务、工具和回执状态。网页登录授权绑定当前轻单账号，官网单独保存凭据。
+
 本机主聊天随 `npm run dev` 从 8790 入口接入 Pi，`npm run dev:pi` 保留为独立试用入口。在设置的工具与 Agent 中添加 Streamable HTTP MCP，按服务要求使用网页登录或 Bearer Token。普通 MCP 按项目选择工具；WAAO 只保留服务级开关，工具自动发现并按需加载。回复下方的调用记录可展开查看服务、工具和结果。
 
 **工具 → Codex** 使用轻单内置的 stdio MCP 服务调用本机 `codex app-server`。它沿用本机 Codex 登录。勾选「新建 Codex 对话」和「继续 Codex 对话」后，可以说「问 Codex，这段代码怎么改」，再说「继续问 Codex，给一个例子」。每个项目使用独立的只读工作区，续聊只使用当前轻单聊天中的 Codex 记录。连接异常时点击「测试连接」查看原因。[OpenAI 接口迁移说明](https://learn.chatgpt.com/docs/mcp-server)

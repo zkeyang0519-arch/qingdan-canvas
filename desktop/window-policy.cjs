@@ -56,7 +56,7 @@ function validateLayout(input) {
     throw new Error("Invalid desktop dock");
   if (
     input.appearance !== undefined &&
-    !["jade", "jade-twins"].includes(input.appearance)
+    !["jade", "jade-twins", "updating"].includes(input.appearance)
   )
     throw new Error("Invalid desktop appearance");
   const twins = input.appearance === "jade-twins";

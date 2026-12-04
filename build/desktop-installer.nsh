@@ -20,12 +20,25 @@
 !macroend
 
 !ifndef BUILD_UNINSTALLER
+  !define /ifndef QINGDAO_UPDATE_DISPLAY_EXE "${BUILD_RESOURCES_DIR}\..\.tmp\desktop-update-display.exe"
   Var qdOriginalTemp
   Var qdOriginalTmp
   Var qdUpdateTemp
   Var qdTempChanged
+  Var qdDisplayEvent
   !macro customInit
     StrCpy $qdTempChanged 0
+    ${If} ${Silent}
+    ${AndIf} ${isUpdated}
+    ${AndIf} ${isForceRun}
+      InitPluginsDir
+      File "/oname=$PLUGINSDIR\qingdao-update-display.exe" "${QINGDAO_UPDATE_DISPLAY_EXE}"
+      System::Call 'kernel32::GetCurrentProcessId() i.r0'
+      System::Call 'kernel32::CreateEventW(p 0,i 1,i 0,w "Local\QingdaoUpdateDisplay-$0") p.r1'
+      StrCpy $qdDisplayEvent $1
+      Exec '"$PLUGINSDIR\qingdao-update-display.exe" $0 "${VERSION}"'
+      ClearErrors
+    ${EndIf}
     ${GetRoot} "$INSTDIR" $R0
     ${GetRoot} "$TEMP" $R1
     ${If} $R0 != $R1
@@ -263,6 +276,11 @@
   ; This installer is per-user and cannot elevate. Launch the updated executable
   ; directly so the current user's environment and isolated profile survive.
   ; Interactive installs retain the normal finish-page launch choice.
+  ${If} $qdDisplayEvent != 0
+  ${AndIf} $qdDisplayEvent != ""
+    System::Call 'kernel32::SetEvent(p $qdDisplayEvent)'
+    System::Call 'kernel32::CloseHandle(p $qdDisplayEvent)'
+  ${EndIf}
   ${If} ${Silent}
   ${AndIf} ${isUpdated}
   ${AndIf} ${isForceRun}

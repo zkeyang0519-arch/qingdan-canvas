@@ -52,10 +52,16 @@ export function mcpReturnPath(value, fallback = "/app") {
   return route.pathname + query + "#mcp=waao";
 }
 
-export async function mcpCallbackPage(returnTo, ready, waao = true) {
+export async function mcpCallbackPage(
+  returnTo,
+  ready,
+  waao = true,
+  serviceId = "",
+) {
   const target = waao
     ? mcpReturnPath(returnTo)
-    : mcpReturnPath(returnTo).split("#")[0];
+    : mcpReturnPath(returnTo).split("#")[0] +
+      (/^[\w-]{1,100}$/.test(serviceId) ? "#mcp=" + serviceId : "");
   const script =
     "location.replace(document.getElementById('continue').getAttribute('href'));";
   const hash = btoa(

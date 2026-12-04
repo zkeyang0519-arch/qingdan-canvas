@@ -255,6 +255,14 @@ function surfaceShape(x, y, width, height, radius) {
 }
 
 function dockShape(bounds, layout, anchor, work) {
+  if (layout.appearance === "updating")
+    return surfaceShape(
+      12,
+      12,
+      Math.max(1, bounds.width - 24),
+      Math.max(1, bounds.height - 24),
+      32,
+    );
   if (layout.appearance === "jade-twins") {
     const width = Math.max(1, bounds.width - 24);
     if (layout.expanded && !layout.retained)

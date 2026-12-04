@@ -8,6 +8,7 @@ export interface Env {
   RUNNER_HUBS: DurableObjectNamespace<RunnerHub>;
   AGENT_CHATS: DurableObjectNamespace<AgentChatRouter>;
   WEB_AGENT_ENABLED?: string;
+  WEB_MCP_CREDENTIAL_KEY?: string;
   RUNNER_ENABLED?: string;
   EXECUTION_ENABLED?: string;
   CHAT_ENABLED?: string;

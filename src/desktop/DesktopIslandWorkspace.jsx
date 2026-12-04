@@ -9,7 +9,7 @@ import { ArrowLeft, ExternalLink, LoaderCircle } from "lucide-react";
 import DynamicIsland from "../island/DynamicIsland.jsx";
 import { useRoomWorkspace } from "../sync/useRoomWorkspace.js";
 import { downloadBlob, exportArchive } from "../canvas/backup.js";
-import { getDesktopBridge } from "./bridge.js";
+import { getDesktopBridge, requestDesktopLayout } from "./bridge.js";
 import { observeDesktopIsland } from "./observeDesktopIsland.js";
 import { DesktopOpeningState } from "./DesktopFrame.jsx";
 import { useDesktopPlacement } from "./useDesktopPlacement.js";
@@ -20,6 +20,8 @@ import {
 } from "./input-drafts.js";
 import DesktopUpdateStatus from "./DesktopUpdateStatus.jsx";
 import AgentConnection from "./AgentConnection.jsx";
+import UpdateCapsule, { hasUpdateCapsule } from "./UpdateCapsule.jsx";
+import { updateIsBusy } from "./update-ui.js";
 import "./jade-island.css";
 import "./twins-island.css";
 import "./glass-island.css";
@@ -48,6 +50,10 @@ function ConnectedWorkspace({
     draftIdentity: "desktop-v1",
   });
   const root = useRef(null);
+  const [update, setUpdate] = useState(null),
+    [minimized, setMinimized] = useState(false);
+  const showUpdate =
+    hasUpdateCapsule(update) && (!minimized || updateIsBusy(update));
   const latest = useRef(workspace);
   latest.current = workspace;
   const draftKey = inputDraftKey(window.location.origin, user.id, room.id);
@@ -97,6 +103,8 @@ function ConnectedWorkspace({
     let receivedEvent = false;
     const freeze = (state) => {
       if (!active || !root.current) return;
+      setUpdate(state);
+      if (!hasUpdateCapsule(state)) setMinimized(false);
       // Native emits installing before requesting a save. Set this directly,
       // without awaiting a React render, so no later input can race the save.
       const installing = ["saving", "stopping", "installing"].includes(
@@ -170,16 +178,32 @@ function ConnectedWorkspace({
     compactOpening,
   ]);
 
-  useLayoutEffect(
-    () =>
-      observeDesktopIsland(
-        bridge,
-        root.current,
-        desktop.dock,
-        desktop.dragging,
-      ),
-    [bridge, !!workspace.state, opening, desktop.dock, desktop.dragging],
-  );
+  useLayoutEffect(() => {
+    if (showUpdate) {
+      requestDesktopLayout(bridge, {
+        mode: "island",
+        dock: desktop.dock,
+        expanded: true,
+        appearance: "updating",
+        width: 294,
+        height: 88,
+      });
+      return;
+    }
+    return observeDesktopIsland(
+      bridge,
+      root.current,
+      desktop.dock,
+      desktop.dragging,
+    );
+  }, [
+    bridge,
+    !!workspace.state,
+    opening,
+    desktop.dock,
+    desktop.dragging,
+    showUpdate,
+  ]);
 
   const leave = async () => {
     try {
@@ -258,76 +282,81 @@ function ConnectedWorkspace({
     </>
   );
   return (
-    <main className="desktop-island-workspace" ref={root}>
-      {opening ? (
-        <DesktopOpeningState
-          error={contextError || workspace.error || actionError}
-          onRetry={onRetryStartup}
-        />
-      ) : !workspace.state ? (
-        <div className="desktop-loading-card">
-          <div className="desktop-loading-title">轻岛 · {room.name}</div>
-          {!workspace.error && (
-            <p>
-              <LoaderCircle className="spin" size={17} /> 正在打开待办…
-            </p>
-          )}
-          {recovery}
-          <div className="desktop-loading-actions">
-            <button type="button" onClick={leave}>
-              返回画布列表
-            </button>
-            <button type="button" onClick={() => bridge.hide()}>
-              隐藏到托盘
-            </button>
+    <>
+      <main className="desktop-island-workspace" hidden={showUpdate} ref={root}>
+        {opening ? (
+          <DesktopOpeningState
+            error={contextError || workspace.error || actionError}
+            onRetry={onRetryStartup}
+          />
+        ) : !workspace.state ? (
+          <div className="desktop-loading-card">
+            <div className="desktop-loading-title">轻岛 · {room.name}</div>
+            {!workspace.error && (
+              <p>
+                <LoaderCircle className="spin" size={17} /> 正在打开待办…
+              </p>
+            )}
+            {recovery}
+            <div className="desktop-loading-actions">
+              <button type="button" onClick={leave}>
+                返回画布列表
+              </button>
+              <button type="button" onClick={() => bridge.hide()}>
+                隐藏到托盘
+              </button>
+            </div>
           </div>
-        </div>
-      ) : (
-        <DynamicIsland
-          workspace={workspace}
-          boardId={room.id}
-          top={12}
-          beforeAction={() => workspace.end()}
-          closeOnWindowBlur
-          onDraftsChange={draftsChanged}
-          initialDrafts={initialInput.drafts}
-          dragHandleTitle="拖动轻岛"
-          desktop={desktop}
-          updateBridge={bridge}
-          onOpenWorkspace={openWorkspace}
-          closeLabel="隐藏轻岛"
-          closeText="隐藏到托盘"
-          onDisable={() => bridge.hide()}
-          panelNotice={
-            <>
-              {recovery}
-              <AgentConnection bridge={bridge} />
-            </>
-          }
-          panelToolbar={
-            <>
-              <div className="desktop-island-toolbar">
-                <button
-                  type="button"
-                  aria-label="返回画布列表"
-                  title="切换画布 / 账号"
-                  onClick={leave}
-                >
-                  <ArrowLeft size={15} />
-                </button>
-                <button
-                  type="button"
-                  aria-label="在浏览器打开画布"
-                  title="在浏览器打开完整画布"
-                  onClick={openWorkspace}
-                >
-                  <ExternalLink size={15} />
-                </button>
-              </div>
-            </>
-          }
-        />
+        ) : (
+          <DynamicIsland
+            workspace={workspace}
+            boardId={room.id}
+            top={12}
+            beforeAction={() => workspace.end()}
+            closeOnWindowBlur
+            onDraftsChange={draftsChanged}
+            initialDrafts={initialInput.drafts}
+            dragHandleTitle="拖动轻岛"
+            desktop={desktop}
+            updateBridge={bridge}
+            onOpenWorkspace={openWorkspace}
+            closeLabel="隐藏轻岛"
+            closeText="隐藏到托盘"
+            onDisable={() => bridge.hide()}
+            panelNotice={
+              <>
+                {recovery}
+                <AgentConnection bridge={bridge} />
+              </>
+            }
+            panelToolbar={
+              <>
+                <div className="desktop-island-toolbar">
+                  <button
+                    type="button"
+                    aria-label="返回画布列表"
+                    title="切换画布 / 账号"
+                    onClick={leave}
+                  >
+                    <ArrowLeft size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="在浏览器打开画布"
+                    title="在浏览器打开完整画布"
+                    onClick={openWorkspace}
+                  >
+                    <ExternalLink size={15} />
+                  </button>
+                </div>
+              </>
+            }
+          />
+        )}
+      </main>
+      {showUpdate && (
+        <UpdateCapsule state={update} onMinimize={() => setMinimized(true)} />
       )}
-    </main>
+    </>
   );
 }

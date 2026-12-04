@@ -1749,6 +1749,43 @@ test("更新保存前同步冻结交互，保存失败后立即恢复输入且�
   assert.equal(host.querySelector("textarea").value, "失败后继续编辑");
 });
 
+test("更新时轻岛变为进度胶囊，下载显示实测百分比，保存和安装显示阶段，失败后恢复待办", async (t) => {
+  const { host, calls } = await mount(t, { desktop: true, wrapper: true });
+  const emit = (status, extra = {}) =>
+    act(async () => {
+      for (const fn of calls.updateHandlers)
+        fn({ status, version: "0.3.17", ...extra });
+    });
+  await emit("downloading", { progress: 37.6 });
+  let capsule = host.querySelector('[aria-label="轻岛更新"]');
+  assert.ok(capsule);
+  assert.equal(
+    capsule.querySelector('[role="progressbar"]').getAttribute("aria-valuenow"),
+    "38",
+  );
+  assert.match(capsule.textContent, /38%/);
+  assert.equal(host.querySelector(".desktop-island-workspace").hidden, true);
+  await click(button(host, "收起更新进度"));
+  assert.equal(host.querySelector(".desktop-island-workspace").hidden, false);
+  await emit("downloading", { progress: 51 });
+  assert.equal(host.querySelector(".desktop-update-capsule"), null);
+  await emit("downloaded", { hasUpdate: true });
+  await emit("preparing");
+  await emit("saving");
+  capsule = host.querySelector(".desktop-update-capsule");
+  assert.match(capsule.textContent, /正在保存工作区/);
+  assert.equal(
+    capsule.querySelector('[role="progressbar"]').hasAttribute("aria-valuenow"),
+    false,
+  );
+  await emit("installing");
+  assert.match(capsule.textContent, /安装并重启/);
+  await emit("error", { error: "请重试" });
+  assert.equal(host.querySelector(".desktop-update-capsule"), null);
+  assert.equal(host.querySelector(".desktop-island-workspace").hidden, false);
+  assert.equal(host.querySelector(".desktop-island-workspace").inert, false);
+});
+
 test("收起的顶部和侧签显示首条未完成待办，完成后自动前移", async (t) => {
   const { host, bridge, calls } = await mount(t, { desktop: true, count: 2 });
   assert.equal(

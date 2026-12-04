@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { buildUpdateDisplay } from "./lib/build-update-display.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
@@ -63,6 +64,7 @@ if (
     "Renderer build version does not match the installer; rebuild the web bundle.",
   );
 await run(process.execPath, [npm, "run", "desktop:service:package"]);
+await buildUpdateDisplay(path.join(root, ".tmp/desktop-update-display.exe"));
 // Keep node_modules between builds; replace only the bounded staged source trees.
 await fs.mkdir(stage, { recursive: true });
 for (const directory of ["desktop", "shared"]) {

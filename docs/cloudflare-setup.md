@@ -19,6 +19,8 @@
 
 ## 轻单 MCP 升级与发布
 
+官网 Agent 作为客户端连接外部 MCP 时，生产 Worker 使用 `WEB_MCP_CREDENTIAL_KEY` 加密各账号的 OAuth 和 Bearer 凭据。首次发布配置一次独立的 32 字节随机值（Base64 编码）为 Worker secret，日常发布沿用此值。备份与轮换应配合已有密文迁移。WAAO 回调为官网的 `/local/waao/callback`，其他服务使用 `/local/mcp/callback/<服务编号>`。
+
 本地实现、自动验收和四端接入说明见 [MCP 接入](mcp-setup.md)、[MCP 配置](mcp-configuration.md)、[验收记录](mcp-acceptance.md)。本次没有创建云端 namespace、迁移远程 D1、部署 preview/production 或登录四个真实客户端。以下均为维护者后续手动执行步骤。
 
 1. 先为 **production 和 preview 分别**准备专用 OAuth KV。需要新建时手动运行 `npx wrangler kv namespace create qingdan-oauth-production`、`npx wrangler kv namespace create qingdan-oauth-preview`，不要接受会把预览资源混进顶层的自动配置修改；把各自 ID 按 [配置示例](mcp-configuration.md) 放入顶层/`previews.kv_namespaces`。已有正确资源时复用，不重复创建。

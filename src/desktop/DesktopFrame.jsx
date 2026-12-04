@@ -1,10 +1,39 @@
-import React, { useLayoutEffect } from "react";
+import React, { useEffect, useLayoutEffect, useState } from "react";
+import UpdateCapsule, { hasUpdateCapsule } from "./UpdateCapsule.jsx";
+import { updateIsBusy } from "./update-ui.js";
 import { LoaderCircle, Minus, RotateCw } from "lucide-react";
 import { getDesktopBridge, requestDesktopLayout } from "./bridge.js";
 import "./desktop.css";
 
 export default function DesktopFrame({ mode, children }) {
   const bridge = getDesktopBridge();
+  const [progress, setProgress] = useState(null),
+    [minimized, setMinimized] = useState(false);
+  useEffect(() => {
+    if (mode !== "setup" || !bridge?.onUpdateState) return;
+    let live = true,
+      received = false;
+    const update = (s) => {
+      if (live) {
+        setProgress(s);
+        if (!hasUpdateCapsule(s)) setMinimized(false);
+      }
+    };
+    const off = bridge.onUpdateState((s) => {
+      received = true;
+      update(s);
+    });
+    bridge
+      .getUpdateState?.()
+      .then((s) => {
+        if (!received) update(s);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+      off();
+    };
+  }, [bridge, mode]);
   useLayoutEffect(() => {
     if (!bridge) return;
     document.documentElement.classList.add("qingdan-desktop");
@@ -47,6 +76,14 @@ export default function DesktopFrame({ mode, children }) {
         </div>
       )}
       {children}
+      {mode === "setup" &&
+        hasUpdateCapsule(progress) &&
+        (!minimized || updateIsBusy(progress)) && (
+          <UpdateCapsule
+            state={progress}
+            onMinimize={() => setMinimized(true)}
+          />
+        )}
     </div>
   );
 }

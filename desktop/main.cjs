@@ -265,7 +265,7 @@ function resize(next, { reset = false, relocate = false, workArea } = {}) {
       layout = {
         ...layout,
         dock: islandPosition.dock,
-        ...(changed
+        ...(changed && layout.appearance !== "updating"
           ? {
               ...compactSize(
                 islandPosition.dock,

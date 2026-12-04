@@ -5,6 +5,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { getMakeNsisPath } from "app-builder-lib/out/toolsets/windows.js";
 import { cleanupInstallation } from "../desktop/cleanup-installation.cjs";
+import { buildUpdateDisplay } from "../scripts/lib/build-update-display.mjs";
 
 let compiler;
 test.before(async () => {
@@ -30,6 +31,8 @@ test(
     await fs.writeFile(path.join(installed, longRelative), "preserved fixture");
     const executable = path.join(root, "native-check.exe"),
       script = path.join(root, "check.nsi");
+    const displayExe = path.join(root, "update-display.exe");
+    await buildUpdateDisplay(displayExe);
     const content = [
       "Unicode true",
       '!include "LogicLib.nsh"',
@@ -40,6 +43,8 @@ test(
       '!define UNINSTALL_FILENAME "Uninstall QingdaoBeta.exe"',
       '!define BUILD_RESOURCES_DIR "' + path.resolve("build") + '"',
       '!define isUpdated "1 = 1"',
+      '!define isForceRun "1 = 0"',
+      '!define QINGDAO_UPDATE_DISPLAY_EXE "' + displayExe + '"',
       '!include "' + path.resolve("build/desktop-installer.nsh") + '"',
       "!macroundef QingdaoInstallTrace",
       "!macro QingdaoInstallTrace text",
