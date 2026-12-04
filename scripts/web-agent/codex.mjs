@@ -192,7 +192,8 @@ export function selectableRoots(rows) {
   });
 }
 
-export async function listDesktopProjects(options) {
+export async function listDesktopProjects(options, signal) {
+  signal?.throwIfAborted();
   const client = new CodexClient({
     ...options,
     protocolPolicy: "probe",
@@ -200,6 +201,7 @@ export async function listDesktopProjects(options) {
   });
   try {
     await client.connect();
+    signal?.throwIfAborted();
     const auth = await client.request("account/read", { refreshToken: false });
     if (!auth.account && auth.requiresOpenaiAuth !== false)
       throw Error("请先在 Codex 中登录，再重新读取项目。");
@@ -208,6 +210,7 @@ export async function listDesktopProjects(options) {
     let cursor = null;
     try {
       do {
+        signal?.throwIfAborted();
         const result = await client.request("project/list", {
           limit: 100,
           cursor,
@@ -240,6 +243,7 @@ export async function listDesktopProjects(options) {
         cursors = new Set();
       let next = null;
       do {
+        signal?.throwIfAborted();
         const page = await client.request("thread/list", {
           cursor: next,
           limit: 100,

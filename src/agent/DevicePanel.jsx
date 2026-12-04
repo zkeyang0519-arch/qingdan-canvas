@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
 import CodexProjectPicker from "./CodexProjectPicker.jsx";
-import ComputerWorkspacePicker from "./ComputerWorkspacePicker.jsx";
 
 export async function localRunnerRequest(
   route,
@@ -248,13 +247,6 @@ function DeviceScope({
             <span>
               {device.deviceName} · {statusLabel[device.status]}
             </span>
-            {device.status === "online" && (
-              <ComputerWorkspacePicker
-                userId={userId}
-                runnerId={device.runnerId}
-                onGranted={refresh}
-              />
-            )}
             {device.status !== "revoked" &&
               (revokeDevice === device.runnerId ? (
                 <>
@@ -296,8 +288,9 @@ function DeviceScope({
           >
             轻岛 Windows 原版
           </a>
-          0.3.14 或更高版本的电脑上展开轻岛，点「连接官网
-          Agent」。设备上线后可以选择 Codex 项目、浏览文件夹或新建工作区。
+          0.3.15 或更高版本的电脑上展开轻岛，点「连接官网
+          Agent」。设备上线后，到网页「项目绑定」选择 Codex
+          项目、浏览文件夹或新建工作区。
         </p>
         <details>
           <summary>使用独立连接工具</summary>

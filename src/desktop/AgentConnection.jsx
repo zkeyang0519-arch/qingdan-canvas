@@ -37,7 +37,6 @@ export default function AgentConnection({ bridge }) {
       const result = await bridge.agentConnection(action);
       if (live.current) {
         if (result?.status) setState(result);
-        else setNotice(result?.message || "");
       }
     } catch (e) {
       if (live.current) setNotice(e.message || "连接操作未完成。");
@@ -84,17 +83,9 @@ export default function AgentConnection({ bridge }) {
         )}
       </div>
       {status === "online" && (
-        <div className="agent-actions">
-          <button type="button" disabled={busy} onClick={() => run("projects")}>
-            选择 Codex 项目
-          </button>
-          <button type="button" disabled={busy} onClick={() => run("folder")}>
-            浏览文件夹
-          </button>
-          <button type="button" disabled={busy} onClick={() => run("create")}>
-            新建文件夹
-          </button>
-        </div>
+        <p className="island-update-message">
+          到网页 Agent 的「设备与绑定 → 项目绑定」选择项目。
+        </p>
       )}
       {(notice || state?.message) && (
         <p className="island-update-message" role="status">

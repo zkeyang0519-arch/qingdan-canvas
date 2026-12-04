@@ -12,7 +12,12 @@ import {
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
-import { pickerPort, pickerPath } from "../shared/agent/workspace-picker.mjs";
+import {
+  pickerPort,
+  pickerPath,
+  webPickerPath,
+} from "../shared/agent/workspace-picker.mjs";
+import { createHash } from "node:crypto";
 
 test("workspace authorization accepts only native choices for the paired account and device", async (t) => {
   await mkdir(".tmp", { recursive: true });
@@ -22,7 +27,7 @@ test("workspace authorization accepts only native choices for the paired account
   await build({
     stdin: {
       contents:
-        'export * from "./scripts/web-agent/workspace-picker.mjs";export * from "./scripts/web-agent/codex.mjs";',
+        'export * from "./scripts/web-agent/workspace-picker.mjs";export * from "./scripts/web-agent/codex.mjs";export * from "./scripts/web-agent/workspace-browser.mjs";',
       resolveDir: process.cwd(),
     },
     format: "esm",
@@ -37,6 +42,7 @@ test("workspace authorization accepts only native choices for the paired account
     selectableRoots,
     directoryForGrant,
     createWorkspaceFolder,
+    createWorkspaceBrowser,
   } = await import(pathToFileURL(bundle));
   const a = path.join(dir, "我的项目"),
     b = path.join(dir, "other");
@@ -100,9 +106,29 @@ test("workspace authorization accepts only native choices for the paired account
   const runnerId = randomUUID(),
     ownerId = "alice",
     calls = [];
+  let clock = 0;
+  const authorized = [];
+  const browser = createWorkspaceBrowser({
+    now: () => clock,
+    checkDevice() {},
+    listProjects: async () => [{ name: "项目名称", path: b }],
+    listRoots: async () => [{ name: "测试电脑", path: a }],
+    authorize: async (root, name) => {
+      authorized.push({ root, name });
+      return true;
+    },
+  });
+  let expectedDigest = "";
   const server = await openPickerBridge({
     ownerId,
     runnerId,
+    browse: browser.handle,
+    redeem: async (site, proof) =>
+      site === "https://todo.zky.lol" &&
+      proof.ownerId === ownerId &&
+      proof.runnerId === runnerId &&
+      proof.ticket === "1".repeat(64) &&
+      proof.digest === expectedDigest,
     choose: async (mode) => {
       calls.push(mode);
       return { granted: 0, message: "已取消选择。" };
@@ -156,6 +182,96 @@ test("workspace authorization accepts only native choices for the paired account
     for (const mode of ["projects", "folder", "create"])
       assert.equal((await (await post({ ...input, mode })).json()).granted, 0);
     assert.deepEqual(calls, ["projects", "folder", "create"]);
+    const web = async (op, ticket = "1".repeat(64)) => {
+      const operation = JSON.stringify(op);
+      expectedDigest = createHash("sha256").update(operation).digest("hex");
+      const response = await fetch(
+        "http://127.0.0.1:" + pickerPort(runnerId) + webPickerPath,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ ownerId, runnerId, operation, ticket }),
+        },
+      );
+      return { status: response.status, ...(await response.json()) };
+    };
+    assert.equal(
+      (await web({ kind: "open", mode: "projects" }, "f".repeat(64))).status,
+      403,
+    );
+    const projects = await web({ kind: "open", mode: "projects" });
+    assert.equal(projects.entries[0].name, "项目名称");
+    assert.equal(authorized.length, 0);
+    assert.equal(
+      (await web({ kind: "grant", session: projects.session, ids: [b] }))
+        .status,
+      409,
+    );
+    const projectGrant = {
+      kind: "grant",
+      session: projects.session,
+      ids: [projects.entries[0].id],
+    };
+    assert.equal((await web(projectGrant)).granted, 1);
+    assert.equal((await web(projectGrant)).granted, 1);
+    assert.equal(authorized.length, 1);
+    const rootPage = await web({ kind: "open", mode: "create" });
+    const parent = rootPage.entries[0].id;
+    const folders = await web({
+      kind: "list",
+      session: rootPage.session,
+      id: parent,
+      offset: 0,
+    });
+    assert.equal(folders.location.path, a);
+    assert.equal(
+      (
+        await web({
+          kind: "grant",
+          session: rootPage.session,
+          ids: [parent],
+          name: "..",
+        })
+      ).status,
+      409,
+    );
+    const create = {
+      kind: "grant",
+      session: rootPage.session,
+      ids: [parent],
+      name: "网页新建",
+    };
+    assert.equal((await web(create)).granted, 1);
+    assert.equal((await web(create)).granted, 1);
+    assert.deepEqual(
+      authorized.map((v) => v.root),
+      [b, path.join(a, "网页新建")],
+    );
+    const other = await web({ kind: "open", mode: "folder" });
+    assert.equal(
+      (await web({ kind: "grant", session: other.session, ids: [parent] }))
+        .status,
+      409,
+    );
+    const browsed = await web({
+      kind: "list",
+      session: other.session,
+      id: other.entries[0].id,
+      offset: 0,
+    });
+    assert.ok(!browsed.entries.some((e) => e.name.includes("原文件.txt")));
+    assert.equal(
+      (
+        await web({
+          kind: "grant",
+          session: other.session,
+          ids: [other.entries[0].id],
+        })
+      ).granted,
+      1,
+    );
+    clock = 600000;
+    assert.equal((await web(create)).status, 409);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

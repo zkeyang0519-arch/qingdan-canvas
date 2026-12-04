@@ -305,6 +305,15 @@ function BindingScope({
             <ChevronDown size={16} aria-hidden="true" />
           </span>
         </label>
+        {webAgent && !deviceErrors.length && (
+          <button
+            type="button"
+            disabled={busy || loadingDevices}
+            onClick={() => setDeviceAttempt((n) => n + 1)}
+          >
+            刷新设备
+          </button>
+        )}
         {deviceErrors.length > 0 && (
           <div className="agent-binding-feedback">
             <p role="status">{deviceErrors.join(" ")}</p>
@@ -340,6 +349,7 @@ function BindingScope({
         {webAgent && selectedDevice?.status === "online" && (
           <ComputerWorkspacePicker
             key={`picker-${selectedDevice.runnerId}`}
+            requestCloud={requestCloud}
             userId={userId}
             runnerId={selectedDevice.runnerId}
             onGranted={() => setDeviceAttempt((n) => n + 1)}

@@ -20,6 +20,7 @@ import {
   directoryForGrant,
   createWorkspaceFolder,
 } from "./codex.mjs";
+import { createWorkspaceBrowser } from "./workspace-browser.mjs";
 import { nativePicker, openPickerBridge } from "./workspace-picker.mjs";
 import { runDesktopHost } from "./desktop-host.mjs";
 
@@ -200,6 +201,26 @@ async function connect(host, repair = false) {
       }
     };
     let choosing = false;
+    const authorize = async (root, name) => {
+      checkDevice();
+      const canonical = await realpath(root);
+      checkDevice();
+      const state = await controller.registerWorkspace(ownerId, {
+        root,
+        name: (name || path.basename(root)).slice(0, 100),
+      });
+      const workspace = state.workspaces.find(
+        (w) => w.displayPath.toLowerCase() === canonical.toLowerCase(),
+      );
+      return !!workspace && (await sync(workspace));
+    };
+    const listProjects = (signal) =>
+      listDesktopProjects(desktop || engine, signal);
+    const browser = createWorkspaceBrowser({
+      listProjects,
+      authorize,
+      checkDevice,
+    });
     const choose = async (mode, signal) => {
       if (choosing) throw Error("请先完成这台电脑上已打开的授权窗口。");
       checkDevice();
@@ -222,16 +243,9 @@ async function connect(host, repair = false) {
               ? await createWorkspaceFolder(item.parent, item.name)
               : await directoryForGrant(item.path);
             checkDevice();
-            const state = await controller.registerWorkspace(ownerId, {
-              root,
-              name: (item.name || path.basename(root)).slice(0, 100),
-            });
+            const ready = await authorize(root, item.name);
             granted++;
-            const canonical = await realpath(root);
-            const workspace = state.workspaces.find(
-              (w) => w.displayPath.toLowerCase() === canonical.toLowerCase(),
-            );
-            if (!workspace || !(await sync(workspace))) pending++;
+            if (!ready) pending++;
           } catch (error) {
             failed++;
             console.error("目录授权未完成：", error.message);
@@ -251,8 +265,17 @@ async function connect(host, repair = false) {
       }
     };
     try {
-      bridge = await openPickerBridge({ ownerId, runnerId, choose });
+      bridge = await openPickerBridge({
+        ownerId,
+        runnerId,
+        choose: host ? undefined : choose,
+        browse: browser.handle,
+      });
     } catch (error) {
+      if (host)
+        throw Error(
+          "网页项目选择入口未能启动，请检查连接工具是否重复运行后重试。",
+        );
       console.error(
         "浏览器授权入口未启动，仍可在此窗口选择项目。",
         error.code || "",
@@ -261,11 +284,10 @@ async function connect(host, repair = false) {
     for (const workspace of status.workspaces) await sync(workspace);
     if (host) {
       await host.serve({
-        choose,
         device: () => controller.status(ownerId),
         activity: () => {
           const activity = controller.updateActivity();
-          return choosing
+          return choosing || browser.writing()
             ? {
                 ...activity,
                 unknown: [...activity.unknown, "工作区授权窗口已打开"],
@@ -302,7 +324,7 @@ async function connect(host, repair = false) {
         );
         continue;
       }
-      if (action || choosing) continue;
+      if (action || choosing || browser.writing()) continue;
       disconnecting = true;
       await controller.pauseAdmissions();
       const active = controller.updateActivity();

@@ -1,9 +1,11 @@
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import {
   pickerPath,
   pickerPort,
+  webPickerPath,
 } from "../../shared/agent/workspace-picker.mjs";
 import pickerScript from "./choose-workspaces.ps1";
 
@@ -52,7 +54,23 @@ const sites = new Set([
   "https://todo.zky.lol",
   "https://qingdan-canvas.zkeyang0519.workers.dev",
 ]);
-export async function openPickerBridge({ ownerId, runnerId, choose }) {
+async function redeemTicket(site, proof, signal) {
+  const response = await fetch(site + "/api/runner/workspace-picker/redeem", {
+    method: "POST",
+    redirect: "error",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(proof),
+  });
+  return response.ok && (await response.json()).authorized === true;
+}
+export async function openPickerBridge({
+  ownerId,
+  runnerId,
+  choose,
+  browse,
+  redeem = redeemTicket,
+}) {
   const port = pickerPort(runnerId),
     host = "127.0.0.1:" + port;
   const server = createServer(async (req, res) => {
@@ -67,7 +85,7 @@ export async function openPickerBridge({ ownerId, runnerId, choose }) {
     if (
       req.headers.host !== host ||
       !sites.has(req.headers.origin) ||
-      req.url !== pickerPath
+      ![pickerPath, webPickerPath].includes(req.url)
     )
       return reply(403, { error: "不支持的工作区授权来源。" });
     res.setHeader("Access-Control-Allow-Origin", req.headers.origin);
@@ -103,7 +121,8 @@ export async function openPickerBridge({ ownerId, runnerId, choose }) {
       const chunks = [];
       let size = 0;
       for await (const chunk of req) {
-        if ((size += chunk.length) > 1024) return reply(413, {});
+        if ((size += chunk.length) > (req.url === webPickerPath ? 16384 : 1024))
+          return reply(413, {});
         chunks.push(chunk);
       }
       let input;
@@ -115,11 +134,9 @@ export async function openPickerBridge({ ownerId, runnerId, choose }) {
       if (
         input?.ownerId !== ownerId ||
         input.runnerId !== runnerId ||
-        Object.keys(input).length !== 3 ||
-        !["projects", "folder", "create"].includes(input.mode)
+        typeof input !== "object"
       )
         return reply(403, { error: "账号或设备与当前连接不一致。" });
-      // The browser can open a picker, but cannot specify a path or confirm a grant.
       const cancel = new AbortController();
       const abandoned = () => {
         if (!res.writableEnded) cancel.abort();
@@ -127,7 +144,40 @@ export async function openPickerBridge({ ownerId, runnerId, choose }) {
       res.once("close", abandoned);
       try {
         if (res.destroyed) return;
-        const result = await choose(input.mode, cancel.signal);
+        let result;
+        if (req.url === webPickerPath) {
+          if (
+            !browse ||
+            typeof input.operation !== "string" ||
+            !/^[a-f0-9]{64}$/.test(input.ticket || "") ||
+            Object.keys(input).length !== 4
+          )
+            return reply(403, { error: "无效的网页授权请求。" });
+          const digest = createHash("sha256")
+            .update(input.operation)
+            .digest("hex");
+          if (
+            !(await redeem(
+              req.headers.origin,
+              { ownerId, runnerId, digest, ticket: input.ticket },
+              cancel.signal,
+            ))
+          )
+            return reply(403, { error: "网页授权已过期，请重新操作。" });
+          const op = JSON.parse(input.operation);
+          if (!op || typeof op !== "object" || Array.isArray(op))
+            return reply(400, {});
+          result = await browse(op, cancel.signal);
+        } else {
+          if (
+            Object.keys(input).length !== 3 ||
+            !["projects", "folder", "create"].includes(input.mode)
+          )
+            return reply(403, {});
+          if (!choose)
+            return reply(426, { error: "请刷新官网，在网页内选择工作区。" });
+          result = await choose(input.mode, cancel.signal);
+        }
         if (!res.destroyed) reply(200, result);
       } finally {
         res.off("close", abandoned);
@@ -135,7 +185,14 @@ export async function openPickerBridge({ ownerId, runnerId, choose }) {
     } catch (e) {
       console.error("本机工作区授权未完成：", e.message);
       if (!res.destroyed)
-        reply(409, { error: "工作区授权未完成，请查看本机连接窗口的提示。" });
+        reply(409, {
+          error:
+            req.url === webPickerPath
+              ? e.code === "EACCES" || e.code === "EPERM"
+                ? "无法访问此文件夹，请选择其他目录。"
+                : String(e.message || "无法读取目录，请重试。").slice(0, 400)
+              : "工作区授权未完成，请查看本机连接窗口的提示。",
+        });
     }
   });
   server.headersTimeout = 10000;

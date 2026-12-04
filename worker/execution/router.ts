@@ -4,6 +4,10 @@ import { body, check, json, sameOrigin, validId } from "../http";
 import { digest, membership, requireSession, token } from "../auth";
 import { webAgentEnabled } from "../agent-availability";
 import { bindingView, type BindingRow, type DeviceRow } from "./types";
+import {
+  issuePickerTicket,
+  redeemPickerTicket,
+} from "./workspace-picker-ticket";
 const hub = (env: Env, id: string) =>
   env.RUNNER_HUBS.get(env.RUNNER_HUBS.idFromName(id));
 export async function runnerRoute(
@@ -61,6 +65,8 @@ export async function runnerRoute(
         /^[a-f0-9]{8}-[a-f0-9-]{27}$/i.test(input.runnerId),
       "设备编号无效。",
     );
+    if (path === "/api/runner/workspace-picker/redeem")
+      return redeemPickerTicket(env, url.origin, input);
     if (path === "/api/runner/pair") {
       check(typeof input.pairingCode === "string", "配对码无效。");
       const code = input.pairingCode.replace(/[\s-]/g, "").toLowerCase();
@@ -164,6 +170,10 @@ export async function runnerRoute(
     "账号已切换，请重新打开。",
     401,
   );
+  if (path === "/api/agent/devices/workspace-picker-ticket") {
+    check(request.method === "POST", "方法不支持。", 405);
+    return issuePickerTicket(env, url.origin, user, await body(request, 1024));
+  }
   if (path === "/api/agent/devices/pairings") {
     check(request.method === "POST", "方法不支持。", 405);
     await body(request);

@@ -58,12 +58,6 @@
   border-radius: 10px;
   background: #f5f7f0;
 }
-.island-agent-connection .agent-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 5px;
-}
 .dynamic-island .island-agent-connection button,
 .desktop-frame .home .island-agent-connection button {
   cursor: pointer;

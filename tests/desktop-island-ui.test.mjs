@@ -1504,7 +1504,7 @@ test("只有完整 preload bridge 启用桌面模式，URL 参数不能独自启
   delete window.qingdanDesktop;
 });
 
-test("展开轻岛即可连接官网 Agent、授权目录和断开连接", async (t) => {
+test("轻岛只提供连接与断开，并指引到网页选择项目", async (t) => {
   const actions = [];
   let notify;
   const { host } = await mount(t, {
@@ -1533,21 +1533,15 @@ test("展开轻岛即可连接官网 Agent、授权目录和断开连接", async
   await act(async () =>
     notify({ status: "online", running: true, message: "" }),
   );
-  for (const label of [
-    "选择 Codex 项目",
-    "浏览文件夹",
-    "新建文件夹",
-    "断开连接",
-  ])
-    await click(button(host, label));
-  assert.deepEqual(actions, [
-    "status",
-    "connect",
-    "projects",
-    "folder",
-    "create",
-    "stop",
-  ]);
+  for (const label of ["选择 Codex 项目", "浏览文件夹", "新建文件夹"])
+    assert.ok(
+      ![...host.querySelectorAll("button")].some(
+        (b) => b.textContent.trim() === label,
+      ),
+    );
+  assert.match(host.textContent, /网页 Agent 的「设备与绑定 → 项目绑定」/);
+  await click(button(host, "断开连接"));
+  assert.deepEqual(actions, ["status", "connect", "stop"]);
   assert.ok(button(host, "连接官网 Agent"));
 });
 

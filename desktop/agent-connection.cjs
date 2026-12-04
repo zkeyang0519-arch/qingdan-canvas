@@ -201,18 +201,6 @@ function createAgentConnection({
     view,
     start,
     stop,
-    async pick(ownerId, mode) {
-      if (
-        paused ||
-        !active ||
-        active.ownerId !== ownerId ||
-        active.retiring ||
-        state.status !== "online" ||
-        !["projects", "folder", "create"].includes(mode)
-      )
-        throw Error("请先连接当前账号的官网 Agent。");
-      return rpc(active, mode, 10 * 60 * 1000);
-    },
     retireUnless(accountId) {
       const s = active;
       if (!s || s.ownerId === accountId || s.retiring) return;

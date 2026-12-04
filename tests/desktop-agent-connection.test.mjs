@@ -20,7 +20,7 @@ test("embedded host keeps an active task on account switch and exits once it is 
     import {existsSync} from "node:fs";
     await runDesktopHost(async host=>{
       const code=await host.pairing(); if(code!=="a".repeat(32))throw Error("missing fixture pairing");
-      await host.serve({choose:async()=>({granted:1}),device:()=>({connectionStatus:"online"}),pause:async()=>{},resume:()=>{},
+      await host.serve({device:()=>({connectionStatus:"online"}),pause:async()=>{},resume:()=>{},
         activity:()=>({tasks:existsSync(${JSON.stringify(busyFile)})?[{id:"active"}]:[],unknown:[]})});
     });`,
   );
@@ -46,7 +46,6 @@ test("embedded host keeps an active task on account switch and exits once it is 
   assert.equal((await service.activity()).tasks.length, 1);
   service.retireUnless("bob");
   await wait("draining");
-  await assert.rejects(service.pick("alice", "create"));
   await rm(busyFile);
   await wait("idle");
 });
@@ -104,7 +103,7 @@ function fixture() {
   });
   return { service, calls, changes, children, setBusy: (v) => (busy = v) };
 }
-test("desktop starts one bundled connector, scopes pairing and workspace actions, and waits for idle shutdown", async () => {
+test("desktop starts one bundled connector, scopes pairing and waits for idle shutdown", async () => {
   const f = fixture();
   let pairs = 0;
   const pair = async () => {
@@ -123,14 +122,10 @@ test("desktop starts one bundled connector, scopes pairing and workspace actions
   assert.equal(f.calls.at(-1).code, "a".repeat(32));
   child.emit("message", { type: "state", status: "online", message: "" });
   assert.equal(f.service.view("alice").status, "online");
-  await assert.rejects(f.service.pick("bob", "folder"));
-  await assert.rejects(f.service.pick("alice", "arbitrary"));
-  assert.equal((await f.service.pick("alice", "create")).granted, 1);
   f.setBusy(true);
   await assert.rejects(f.service.stop(), /正在执行/);
   assert.equal(f.service.view("alice").running, true);
   await f.service.pause();
-  await assert.rejects(f.service.pick("alice", "folder"));
   await f.service.resume();
   f.setBusy(false);
   await f.service.stop();

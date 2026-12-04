@@ -630,7 +630,7 @@ if (Picker) {
     assert.equal(f.bound.length, 1);
   });
 
-  test("website opens the native chooser and refreshes only after local approval", async (t) => {
+  test("website displays Codex projects inline and grants only the confirmed selection", async (t) => {
     const device = {
       runnerId: "bba138b9-e787-4f35-b7a4-40b8c11bd892",
       status: "online",
@@ -640,41 +640,104 @@ if (Picker) {
       devices: [device],
       props: { webAgent: true, requestLocal: async () => null },
     });
-    const modes = [];
+    const cloud = f.props.requestCloud;
+    f.props.requestCloud = (url, options) =>
+      url.endsWith("workspace-picker-ticket")
+        ? Promise.resolve({ ticket: "a".repeat(64) })
+        : cloud(url, options);
+    const ops = [];
     t.mock.method(globalThis, "fetch", async (url, options) => {
-      assert.match(
-        url,
-        /^http:\/\/127\.0\.0\.1:\d+\/qingdan\/workspace-picker$/,
-      );
+      assert.ok(url.endsWith("/qingdan/workspace-picker/v2"));
       const data = JSON.parse(options.body);
-      assert.deepEqual(Object.keys(data).sort(), [
-        "mode",
-        "ownerId",
-        "runnerId",
-      ]);
       assert.equal(data.ownerId, "alice");
       assert.equal(data.runnerId, device.runnerId);
-      modes.push(data.mode);
-      if (data.mode === "folder")
+      const op = JSON.parse(data.operation);
+      ops.push(op.kind);
+      if (op.kind === "grant") {
+        assert.deepEqual(op.ids, ["local-handle"]);
         device.workspaces.push({
           workspaceId: "w",
           name: "选中的项目",
           displayPath: "D:/chosen",
         });
+        return Response.json({ granted: 1, message: "已授权 1 个目录。" });
+      }
       return Response.json({
-        granted: data.mode === "folder" ? 1 : 0,
-        message: data.mode === "folder" ? "已授权 1 个目录。" : "已取消选择。",
+        session: "s",
+        location: null,
+        entries: [
+          {
+            id: "local-handle",
+            name: "来自 Codex",
+            path: "D:/chosen",
+            selectable: true,
+          },
+        ],
+        next: null,
       });
     });
     await f.mount();
     await chooseAgent(device.runnerId);
     await click(button("选择 Codex 项目"));
-    assert.match(document.body.textContent, /已取消选择/);
-    await click(button("浏览电脑文件夹"));
-    await click(button("新建文件夹"));
-    assert.deepEqual(modes, ["projects", "folder", "create"]);
+    assert.match(document.body.textContent, /来自 Codex/);
+    assert.deepEqual(ops, ["open"]);
+    await click(document.querySelector(".web-workspace-entries input"));
+    await click(button("授权所选项目"));
+    assert.deepEqual(ops, ["open", "grant"]);
     assert.ok(button("选择执行项目 选中的项目"));
     assert.equal(f.bound.length, 0);
+    await click(button("新建文件夹"));
+    await click(button("关闭"));
+    assert.equal(ops.filter((k) => k === "grant").length, 1);
+  });
+
+  test("网页读取目录可取消，迟到的结果不会覆盖重试", async (t) => {
+    const device = {
+      runnerId: "bba138b9-e787-4f35-b7a4-40b8c11bd892",
+      status: "online",
+      workspaces: [],
+    };
+    const f = fixture({
+      devices: [device],
+      props: { webAgent: true, requestLocal: async () => null },
+    });
+    const cloud = f.props.requestCloud;
+    f.props.requestCloud = (url, options) =>
+      url.endsWith("workspace-picker-ticket")
+        ? Promise.resolve({ ticket: "a".repeat(64) })
+        : cloud(url, options);
+    let finish,
+      firstSignal,
+      attempt = 0;
+    t.mock.method(globalThis, "fetch", async (_url, options) => {
+      if (++attempt === 1) {
+        firstSignal = options.signal;
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      }
+      if (attempt === 2) throw new TypeError("loopback inaccessible");
+      return Response.json({
+        session: "second",
+        location: null,
+        entries: [{ id: "d", path: "D:/", name: "本机磁盘" }],
+        next: null,
+      });
+    });
+    await f.mount();
+    await chooseAgent(device.runnerId);
+    await click(button("浏览电脑文件夹"));
+    assert.match(document.body.textContent, /正在读取本机文件夹/);
+    await click(button("取消等待"));
+    assert.equal(firstSignal.aborted, true);
+    await click(button("浏览电脑文件夹"));
+    assert.match(document.body.textContent, /允许浏览器访问本地网络/);
+    await click(button("重新读取"));
+    assert.match(document.body.textContent, /本机磁盘/);
+    await act(async () =>
+      finish(Response.json({ entries: [{ id: "old", name: "迟到目录" }] })),
+    );
+    assert.doesNotMatch(document.body.textContent, /迟到目录/);
   });
 
   test("a remote device losing project authorization before selection cannot replace the binding", async () => {

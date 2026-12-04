@@ -206,6 +206,39 @@ test("官网登录后免设备完成对话并保存待办，执行授权仍需�
     }),
   });
   assert.equal(device.status, 200, await device.clone().text());
+  const ticketRoute = "/api/agent/devices/workspace-picker-ticket";
+  const opHash = createHash("sha256")
+    .update('{"kind":"open","mode":"projects"}')
+    .digest("hex");
+  const issue = () => call(ticketRoute, { runnerId, digest: opHash });
+  const redeem = (ticket, changes = {}) =>
+    request("/api/runner/workspace-picker/redeem", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ownerId: "alice",
+        runnerId,
+        ticket,
+        digest: opHash,
+        ...changes,
+      }),
+    });
+  assert.equal(
+    (await call(ticketRoute, { runnerId, digest: opHash }, "bob")).status,
+    403,
+  );
+  const issued = await issue();
+  assert.equal(issued.status, 200, await issued.clone().text());
+  const { ticket } = await issued.json();
+  assert.equal((await redeem(ticket, { digest: "f".repeat(64) })).status, 403);
+  assert.equal((await redeem(ticket, { ownerId: "bob" })).status, 403);
+  assert.deepEqual(
+    (await Promise.all([redeem(ticket), redeem(ticket)]))
+      .map((r) => r.status)
+      .sort(),
+    [200, 403],
+  );
+  const revokeTicket = (await (await issue()).json()).ticket;
   assert.deepEqual(
     (await (await call("/api/agent/devices", undefined, "bob")).json()).devices,
     [],
@@ -219,6 +252,7 @@ test("官网登录后免设备完成对话并保存待办，执行授权仍需�
     (await call("/api/agent/devices/" + runnerId + "/revoke", {})).status,
     200,
   );
+  assert.equal((await redeem(revokeTicket)).status, 403);
   const scope = { bindingId: "web:canvas:ungrouped", bindingRevision: 1 };
   const statePath =
     "/api/agent/chat/state?bindingId=" + encodeURIComponent(scope.bindingId);

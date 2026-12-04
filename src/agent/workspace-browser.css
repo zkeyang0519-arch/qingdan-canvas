@@ -1,0 +1,59 @@
+.web-workspace-picker {
+  flex-direction: column;
+  align-items: stretch;
+}
+.web-workspace-browser {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--binding-border, #d7ded6);
+  border-radius: 10px;
+  min-width: 0;
+}
+.web-workspace-heading,
+.web-workspace-location {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.web-workspace-heading {
+  justify-content: space-between;
+}
+.web-workspace-location span,
+.web-workspace-entries small {
+  overflow-wrap: anywhere;
+}
+.web-workspace-entries {
+  display: grid;
+  gap: 2px;
+  max-height: 230px;
+  overflow: auto;
+}
+.web-workspace-entries > button,
+.web-workspace-entries > label {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  padding: 6px 8px;
+}
+.web-workspace-entries > button {
+  justify-content: space-between;
+}
+.web-workspace-entries small {
+  display: block;
+  font-size: 11px;
+  opacity: 0.75;
+}
+.web-workspace-browser .web-workspace-entries input[type="checkbox"] {
+  width: auto;
+  flex: none;
+}
+.web-workspace-name {
+  display: grid;
+  gap: 4px;
+}
+.web-workspace-confirm {
+  justify-self: start;
+}

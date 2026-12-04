@@ -1347,7 +1347,7 @@ ipcMain.handle("qingdan-desktop:agent", async (event, action) => {
     await agentConnection.stop();
     return agentConnection.view(owner);
   }
-  if (!["connect", "repair", "projects", "folder", "create"].includes(action))
+  if (!["connect", "repair"].includes(action))
     throw Error("不支持的官网 Agent 操作。");
   const origin = new URL(event.senderFrame.url).origin;
   if (
@@ -1400,14 +1400,12 @@ ipcMain.handle("qingdan-desktop:agent", async (event, action) => {
   const session = await request("/api/session");
   if (session.user?.id !== owner || session.features?.webAgent !== true)
     throw Error("请使用当前已登录的官网 Agent 账号。");
-  if (action === "connect" || action === "repair")
-    return agentConnection.start(
-      owner,
-      async () =>
-        (await request("/api/agent/devices/pairings", "POST")).pairingCode,
-      action === "repair",
-    );
-  return agentConnection.pick(owner, action);
+  return agentConnection.start(
+    owner,
+    async () =>
+      (await request("/api/agent/devices/pairings", "POST")).pairingCode,
+    action === "repair",
+  );
 });
 ipcMain.handle("qingdan-desktop:local-service", async (event, action) => {
   guard(event);

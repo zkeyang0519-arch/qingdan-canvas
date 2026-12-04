@@ -49,17 +49,7 @@ if (
       getLocalService: () =>
         ipcRenderer.invoke("qingdan-desktop:local-service", "status"),
       agentConnection: (action) => {
-        if (
-          ![
-            "status",
-            "connect",
-            "repair",
-            "stop",
-            "projects",
-            "folder",
-            "create",
-          ].includes(action)
-        )
+        if (!["status", "connect", "repair", "stop"].includes(action))
           throw Error("不支持的官网 Agent 操作。");
         return ipcRenderer.invoke("qingdan-desktop:agent", action);
       },

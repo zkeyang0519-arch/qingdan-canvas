@@ -169,12 +169,7 @@ export async function runDesktopHost(connect) {
     }
     if (m?.type !== "command" || !Number.isSafeInteger(m.id)) return;
     try {
-      let value;
-      if (["projects", "folder", "create"].includes(m.action)) {
-        if (!controls || paused || retiring || finished)
-          throw Error("当前状态无法授权工作区。");
-        value = await controls.choose(m.action);
-      } else value = await enqueue(() => action(m.action));
+      const value = await enqueue(() => action(m.action));
       send({ type: "reply", id: m.id, value });
     } catch (error) {
       send({ type: "reply", id: m.id, error: error.message });
