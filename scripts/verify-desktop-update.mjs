@@ -397,11 +397,27 @@ try {
     ),
     firstVersion,
   );
-  const initialCookie = (await page.context().cookies()).find(
-    (c) => c.name === "qd_session" && c.value === sessionToken,
+  const validCookie = await instance.evaluate(
+    async ({ BrowserWindow }, { origin, token }) => {
+      const window = BrowserWindow.getAllWindows().find((w) =>
+        w.webContents.getURL().startsWith(origin + "/app"),
+      );
+      const cookies = await window.webContents.session.cookies.get({
+        url: origin,
+        name: "qd_session",
+      });
+      return cookies.some(
+        (cookie) =>
+          cookie.value === token &&
+          cookie.httpOnly &&
+          cookie.expirationDate > Date.now() / 1000,
+      );
+    },
+    { origin: baseUrl, token: sessionToken },
   );
   assert.ok(
-    initialCookie?.httpOnly && initialCookie.expires > Date.now() / 1000,
+    validCookie,
+    "The actual desktop partition must hold the original persistent HttpOnly session",
   );
   await instance.evaluate(({ shell }) => {
     globalThis.qaOpened = [];
