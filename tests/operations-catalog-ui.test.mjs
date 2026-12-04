@@ -413,6 +413,8 @@ test("product and server records expose delete actions and product cards show se
         ?.click(),
     );
     assert.match(document.body.textContent, /还没有服务器记录/);
+    // Deleting the row restores keyboard focus on the next frame.
+    await act(() => new Promise(requestAnimationFrame));
     await act(async () =>
       document.querySelector('button[aria-label="产品目录"]')?.click(),
     );
