@@ -135,9 +135,9 @@ function Wait-WizardExit($process, $finish, $launch, [string]$mode, [TimeSpan]$t
   if ($process.ExitCode -ne 0) { throw "Wizard returned exit code $($process.ExitCode) after Finish during $mode." }
   Write-Host "Wizard $mode exited successfully $([int]$clock.Elapsed.TotalSeconds)s after Finish."
 }
-function Test-Wizard([string]$mode, [string]$destination) {
+function Test-Wizard([string]$mode, [string]$destination, [string]$installerPath = $setup) {
   Write-Host "Testing $mode installation at $destination"
-  $process = Start-Process -FilePath $setup -PassThru -WindowStyle Hidden
+  $process = Start-Process -FilePath $installerPath -PassThru -WindowStyle Hidden
   $chosen = $false
   $sawDirectory = $false
   $sawProgress = $false
@@ -251,8 +251,34 @@ function Test-SilentUpdate([string]$destination) {
   }
   Write-Host 'Verified silent update from the installed directory with the progress window, directory replacement and restart request.'
 }
-Test-Wizard 'first' $folder
+$firstInstaller = $setup
+$testSilentUpdate = $Channel -eq 'original' -and [version](Get-Item -LiteralPath $setup).VersionInfo.ProductVersion -ge [version]'0.3.17'
+if ($testSilentUpdate -and $env:QINGDAO_RELEASE_TAG) {
+  # Test the direct upgrade offered to users of the currently published stable version.
+  $stable = gh release view --repo $env:GITHUB_REPOSITORY --json tagName,assets | ConvertFrom-Json
+  if ($LASTEXITCODE -ne 0 -or $stable.tagName -cnotmatch '^v(\d+\.\d+\.\d+)$') { throw 'Cannot determine the published stable release.' }
+  $previousVersion = $Matches[1]
+  if ([version]$previousVersion -lt [version]$env:QINGDAO_RELEASE_TAG.Substring(1)) {
+    $name = "Qingdao-Setup-$previousVersion-x64.exe"
+    $asset = $stable.assets | Where-Object name -ceq $name
+    if ($asset.digest -cnotmatch '^sha256:[0-9a-f]{64}$') { throw 'Published installer is missing its digest.' }
+    gh release download $stable.tagName --repo $env:GITHUB_REPOSITORY --pattern $name --dir $env:RUNNER_TEMP
+    if ($LASTEXITCODE -ne 0) { throw 'Could not download the published installer.' }
+    $firstInstaller = Join-Path $env:RUNNER_TEMP $name
+    if ((Get-FileHash -LiteralPath $firstInstaller).Hash -ine $asset.digest.Substring(7)) { throw 'Published installer digest mismatch.' }
+    Write-Host "Testing upgrade from the verified $previousVersion installer to $env:QINGDAO_RELEASE_TAG."
+  }
+}
+Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+Test-Wizard 'first' $folder $firstInstaller
 Assert-Installed $folder
+if ($testSilentUpdate) {
+  Test-SilentUpdate $folder
+  $installedVersion = [version](Get-Item -LiteralPath (Join-Path $folder $binary)).VersionInfo.ProductVersion
+  $targetVersion = [version](Get-Item -LiteralPath $setup).VersionInfo.ProductVersion
+  if ($installedVersion.ToString(3) -ne $targetVersion.ToString(3)) { throw 'Silent update did not install the target version.' }
+  Write-Host "Verified installed version $installedVersion after silent update."
+}
 Close-TestInstance $folder
 Set-ItemProperty -LiteralPath $uninstall -Name DisplayVersion -Value '0.0.1'
 Test-Wizard 'replace' $folder
@@ -262,9 +288,5 @@ if ($Channel -eq 'original') {
   Test-Wizard 'move' $moved
   Assert-Installed $moved
   if (Test-Path -LiteralPath (Join-Path $folder $binary)) { throw 'Old executable remained after moving the installation.' }
-
-  # Historical tags can use this driver to recheck their original wizard.
-  $installedVersion = [version](Get-Item -LiteralPath (Join-Path $moved $binary)).VersionInfo.ProductVersion
-  if ($installedVersion -ge [version]'0.3.17') { Test-SilentUpdate $moved }
 }
 Write-Host "Verified $Channel installation, custom folder, maintenance radio buttons, progress and protocol."
