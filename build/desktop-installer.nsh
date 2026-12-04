@@ -28,17 +28,6 @@
   Var qdDisplayEvent
   !macro customInit
     StrCpy $qdTempChanged 0
-    ${If} ${Silent}
-    ${AndIf} ${isUpdated}
-    ${AndIf} ${isForceRun}
-      InitPluginsDir
-      File "/oname=$PLUGINSDIR\qingdao-update-display.exe" "${QINGDAO_UPDATE_DISPLAY_EXE}"
-      System::Call 'kernel32::GetCurrentProcessId() i.r0'
-      System::Call 'kernel32::CreateEventW(p 0,i 1,i 0,w "Local\QingdaoUpdateDisplay-$0") p.r1'
-      StrCpy $qdDisplayEvent $1
-      Exec '"$PLUGINSDIR\qingdao-update-display.exe" $0 "${VERSION}"'
-      ClearErrors
-    ${EndIf}
     ${GetRoot} "$INSTDIR" $R0
     ${GetRoot} "$TEMP" $R1
     ${If} $R0 != $R1
@@ -74,9 +63,25 @@
       ${EndIf}
       !insertmacro QingdaoInstallTrace "configured same-volume update temp"
     ${EndIf}
-    ; Do not keep the parent installer's cwd inside the directory the old
-    ; uninstaller needs to rename atomically.
+    ; Exec passes $OUTDIR to the progress window. Both processes must release
+    ; the old installation directory before the uninstaller can rename it.
     SetOutPath $TEMP
+    ${If} ${Silent}
+    ${AndIf} ${isUpdated}
+    ${AndIf} ${isForceRun}
+      InitPluginsDir
+      File "/oname=$PLUGINSDIR\qingdao-update-display.exe" "${QINGDAO_UPDATE_DISPLAY_EXE}"
+      System::Call 'kernel32::GetCurrentProcessId() i.r0'
+      System::Call 'kernel32::CreateEventW(p 0,i 1,i 0,w "Local\QingdaoUpdateDisplay-$0") p.r1'
+      StrCpy $qdDisplayEvent $1
+      ClearErrors
+      Exec '"$PLUGINSDIR\qingdao-update-display.exe" $0 "${VERSION}"'
+      ${If} ${Errors}
+        !insertmacro QingdaoInstallTrace "update display could not start"
+      ${Else}
+        !insertmacro QingdaoInstallTrace "update display launched"
+      ${EndIf}
+    ${EndIf}
   !macroend
 !endif
 

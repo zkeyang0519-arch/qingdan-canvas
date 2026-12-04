@@ -230,6 +230,27 @@ function Close-TestInstance([string]$destination) {
     } catch [InvalidOperationException] { if (-not $app.HasExited) { throw } }
   }
 }
+function Test-SilentUpdate([string]$destination) {
+  # Electron starts the updater from the running copy's working directory.
+  Close-TestInstance $destination
+  $trace = Join-Path $env:LOCALAPPDATA 'Qingdao\installer.log'
+  $previousLines = @(Get-Content -LiteralPath $trace).Count
+  $update = Start-Process -FilePath $setup -ArgumentList @('--updated', '/S', '--force-run') -WorkingDirectory $destination -WindowStyle Hidden -PassThru
+  try {
+    # The updated application outlives setup, so wait for the installer PID only.
+    if (-not $update.WaitForExit(600000)) { throw 'Silent update timed out in the installed application directory.' }
+    if ($update.ExitCode -ne 0) { throw "Silent update exited with code $($update.ExitCode)." }
+  } finally {
+    if (-not $update.HasExited) { $update.Kill(); $update.WaitForExit() }
+    $update.Dispose()
+  }
+  Assert-Installed $destination
+  $updateTrace = (Get-Content -LiteralPath $trace | Select-Object -Skip $previousLines) -join "`n"
+  foreach ($stage in @('update display launched', 'previous program directory saved on the same volume', 'updated application launch requested')) {
+    if (-not $updateTrace.Contains($stage)) { throw "Silent update did not reach '$stage'. $updateTrace" }
+  }
+  Write-Host 'Verified silent update from the installed directory with the progress window, directory replacement and restart request.'
+}
 Test-Wizard 'first' $folder
 Assert-Installed $folder
 Close-TestInstance $folder
@@ -241,5 +262,9 @@ if ($Channel -eq 'original') {
   Test-Wizard 'move' $moved
   Assert-Installed $moved
   if (Test-Path -LiteralPath (Join-Path $folder $binary)) { throw 'Old executable remained after moving the installation.' }
+
+  # Historical tags can use this driver to recheck their original wizard.
+  $installedVersion = [version](Get-Item -LiteralPath (Join-Path $moved $binary)).VersionInfo.ProductVersion
+  if ($installedVersion -ge [version]'0.3.17') { Test-SilentUpdate $moved }
 }
 Write-Host "Verified $Channel installation, custom folder, maintenance radio buttons, progress and protocol."

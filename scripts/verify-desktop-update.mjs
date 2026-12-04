@@ -302,6 +302,7 @@ const draft = async (page) =>
 try {
   instance = await _electron.launch({
     executablePath: executable,
+    cwd: installDir,
     args: [],
     env,
     timeout: 60000,

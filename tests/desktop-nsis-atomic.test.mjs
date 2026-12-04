@@ -13,7 +13,7 @@ test.before(async () => {
 });
 
 test(
-  "native NSIS update moves a long-path installation atomically on its own volume",
+  "silent update launched inside the installed application moves its long-path directory with the progress window running",
   { skip: process.platform !== "win32", timeout: 30000 },
   async (t) => {
     await fs.mkdir(path.resolve(".tmp"), { recursive: true });
@@ -43,7 +43,7 @@ test(
       '!define UNINSTALL_FILENAME "Uninstall QingdaoBeta.exe"',
       '!define BUILD_RESOURCES_DIR "' + path.resolve("build") + '"',
       '!define isUpdated "1 = 1"',
-      '!define isForceRun "1 = 0"',
+      '!define isForceRun "1 = 1"',
       '!define QINGDAO_UPDATE_DISPLAY_EXE "' + displayExe + '"',
       '!include "' + path.resolve("build/desktop-installer.nsh") + '"',
       "!macroundef QingdaoInstallTrace",
@@ -61,16 +61,17 @@ test(
       "RequestExecutionLevel user",
       "Section",
       'StrCpy $INSTDIR "' + installed + '"',
+      "SetOutPath $INSTDIR",
       "!insertmacro customInit",
       "!insertmacro customRemoveFiles",
       "SetErrorLevel 0",
       "SectionEnd",
     ].join("\n");
     await fs.writeFile(script, content);
-    const run = (file, args, env = process.env) =>
+    const run = (file, args, { env = process.env, cwd = root } = {}) =>
       new Promise((resolve, reject) => {
         const child = spawn(file, args, {
-          cwd: root,
+          cwd,
           env,
           windowsHide: true,
           stdio: "pipe",
@@ -86,18 +87,17 @@ test(
         );
       });
     await run(compiler.path, ["/V2", script], {
-      ...process.env,
-      ...compiler.env,
+      env: { ...process.env, ...compiler.env },
     });
-    await run(executable, ["/S"]);
+    await run(executable, ["--updated", "/S", "--force-run"], {
+      cwd: installed,
+    });
     const names = (await fs.readdir(root)).filter((name) =>
       /^installed\.previous-\d+-[-\d]+$/.test(name),
     );
-    assert.equal(
-      names.length,
-      1,
-      await fs.readFile(path.join(root, "native.log"), "utf8"),
-    );
+    const log = await fs.readFile(path.join(root, "native.log"), "utf8");
+    assert.match(log, /update display launched/);
+    assert.equal(names.length, 1, log);
     const backup = path.join(root, names[0]);
     assert.equal(
       await fs.readFile(path.join(backup, longRelative), "utf8"),
