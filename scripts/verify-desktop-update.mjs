@@ -125,6 +125,7 @@ const rows = [{ id: note.id, revision: 1, deleted: false, data: note }];
 let issueSession = true,
   authenticatedReads = 0,
   generateCalls = 0;
+let updatePublished = false;
 let baseUrl;
 const progress = [],
   commitIds = new Set(),
@@ -146,7 +147,9 @@ const server = http.createServer(async (req, res) => {
         ].includes(name)
       )
         return res.writeHead(404).end();
-      const file = path.join(secondOutput, name),
+      const output =
+        name === "beta.yml" && !updatePublished ? firstOutput : secondOutput;
+      const file = path.join(output, name),
         bytes = await fs.readFile(file);
       res.writeHead(200, {
         "Content-Length": bytes.length,
@@ -309,7 +312,9 @@ try {
   });
   page = await instance.firstWindow();
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.waitForSelector(".island-desktop-header", { timeout: 60000 });
+  await page
+    .getByRole("button", { name: "展开轻岛", exact: true })
+    .waitFor({ timeout: 60000 });
   assert.equal(
     await page.evaluate(
       () => document.documentElement.dataset.qingdanBuildVersion,
@@ -506,6 +511,11 @@ try {
   tasks.save(taskScope, "qa-checkpoint", task, "checkpoint");
   tasks.release(taskScope, "qa-checkpoint");
   tasks.close();
+  updatePublished = true;
+  await page.getByRole("button", { name: "检查更新", exact: true }).click();
+  await page
+    .getByRole("progressbar", { name: "正在下载更新", exact: true })
+    .waitFor({ timeout: 60000 });
   await until(
     async () => {
       const state = await page.evaluate(() =>
@@ -570,7 +580,7 @@ try {
     180000,
   );
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.waitForSelector(".island-desktop-header");
+  await page.getByRole("button", { name: "展开轻岛", exact: true }).waitFor();
   assert.equal(
     (await page.evaluate(() => window.qingdanDesktop.getUpdateState()))
       .currentVersion,
