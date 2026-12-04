@@ -7,10 +7,12 @@ import http from "node:http";
 import net from "node:net";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
 import { WebSocketServer } from "ws";
 import { createObject, makeBlock } from "../src/canvas/model.js";
-import { digest } from "../runner/harness/task-store.mjs";
+import { digest, TaskStore } from "../runner/harness/task-store.mjs";
+import { McpConnections } from "./pi-local/mcp-connections.mjs";
+import { readUpdateDraft } from "../tests/fixtures/desktop-update-window-probe.mjs";
+import { registerDesktopProfile } from "../desktop/profile-location.cjs";
 
 const root = process.cwd();
 if (
@@ -83,6 +85,19 @@ const run = (file, args, options = {}) =>
     );
   });
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function installedProcess() {
+  const out = await run(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "$exe = $env:QINGDAO_QA_INSTALLED_EXE; $ids = @(Get-Process -Name QingdaoBeta -ErrorAction SilentlyContinue | Where-Object Path -eq $exe | ForEach-Object Id); @{ version = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion; pids = $ids } | ConvertTo-Json -Compress",
+    ],
+    { env: { ...process.env, QINGDAO_QA_INSTALLED_EXE: executable } },
+  );
+  return JSON.parse(out);
+}
 async function until(fn, label, timeout = 90000) {
   const end = Date.now() + timeout;
   let last;
@@ -113,6 +128,26 @@ await run("powershell.exe", [
 ]);
 await run(firstInstaller, ["/S", "/D=" + installDir]);
 await fs.access(executable);
+// Seed fixtures outside the installed tree so validation cannot lock the old directory.
+for (const helper of [
+  "scripts/pi-local/mcp-connections.mjs",
+  "runner/harness/task-store.mjs",
+]) {
+  assert.deepEqual(
+    await fs.readFile(path.join(root, helper)),
+    await fs.readFile(path.join(installedResources, "local-service", helper)),
+  );
+}
+// A fresh process resolves the real Beta profile pointer even if its launcher
+// has a different environment from the first Playwright-driven process.
+assert.equal(
+  registerDesktopProfile({
+    appData: process.env.APPDATA,
+    channel: "beta",
+    profile,
+  }),
+  profile,
+);
 
 const room = {
   id: "qa-update-room",
@@ -134,6 +169,8 @@ let issueSession = true,
   authenticatedReads = 0,
   generateCalls = 0;
 let updatePublished = false;
+let restoredWindow;
+const appLoads = [];
 let baseUrl;
 const progress = [],
   commitIds = new Set(),
@@ -145,6 +182,38 @@ const json = (res, value, code = 200) => {
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://127.0.0.1");
+    if (url.pathname === "/qa/restored-window.mjs") {
+      res.writeHead(200, {
+        "Content-Type": "text/javascript",
+        "Cache-Control": "no-store",
+      });
+      return res.end(
+        await fs.readFile(
+          new URL(
+            "../tests/fixtures/desktop-update-window-probe.mjs",
+            import.meta.url,
+          ),
+        ),
+      );
+    }
+    if (url.pathname === "/qa/restored-window") {
+      if (
+        req.method !== "POST" ||
+        req.headers.origin !== baseUrl ||
+        !req.headers.cookie
+          ?.split(/;\s*/)
+          .includes("qd_session=" + sessionToken)
+      )
+        return res.writeHead(403).end();
+      let text = "";
+      req.setEncoding("utf8");
+      for await (const part of req) {
+        text += part;
+        if (text.length > 16000) return res.writeHead(413).end();
+      }
+      restoredWindow = JSON.parse(text);
+      return res.writeHead(204).end();
+    }
     if (url.pathname.startsWith("/updates/")) {
       const name = decodeURIComponent(url.pathname.slice(9));
       if (
@@ -265,7 +334,22 @@ const server = http.createServer(async (req, res) => {
       types[path.extname(file)] || "application/octet-stream",
     );
     res.setHeader("Cache-Control", "no-store");
-    res.end(await fs.readFile(file));
+    const bytes = await fs.readFile(file);
+    if (url.pathname === "/app") {
+      const html = bytes.toString("utf8");
+      const build = /name="qingdan-build-version" content="([^"]+)"/.exec(
+        html,
+      )?.[1];
+      appLoads.push(build);
+      if (build === secondVersion)
+        return res.end(
+          html.replace(
+            "</body>",
+            '<script type="module" src="/qa/restored-window.mjs"></script></body>',
+          ),
+        );
+    }
+    res.end(bytes);
   } catch (error) {
     if (!res.headersSent) res.writeHead(500);
     res.end();
@@ -294,26 +378,6 @@ const env = {
 };
 delete env.ELECTRON_RUN_AS_NODE;
 let instance, browser, page, remoteManager;
-const draft = async (page) =>
-  page.evaluate(async () => {
-    const request = indexedDB.open("qingdan-canvas", 1);
-    const db = await new Promise((resolve, reject) => {
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    try {
-      return await new Promise((resolve, reject) => {
-        const request = db
-          .transaction("drafts")
-          .objectStore("drafts")
-          .get("qa-update-user/qa-update-room/desktop-v1");
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-    } finally {
-      db.close();
-    }
-  });
 try {
   instance = await _electron.launch({
     executablePath: executable,
@@ -332,6 +396,12 @@ try {
       () => document.documentElement.dataset.qingdanBuildVersion,
     ),
     firstVersion,
+  );
+  const initialCookie = (await page.context().cookies()).find(
+    (c) => c.name === "qd_session" && c.value === sessionToken,
+  );
+  assert.ok(
+    initialCookie?.httpOnly && initialCookie.expires > Date.now() / 1000,
   );
   await instance.evaluate(({ shell }) => {
     globalThis.qaOpened = [];
@@ -354,7 +424,7 @@ try {
   await input.press("Enter");
   await input.fill("未提交输入第一行\n第二行也要保留");
   const before = await until(async () => {
-    const state = await draft(page);
+    const state = await page.evaluate(readUpdateDraft);
     return (
       state?.replica?.flight &&
       JSON.stringify(state).includes("升级验收新增待办") &&
@@ -458,22 +528,12 @@ try {
     "local-service/data/.tmp/pi-main",
     digest(localSession.user.id).slice(0, 24),
   );
-  // Use the inspected runtime's classes outside the installed tree so this
-  // checker never locks files that NSIS needs to replace.
-  const mcpModule = await import(
-    pathToFileURL(
-      path.join(
-        path.join(firstOutput, "win-unpacked/resources"),
-        "local-service/scripts/pi-local/mcp-connections.mjs",
-      ),
-    )
-  );
   const credentialFile = () => ({
     load: async () => ({}),
     save: async () => {},
     clear: async () => {},
   });
-  remoteManager = new mcpModule.McpConnections(ownerDir, {
+  remoteManager = new McpConnections(ownerDir, {
     origin: localOrigin,
     credentialFile,
   });
@@ -501,15 +561,7 @@ try {
   await turn.close();
   await remoteManager.close();
   remoteManager = null;
-  const taskModule = await import(
-    pathToFileURL(
-      path.join(
-        path.join(firstOutput, "win-unpacked/resources"),
-        "local-service/runner/harness/task-store.mjs",
-      ),
-    )
-  );
-  const tasks = new taskModule.TaskStore(ownerDir),
+  const tasks = new TaskStore(ownerDir),
     taskScope = { ...scope, accountId: localSession.user.id, memoryEpoch: 0 };
   tasks.claim(taskScope, "qa-checkpoint");
   const task = tasks.create(taskScope, "qa-checkpoint", "保存原远端回执", {
@@ -577,63 +629,32 @@ try {
     "the new installer to replace the program and request its restart",
     600000,
   );
-  browser = await until(
-    () =>
-      chromium.connectOverCDP("http://127.0.0.1:" + debugPort, {
-        timeout: 2000,
-      }),
-    "the restarted app's debugging endpoint",
-    90000,
+  // The new window reports through the same authenticated fixture origin.
+  // Its renderer must restore the data without a second launch or a debugger.
+  const observed = await until(
+    () => restoredWindow,
+    "restored window to report its UI and account",
+    150000,
   );
-  page = await until(async () => {
-    const appPage = browser
-      .contexts()[0]
-      ?.pages()
-      .find((p) => p.url().includes("/app"));
-    return (
-      appPage &&
-      (await appPage.evaluate(
-        () => document.documentElement.dataset.qingdanBuildVersion,
-      )) === secondVersion &&
-      appPage
-    );
-  }, "the restarted window to load the new version");
-  page.on("pageerror", (error) => errors.push(error.message));
-  await page.getByRole("button", { name: "展开轻岛", exact: true }).waitFor();
-  assert.equal(
-    (await page.evaluate(() => window.qingdanDesktop.getUpdateState()))
-      .currentVersion,
-    secondVersion,
+  assert.ok(!observed.error, observed.error);
+  assert.ok(
+    appLoads.includes(firstVersion) && appLoads.includes(secondVersion),
   );
-  assert.equal(new URL(page.url()).searchParams.get("room"), room.id);
-  const cookie = (await browser.contexts()[0].cookies()).find(
-    (cookie) => cookie.name === "qd_session" && cookie.value === sessionToken,
+  assert.equal(observed.build, secondVersion);
+  assert.equal(observed.currentVersion, secondVersion);
+  assert.equal(observed.room, room.id);
+  assert.equal(observed.multilineDraft, "未提交输入第一行\n第二行也要保留");
+  assert.equal(observed.operation, before.replica.flight.opId);
+  assert.equal(observed.todoRestored, true);
+  assert.equal(observed.palette, "sage");
+  assert.equal(observed.serviceVersion, secondVersion);
+  assert.deepEqual(observed.errors, []);
+  const running = await installedProcess();
+  assert.ok(running.pids.length, "A new installed process must be running");
+  await fs.writeFile(
+    path.join(reportDir, "restored-window.json"),
+    JSON.stringify(observed, null, 2),
   );
-  assert.ok(cookie?.httpOnly && cookie.expires > Date.now() / 1000);
-  await page.getByRole("button", { name: "展开轻岛", exact: true }).click();
-  assert.equal(
-    await page
-      .getByRole("textbox", { name: "新增待办", exact: true })
-      .inputValue(),
-    "未提交输入第一行\n第二行也要保留",
-  );
-  const after = await until(async () => {
-    const state = await draft(page);
-    return state?.replica?.flight && state;
-  }, "restored replica");
-  assert.equal(after.replica.flight.opId, before.replica.flight.opId);
-  assert.match(JSON.stringify(after), /升级验收新增待办/);
-  await page.getByRole("button", { name: "轻岛设置", exact: true }).click();
-  assert.equal(
-    await page.getByRole("combobox", { name: "轻岛配色组合" }).inputValue(),
-    "sage",
-  );
-  await until(async () => {
-    const state = await page.evaluate(() =>
-      window.qingdanDesktop.getLocalService(),
-    );
-    return state.status === "online" && state.version === secondVersion;
-  }, "matching local service restart");
   assert.equal((await api("/api/session")).user.id, localSession.user.id);
   assert.equal((await api("/api/agent/chat/models")).defaultId, model.id);
   const restoredDevices = await until(async () => {
@@ -651,7 +672,7 @@ try {
     ).binding.bindingId,
     binding.bindingId,
   );
-  remoteManager = new mcpModule.McpConnections(ownerDir, {
+  remoteManager = new McpConnections(ownerDir, {
     origin: localOrigin,
     credentialFile,
   });
@@ -668,7 +689,7 @@ try {
   await retryTurn.close();
   await remoteManager.close();
   remoteManager = null;
-  const restoredTasks = new taskModule.TaskStore(ownerDir);
+  const restoredTasks = new TaskStore(ownerDir);
   assert.equal(restoredTasks.get(task.id).status, "interrupted");
   assert.equal(
     restoredTasks.effect(task.id, "generation").taskId,
@@ -678,7 +699,17 @@ try {
   assert.ok(authenticatedReads >= 2);
   assert.equal(commitIds.size, 1);
   assert.deepEqual(errors, []);
-  await page.screenshot({ path: path.join(reportDir, "after-update.png") });
+  browser = await chromium
+    .connectOverCDP("http://127.0.0.1:" + debugPort, { timeout: 2000 })
+    .catch(() => null);
+  const restoredPage = browser
+    ?.contexts()[0]
+    ?.pages()
+    .find((p) => p.url().startsWith(baseUrl + "/app"));
+  if (restoredPage) {
+    page = restoredPage;
+    await page.screenshot({ path: path.join(reportDir, "after-update.png") });
+  }
   const report = {
     firstVersion,
     secondVersion,
@@ -713,7 +744,15 @@ try {
   await fs.writeFile(
     path.join(reportDir, "failure.json"),
     JSON.stringify(
-      { message: error.message, stack: error.stack, errors, evidence },
+      {
+        message: error.message,
+        stack: error.stack,
+        errors,
+        evidence,
+        appLoads,
+        restoredWindow,
+        installed: await installedProcess().catch(() => null),
+      },
       null,
       2,
     ),

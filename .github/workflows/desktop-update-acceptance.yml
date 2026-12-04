@@ -2,9 +2,15 @@ name: Qingdao isolated update acceptance
 
 on:
   workflow_dispatch:
+    inputs:
+      reuse_build_run:
+        description: "Optional completed run of this workflow with identical application sources"
+        type: string
+        required: false
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   windows:
@@ -15,13 +21,38 @@ jobs:
       QINGDAO_REQUIRE_SIGNING: "false"
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
       - run: npm ci
       - run: npm run check
+      - name: Restore inspected installers for a verification-only rerun
+        if: inputs.reuse_build_run != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIOR_RUN: ${{ inputs.reuse_build_run }}
+        run: |
+          if ($env:PRIOR_RUN -notmatch '^\d+$' -or $env:GITHUB_REF -cne 'refs/heads/main') { throw 'Select a build from main.' }
+          $prior = gh run view $env:PRIOR_RUN --repo $env:GITHUB_REPOSITORY --json headBranch,headSha,workflowName,status,jobs | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $prior.headBranch -cne 'main' -or $prior.workflowName -cne $env:GITHUB_WORKFLOW -or $prior.status -ne 'completed') { throw 'Unexpected build provenance.' }
+          foreach ($step in @('Build and inspect the first unsigned installer', 'Build and inspect the second unsigned installer')) {
+            if (-not ($prior.jobs.steps | Where-Object { $_.name -ceq $step -and $_.conclusion -eq 'success' })) { throw "Missing successful step: $step" }
+          }
+          git merge-base --is-ancestor $prior.headSha HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Build must be from this main history.' }
+          git diff --quiet $prior.headSha HEAD -- . ':(exclude).github/workflows/desktop-update-acceptance.yml' ':(exclude)scripts/verify-desktop-update.mjs' ':(exclude)tests/fixtures/desktop-update-window-probe.mjs'
+          if ($LASTEXITCODE -ne 0) { throw 'Application sources changed. Use a new build.' }
+          $cache = Join-Path $env:RUNNER_TEMP 'previous-update-acceptance'
+          gh run download $env:PRIOR_RUN --repo $env:GITHUB_REPOSITORY --name Qingdao-unsigned-update-acceptance --dir $cache
+          if ($LASTEXITCODE -ne 0) { throw 'Could not fetch the inspected installers.' }
+          New-Item -ItemType Directory -Force -Path output | Out-Null
+          Copy-Item -LiteralPath (Join-Path $cache 'update-qa') -Destination output -Recurse
       - name: Build and inspect the first unsigned installer
+        if: inputs.reuse_build_run == ''
         shell: pwsh
         run: |
           $env:QINGDAO_BUILD_VERSION = '0.3.12-beta.1'
@@ -31,6 +62,7 @@ jobs:
           npm run desktop:inspect
           if ($LASTEXITCODE -ne 0) { throw 'First installer inspection failed.' }
       - name: Build and inspect the second unsigned installer
+        if: inputs.reuse_build_run == ''
         shell: pwsh
         run: |
           $env:QINGDAO_BUILD_VERSION = '0.3.12-beta.2'
