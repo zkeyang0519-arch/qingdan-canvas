@@ -49,6 +49,11 @@ const evidence = await fs.mkdtemp(
 const installDir = path.join(evidence, "installed"),
   profile = path.join(evidence, "profile");
 const reportDir = path.resolve("output/desktop-update-evidence");
+const installerTrace = path.join(
+  process.env.LOCALAPPDATA,
+  "QingdaoBeta",
+  "installer.log",
+);
 await fs.mkdir(reportDir, { recursive: true });
 const executable = path.join(installDir, "QingdaoBeta.exe");
 const installedResources = path.join(installDir, "resources");
@@ -562,30 +567,37 @@ try {
   ]);
   instance = null;
   // No second launch here. Attach only to the process auto-started by NSIS.
-  browser = await until(
+  await until(
     async () => {
-      const b = await chromium.connectOverCDP("http://127.0.0.1:" + debugPort, {
-        timeout: 2000,
-      });
-      const p = b
-        .contexts()[0]
-        ?.pages()
-        .find((page) => page.url().includes("/app"));
-      if (
-        !p ||
-        (await p
-          .evaluate(() => document.documentElement.dataset.qingdanBuildVersion)
-          .catch(() => null)) !== secondVersion
-      ) {
-        await b.close();
-        return false;
-      }
-      page = p;
-      return b;
+      const trace = await fs.readFile(installerTrace, "utf8");
+      return trace.includes(
+        `cn.zky.qingdao.beta ${secondVersion}: updated application launch requested`,
+      );
     },
-    "NSIS automatic restart",
-    180000,
+    "the new installer to replace the program and request its restart",
+    600000,
   );
+  browser = await until(
+    () =>
+      chromium.connectOverCDP("http://127.0.0.1:" + debugPort, {
+        timeout: 2000,
+      }),
+    "the restarted app's debugging endpoint",
+    90000,
+  );
+  page = await until(async () => {
+    const appPage = browser
+      .contexts()[0]
+      ?.pages()
+      .find((p) => p.url().includes("/app"));
+    return (
+      appPage &&
+      (await appPage.evaluate(
+        () => document.documentElement.dataset.qingdanBuildVersion,
+      )) === secondVersion &&
+      appPage
+    );
+  }, "the restarted window to load the new version");
   page.on("pageerror", (error) => errors.push(error.message));
   await page.getByRole("button", { name: "展开轻岛", exact: true }).waitFor();
   assert.equal(
@@ -711,6 +723,9 @@ try {
     .catch(() => {});
   throw error;
 } finally {
+  await fs
+    .copyFile(installerTrace, path.join(reportDir, "windows-installer.log"))
+    .catch(() => {});
   await remoteManager?.close().catch(() => {});
   if (page && !page.isClosed())
     await page
