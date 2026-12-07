@@ -475,6 +475,11 @@ select {
 .cloud-canvas .checklist-list .todo-row[data-deadline]:hover {
   background: #fafaf8;
 }
+.cloud-canvas .checklist-list .todo-row[data-deadline].located {
+  background: #edf5ed;
+  border-radius: 8px;
+  box-shadow: inset 3px 0 #72a086;
+}
 .cloud-canvas .checklist-list .todo-row[data-deadline] .todo-deadline-glow {
   inset: 0;
   border: 0;
@@ -509,6 +514,12 @@ select {
 .cloud-canvas .checklist-list .todo-created-meta {
   color: #a5a69e;
   font-size: 9px;
+}
+.cloud-canvas .checklist-list .todo-created-meta .todo-due-time {
+  color: #52674e;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: normal;
 }
 .cloud-canvas .checklist-list .todo-circle {
   width: 17px;

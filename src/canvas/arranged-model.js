@@ -1,5 +1,6 @@
 import {
   createObject,
+  makeBlock,
   createInspirationBoard,
   patchObjects,
   blockText,
@@ -10,6 +11,7 @@ import {
   now,
 } from "./model.js";
 import { todoPages } from "./todoPages.js";
+import { arrangeTaskTree, canNestTask } from "./task-tree.js";
 import { ancestors, effectivelyLocked, normalizeLayout } from "./layout.js";
 import { deleteTodo } from "./taskRecords.js";
 import { validDeadline, validDeadlineRange } from "../../shared/deadline.js";
@@ -54,6 +56,7 @@ export function panePages(state, boardId) {
       a.id.localeCompare(b.id),
   );
   const pages = todoPages({ ...state, objects }, boardId);
+  for (const page of pages) page.tasks = arrangeTaskTree(page.tasks);
   const saved = state.preferences.views[boardId]?.arranged || {};
   // Migrate the old two-project view using the last active pane's project.
   const preferred = saved.pageId
@@ -242,6 +245,55 @@ export function appendPageObjects(state, boardId, pageId, entries) {
   return fitPage({ ...state, objects: [...state.objects, ...added] }, pageId);
 }
 
+export function captureNoteId(roundId, index) {
+  return "capture-" + roundId + "-" + String(index).padStart(2, "0");
+}
+
+// Manual input and Agent capture share placement, synchronization, authorship and undo.
+export function addArrangedTodos(workspace, boardId, pageId, items, captureId) {
+  if (workspace.readOnly || !pageId || !items.length) return false;
+  const notes = items.map(({ title, detail, dueAt, parentTaskId }, index) => {
+    const block = makeBlock(title.replace(/\r\n?/g, "\n"));
+    if (parentTaskId) block.parentTaskId = parentTaskId;
+    if (dueAt != null) {
+      if (!validDeadline(dueAt)) throw Error("截止时间无效，请重新指定。");
+      block.dueAt = dueAt;
+    }
+    if (detail) block.remark = { text: detail, updatedAt: block.createdAt };
+    const note = {
+      ...createObject(boardId, "note"),
+      noteKind: "checklist",
+      blocks: [block],
+    };
+    if (captureId) {
+      note.id = captureNoteId(captureId, index);
+      block.id = "b-" + note.id;
+    }
+    return note;
+  });
+  if (items.some((item) => !item.title.trim())) return false;
+  workspace.update((state) => {
+    if (items.some((item) => item.parentTaskId)) {
+      const page = writablePage(state, boardId, pageId);
+      if (!page) return state;
+      const available = new Set(
+        page.tasks.filter((t) => !t.locked).map((t) => t.key),
+      );
+      if (
+        items.some(
+          (item) => item.parentTaskId && !available.has(item.parentTaskId),
+        )
+      )
+        return state;
+    }
+    return appendPageObjects(state, boardId, pageId, notes);
+  });
+  const ids = new Set(
+    workspace.current.current?.objects.map((object) => object.id),
+  );
+  return notes.every((note) => ids.has(note.id));
+}
+
 function pageTask(state, boardId, pageId, noteId, blockId) {
   return writablePage(state, boardId, pageId)?.tasks.find(
     (t) => t.note.id === noteId && t.key === blockId && !t.locked,
@@ -328,11 +380,12 @@ export function insertPageBlocks(
   const blocks = [...task.note.blocks];
   // Equal ranks keep the note's physical block order. New lines stay next to
   // their source without rewriting other notes (including locked notes).
-  const inserted = extra.map((block) =>
-    task.block.arrangedOrder === undefined || task.block.done
-      ? block
-      : { ...block, arrangedOrder: task.block.arrangedOrder },
-  );
+  const inserted = extra.map((block) => ({
+    ...block,
+    ...(task.block.parentTaskId && { parentTaskId: task.block.parentTaskId }),
+    ...(task.block.arrangedOrder !== undefined &&
+      !task.block.done && { arrangedOrder: task.block.arrangedOrder }),
+  }));
   blocks.splice(
     task.index,
     1,
@@ -376,16 +429,20 @@ export function clearCompletedPageTasks(state, boardId, pageId) {
   );
 }
 
-function pendingPageTasks(state, boardId, pageId) {
-  if (!writablePage(state, boardId, pageId)) return null;
+function orderablePage(state, boardId, pageId) {
   const page = panePages(state, boardId).pages.find((p) => p.id === pageId);
-  const tasks = page.tasks.filter((task) => !task.block.done);
+  if (!page || (page.group && effectivelyLocked(state.objects, pageId)))
+    return null;
+  const pending = page.tasks.filter((task) => !task.block.done);
   // Ordering writes task metadata, so a locked list must remain untouched.
-  return tasks.some((task) => task.locked) ? null : tasks;
+  return pending.some((task) => task.locked) ? null : { page, pending };
 }
 
-function savePendingOrder(state, previous, ordered) {
-  if (ordered.every((task, index) => task.key === previous[index].key))
+function savePendingOrder(state, previous, ordered, reparent) {
+  if (
+    !reparent &&
+    ordered.every((task, index) => task.key === previous[index].key)
+  )
     return state;
   const ranks = new Map(ordered.map((task, index) => [task.key, index]));
   const patches = {};
@@ -394,18 +451,24 @@ function savePendingOrder(state, previous, ordered) {
       patches[note.id] ||
       !note.blocks.some(
         (block) =>
-          ranks.has(block.id) && block.arrangedOrder !== ranks.get(block.id),
+          block.id === reparent?.taskId ||
+          (ranks.has(block.id) && block.arrangedOrder !== ranks.get(block.id)),
       )
     )
       continue;
     patches[note.id] = {
-      blocks: note.blocks.map((block) =>
-        ranks.has(block.id)
-          ? { ...block, arrangedOrder: ranks.get(block.id) }
-          : block,
-      ),
+      blocks: note.blocks.map((block) => {
+        if (!ranks.has(block.id)) return block;
+        const next = { ...block, arrangedOrder: ranks.get(block.id) };
+        if (block.id === reparent?.taskId) {
+          if (reparent.parentId) next.parentTaskId = reparent.parentId;
+          else delete next.parentTaskId;
+        }
+        return next;
+      }),
     };
   }
+  if (!Object.keys(patches).length) return state;
   if (Object.keys(patches).length > 200)
     throw new Error("一次最多调整 200 张便签，请分批整理后再排序。");
   const updatedAt = now();
@@ -420,7 +483,7 @@ function savePendingOrder(state, previous, ordered) {
 }
 
 export function sortPendingPageTasks(state, boardId, pageId) {
-  const tasks = pendingPageTasks(state, boardId, pageId);
+  const tasks = orderablePage(state, boardId, pageId)?.pending;
   if (!tasks || tasks.length < 2) return state;
   const deadline = (task) =>
     validDeadline(task.block.dueAt) ? Date.parse(task.block.dueAt) : Infinity;
@@ -431,6 +494,35 @@ export function sortPendingPageTasks(state, boardId, pageId) {
   );
 }
 
+export function liftPageTask(state, boardId, pageId, taskId) {
+  const task = writablePage(state, boardId, pageId)?.tasks.find(
+    (t) => t.key === taskId,
+  );
+  if (!task?.block.parentTaskId || task.locked) return state;
+  const blocks = task.note.blocks.map((block) => {
+    if (block.id !== taskId) return block;
+    const { parentTaskId, arrangedOrder, ...independent } = block;
+    return independent;
+  });
+  return patchObjects(state, { [task.note.id]: { blocks } });
+}
+
+// Completed items keep their completion order. Moving a child changes only
+// its parent link and never reopens the task.
+export function moveCompletedChild(state, boardId, pageId, taskId, parentId) {
+  const page = writablePage(state, boardId, pageId);
+  if (!page) return state;
+  const byId = new Map(arrangeTaskTree(page.tasks).map((t) => [t.key, t]));
+  const task = byId.get(taskId);
+  if (!task?.block.done || !task.parentKey || task.locked) return state;
+  if (!parentId) return liftPageTask(state, boardId, pageId, taskId);
+  if (!canNestTask(byId, taskId, parentId)) return state;
+  const blocks = task.note.blocks.map((block) =>
+    block.id === taskId ? { ...block, parentTaskId: parentId } : block,
+  );
+  return patchObjects(state, { [task.note.id]: { blocks } });
+}
+
 export function movePendingPageTask(
   state,
   boardId,
@@ -438,16 +530,53 @@ export function movePendingPageTask(
   taskId,
   targetId,
   placement = "before",
+  joinParent,
 ) {
-  if (taskId === targetId || !["before", "after"].includes(placement))
+  const lift = placement === "lift-before" || placement === "lift-after";
+  if (
+    !lift &&
+    (taskId === targetId || !["before", "after", "inside"].includes(placement))
+  )
     return state;
-  const tasks = pendingPageTasks(state, boardId, pageId);
-  const moving = tasks?.find((task) => task.key === taskId);
-  if (!moving || !tasks.some((task) => task.key === targetId)) return state;
-  const ordered = tasks.filter((task) => task.key !== taskId);
+  const current = orderablePage(state, boardId, pageId);
+  if (!current) return state;
+  const { page, pending: tasks } = current;
+  const moving = tasks.find((task) => task.key === taskId);
+  const target = tasks.find((task) => task.key === targetId);
+  if (!moving || !target) return state;
+  if (placement === "inside") {
+    const byId = new Map(page.tasks.map((task) => [task.key, task]));
+    if (!canNestTask(byId, taskId, targetId)) return state;
+    const siblings = tasks.filter((task) => task.parentKey === targetId);
+    return savePendingOrder(state, tasks, [...siblings, moving], {
+      taskId,
+      parentId: targetId,
+    });
+  }
+  if (joinParent) {
+    // Only a deliberate drop between another parent's children can change
+    // groups while reordering. Recheck the advertised parent on the live tree.
+    if (lift || !moving.parentKey || target.rowParent !== joinParent)
+      return state;
+    const byId = new Map(page.tasks.map((task) => [task.key, task]));
+    if (!canNestTask(byId, taskId, joinParent)) return state;
+  } else if (lift) {
+    if (!moving.parentKey || target.rowParent) return state;
+  } else if (moving.rowParent !== target.rowParent) return state;
+  const siblings = tasks.filter((task) => task.rowParent === target.rowParent);
+  // A pending child of a completed task already appears at the top level.
+  if (taskId === targetId)
+    return savePendingOrder(state, siblings, siblings, { taskId });
+  const ordered = siblings.filter((task) => task.key !== taskId);
   const index = ordered.findIndex((task) => task.key === targetId);
-  ordered.splice(index + (placement === "after" ? 1 : 0), 0, moving);
-  return savePendingOrder(state, tasks, ordered);
+  const after = placement === "after" || placement === "lift-after";
+  ordered.splice(index + (after ? 1 : 0), 0, moving);
+  return savePendingOrder(
+    state,
+    siblings,
+    ordered,
+    lift || joinParent ? { taskId, parentId: joinParent } : null,
+  );
 }
 
 export function takeOutToPage(state, boardId, pageId, objectId) {

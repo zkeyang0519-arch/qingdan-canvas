@@ -82,6 +82,13 @@ export function sharedObject(value) {
       );
       valid(validDeadlineRange(block.dueStartAt, block.dueAt));
       valid(
+        block.parentTaskId === undefined ||
+          (string(block.parentTaskId) &&
+            block.parentTaskId.length > 0 &&
+            block.parentTaskId.length <= 256 &&
+            block.parentTaskId !== block.id),
+      );
+      valid(
         block.arrangedOrder === undefined ||
           (Number.isSafeInteger(block.arrangedOrder) &&
             block.arrangedOrder >= 0),
@@ -94,6 +101,7 @@ export function sharedObject(value) {
         "dueAt",
         "dueStartAt",
         "arrangedOrder",
+        "parentTaskId",
         "createdByUserId",
         "createdByName",
       ]);

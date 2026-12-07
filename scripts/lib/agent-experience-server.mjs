@@ -172,6 +172,7 @@ export function createExperienceServer({
         admissionsPaused?.() &&
         ([
           "/api/agent/chat/send",
+          "/api/agent/chat/arranged-capture",
           "/api/agent/execution/intents",
           "/api/local-codex/tests",
         ].includes(url.pathname) ||

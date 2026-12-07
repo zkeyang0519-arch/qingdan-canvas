@@ -26,6 +26,7 @@ export interface TaskBlock {
   createdByUserId?: string;
   createdByName?: string;
   arrangedOrder?: number;
+  parentTaskId?: string;
 }
 export interface NoteData extends CanvasData {
   type: "note";

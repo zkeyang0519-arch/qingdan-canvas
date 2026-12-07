@@ -41,6 +41,9 @@ test(
       logLevel: "silent",
     });
     const calls = [];
+    const catalogCalls = [];
+    let weekExample = false;
+    let catalogStatus = 401;
     const options = convertV4MiniflareOptions({
       name: "byok-full",
       scriptPath: path.join(dir, "worker.mjs"),
@@ -62,6 +65,21 @@ test(
         EXECUTION_ENABLED: "true",
       },
       outboundService: async (request) => {
+        if (request.method === "GET") {
+          catalogCalls.push({
+            url: request.url,
+            authorized:
+              request.headers.get("authorization") ===
+              "Bearer fake-byok-key-two",
+            body: await request.text(),
+          });
+          return Response.json(
+            catalogStatus === 200
+              ? { data: [{ id: "byok-three" }] }
+              : { error: "private upstream response, fake-byok-key-two" },
+            { status: catalogStatus },
+          );
+        }
         const body = await request.json();
         calls.push({
           url: request.url,
@@ -74,11 +92,41 @@ test(
             releaseModel = resolve;
           });
         }
-        const content = JSON.stringify({
-          text: "独立连接回复",
-          tasks: [],
-          memories: [],
-        });
+        const content = weekExample
+          ? JSON.stringify({
+              text: "已整理",
+              tasks: [
+                {
+                  title: "核对场地",
+                  detail: "",
+                  dueLocal: null,
+                  dueSource: null,
+                },
+              ],
+            })
+          : body.text?.format?.name === "arranged_tasks"
+            ? JSON.stringify({
+                text: "已整理",
+                tasks: [
+                  {
+                    title: "发两版海报",
+                    detail: "均为 PNG",
+                    dueLocal: "2026-12-10T18:00",
+                    dueSource: "周四18点",
+                  },
+                  {
+                    title: "核对授权",
+                    detail: "",
+                    dueLocal: "2026-12-11",
+                    dueSource: "模型猜的时间",
+                  },
+                ],
+              })
+            : JSON.stringify({
+                text: "独立连接回复",
+                tasks: [],
+                memories: [],
+              });
         return Response.json(
           request.url.endsWith("/responses")
             ? {
@@ -185,6 +233,7 @@ test(
     };
     const added = await call("models", primary);
     assert.equal(added.status, 200);
+    assert.equal(added.assistantId, null);
     assert.equal(added.defaultId, added.added);
     assert.equal(
       added.profiles.find((p) => p.id === added.added).baseUrl,
@@ -393,6 +442,102 @@ test(
         .status,
       404,
     );
+    const capture = {
+      roundId: crypto.randomUUID(),
+      canvasId: "canvas",
+      sectionId: "ungrouped",
+      title: "示例项目",
+      timeZone: "Asia/Shanghai",
+      entries: [
+        {
+          text: "发两版 PNG 海报，再核对授权。",
+          at: "2026-12-06T10:00:00.000Z",
+        },
+        { text: "海报截止周四18点。", at: "2026-12-06T10:01:00.000Z" },
+      ],
+    };
+    const sorted = await call("arranged-capture", capture);
+    assert.equal(sorted.status, 200);
+    assert.deepEqual(
+      sorted.tasks.map((t) => t.dueLocal),
+      ["2026-12-10T18:00", null],
+    );
+    assert.equal(calls.at(-1).body.model, "byok-three");
+    assert.match(calls.at(-1).body.input.at(-1).content, /周四18点/);
+    weekExample = true;
+    const thisWeek = await call("arranged-capture", {
+      ...capture,
+      roundId: crypto.randomUUID(),
+      entries: [{ text: "这周核对场地", at: "2026-12-06T17:00:00.000Z" }],
+    });
+    assert.equal(thisWeek.status, 200);
+    assert.equal(thisWeek.tasks[0].dueLocal, "2026-12-11");
+    assert.equal(
+      JSON.parse(calls.at(-1).body.input.at(-1).content).entries[0]
+        .weekDeadline,
+      "2026-12-11",
+    );
+    weekExample = false;
+    const callsAfterCapture = calls.length;
+    const target = { canvasId: capture.canvasId, sectionId: capture.sectionId };
+    assert.equal(
+      (await call("arranged-connection", target, "bob")).status,
+      403,
+    );
+    assert.equal(catalogCalls.length, 0);
+    const rejectedKey = await call("arranged-connection", target);
+    assert.equal(rejectedKey.status, 401);
+    assert.equal(rejectedKey.model, "byok-three");
+    assert.doesNotMatch(
+      JSON.stringify(rejectedKey),
+      /private upstream|fake-byok-key/,
+    );
+    assert.deepEqual(catalogCalls, [
+      {
+        url: "https://revised.example.com/api/v3/models",
+        authorized: true,
+        body: "",
+      },
+    ]);
+    catalogStatus = 200;
+    const verified = await call("arranged-connection", target);
+    assert.equal(verified.listed, true);
+    assert.equal(verified.model, "byok-three");
+    assert.equal(verified.host, "revised.example.com");
+    assert.equal(calls.length, callsAfterCapture);
+    assert.equal((await call("arranged-capture", capture, "bob")).status, 403);
+    assert.equal(calls.length, callsAfterCapture);
+    assert.equal(
+      (await call("models", { action: "assistant", id: added.added }, "bob"))
+        .status,
+      404,
+    );
+    const pinned = await call("models", {
+      action: "assistant",
+      id: added.added,
+    });
+    assert.equal(pinned.assistantId, added.added);
+    assert.equal(pinned.defaultId, updated.updated);
+    assert.equal((await state()).thread.modelProfileId, updated.updated);
+    const assistantCheck = await call("arranged-connection", target);
+    assert.equal(assistantCheck.model, "byok-one");
+    assert.equal(
+      catalogCalls.at(-1).url,
+      "https://models.example.com/v1/models",
+    );
+    await call("arranged-capture", {
+      ...capture,
+      roundId: crypto.randomUUID(),
+    });
+    assert.equal(calls.at(-1).body.model, "byok-one");
+    assert.equal(calls.at(-1).key, "Bearer fake-byok-key-one");
+    const follow = await call("models", { action: "assistant", id: null });
+    assert.equal(follow.assistantId, null);
+    assert.equal(
+      (await call("arranged-connection", target)).model,
+      "byok-three",
+    );
+    const callsBeforeRemoval = calls.length;
     const removed = await call("models", {
       action: "delete",
       id: updated.updated,
@@ -419,7 +564,7 @@ test(
       ).status,
       404,
     );
-    assert.equal(calls.length, 4);
+    assert.equal(calls.length, callsBeforeRemoval);
     assert.doesNotMatch(
       JSON.stringify({ updated, removed, afterDelete }),
       /fake-byok-key|apiKey/,
@@ -434,5 +579,56 @@ test(
     assert.equal(deletedRestart.profiles.length, 2);
     assert.equal(deletedRestart.defaultId, "unselected");
     assert.equal((await state()).provider.configured, false);
+    const assistant = await call("models", {
+      ...primary,
+      model: "assistant-only",
+      useForAssistant: true,
+    });
+    assert.equal(assistant.assistantId, assistant.added);
+    assert.equal(assistant.defaultId, "unselected");
+    assert.equal((await state()).provider.configured, false);
+    assert.doesNotMatch(JSON.stringify(assistant), /fake-byok-key|apiKey/);
+    const editedAssistant = await call("models", {
+      action: "update",
+      id: assistant.added,
+      baseUrl: primary.baseUrl,
+      service: primary.service,
+      model: "assistant-latest",
+      apiKey: "new-assistant-key",
+    });
+    assert.equal(editedAssistant.assistantId, editedAssistant.updated);
+    await mf.dispose();
+    mf = new Miniflare(options);
+    assert.equal((await call("models")).assistantId, editedAssistant.updated);
+    assert.equal((await call("models", undefined, "bob")).assistantId, null);
+    assert.equal(
+      (await call("arranged-connection", target)).model,
+      "assistant-latest",
+    );
+    const captured = await call("arranged-capture", {
+      ...capture,
+      roundId: crypto.randomUUID(),
+    });
+    assert.equal(captured.status, 200);
+    assert.equal(calls.at(-1).key, "Bearer new-assistant-key");
+    assert.equal(calls.at(-1).body.model, "assistant-latest");
+    await call("models", { action: "default", id: added.added });
+    const deletedAssistant = await call("models", {
+      action: "delete",
+      id: editedAssistant.updated,
+    });
+    assert.equal(deletedAssistant.assistantId, "unselected");
+    assert.equal(deletedAssistant.defaultId, added.added);
+    const beforeBlocked = calls.length;
+    assert.equal(
+      (
+        await call("arranged-capture", {
+          ...capture,
+          roundId: crypto.randomUUID(),
+        })
+      ).status,
+      409,
+    );
+    assert.equal(calls.length, beforeBlocked);
   },
 );

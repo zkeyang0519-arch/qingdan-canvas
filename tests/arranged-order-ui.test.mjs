@@ -1495,7 +1495,252 @@ test("点击截止时间排序后可向上、向下拖动，无自动锁序，�
   assert.deepEqual(order(host), ["early", "late", "none"]);
 });
 
-test("待办右键提供复制和删除，删除后只移除目标待办", async (t) => {
+test("右键添加子待办并收起、展开、移出，支持在已完成事项下新增未完成子项", async (t) => {
+  const { host, controls } = await mount(t);
+  async function addChild(parent, text) {
+    await clipboardMenu(row(host, parent));
+    await click(
+      labeledButton("添加子待办", document.querySelector('[role="menu"]')),
+    );
+    const field = host.querySelector('[aria-label="新子待办内容"]');
+    assert.ok(
+      field && field === document.activeElement,
+      "菜单关闭后输入框应获得焦点",
+    );
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        window.HTMLTextAreaElement.prototype,
+        "value",
+      ).set.call(field, text);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await pressKey(field, "Enter");
+    return controls.state().objects.at(-1).blocks[0].id;
+  }
+  const child = await addChild("none", "准备资料");
+  assert.deepEqual(order(host), ["none", child, "late", "early"]);
+  assert.equal(row(host, child).dataset.depth, "1");
+  const nested = await addChild(child, "核对附件");
+  assert.equal(row(host, nested).dataset.depth, "2");
+  await click(row(host, "none").querySelector(".todo-children-toggle"));
+  assert.deepEqual(order(host), ["none", "late", "early"]);
+  await click(row(host, "none").querySelector(".todo-children-toggle"));
+  await clipboardMenu(row(host, child));
+  await click(
+    labeledButton("移为独立待办", document.querySelector('[role="menu"]')),
+  );
+  assert.equal(row(host, child).dataset.depth, "0");
+  assert.equal(row(host, nested).dataset.parentTaskId, child);
+  const follow = await addChild("done", "继续跟进");
+  assert.ok(row(host, follow).closest(".pending-panel"));
+  assert.equal(
+    row(host, follow).querySelector(".todo-parent-caption").textContent,
+    "已完成",
+  );
+});
+
+test("拖动快速松手只排序，中心停留预览归入，移到边缘或按 Esc 会取消", async (t) => {
+  const { host } = await mount(t);
+  const previous = document.elementFromPoint;
+  const target = row(host, "late");
+  document.elementFromPoint = () => target;
+  t.after(() => {
+    document.elementFromPoint = previous;
+  });
+  target.getBoundingClientRect = () => ({ top: 100, height: 80 });
+  const send = async (type, y) => {
+    const e = new MouseEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      clientX: 40,
+      clientY: y,
+    });
+    Object.defineProperty(e, "pointerId", { value: 2 });
+    await act(async () => row(host, "early").dispatchEvent(e));
+  };
+  const hold = async () => {
+    await send("pointerdown", 210);
+    await send("pointermove", 133);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 520)));
+    assert.ok(target.classList.contains("drop-inside"));
+    assert.equal(row(host, "early").dataset.depth, "0");
+  };
+  await send("pointerdown", 210);
+  await send("pointermove", 133);
+  await send("pointerup", 133);
+  assert.deepEqual(order(host), ["none", "early", "late"]);
+  assert.equal(row(host, "early").dataset.depth, "0");
+  await hold();
+  await send("pointermove", 175);
+  assert.ok(target.classList.contains("drop-after"));
+  await send("pointerup", 175);
+  assert.deepEqual(order(host), ["none", "late", "early"]);
+  await hold();
+  await pressKey(host, "Escape");
+  await send("pointerup", 133);
+  assert.equal(row(host, "early").dataset.depth, "0");
+  await hold();
+  await send("pointerup", 133);
+  assert.equal(row(host, "early").dataset.parentTaskId, "late");
+});
+
+test("子待办直接上下拖到主项边缘或列表留白即可独立，退回或取消不改层级", async (t) => {
+  const { host, controls } = await mount(t);
+  await act(async () =>
+    controls.update((state) => ({
+      ...state,
+      objects: state.objects.map((note) => ({
+        ...note,
+        blocks: note.blocks.map((b) =>
+          b.id === "none" ? b : { ...b, parentTaskId: "none" },
+        ),
+      })),
+    })),
+  );
+  const previous = document.elementFromPoint;
+  let hit = row(host, "late");
+  document.elementFromPoint = () => hit;
+  t.after(() => {
+    document.elementFromPoint = previous;
+  });
+  const send = async (type, y, id = "late") => {
+    const event = new MouseEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      clientX: 180,
+      clientY: y,
+    });
+    Object.defineProperty(event, "pointerId", { value: 3 });
+    await act(async () => row(host, id).dispatchEvent(event));
+  };
+  const marker = () => host.querySelector(".todo-lift-marker");
+  const hint = () => host.querySelector(".todo-lift-hint");
+  await send("pointerdown", 220);
+  await send("pointermove", 230);
+  assert.ok(!hint(), "在原行中移动不会移出");
+  hit = host.querySelector(".pending-panel .todo-empty-row");
+  await send("pointermove", 370);
+  assert.equal(hint().textContent, "松手移为独立待办");
+  assert.equal(
+    marker().previousElementSibling,
+    row(host, "early").parentElement,
+  );
+  assert.equal(row(host, "late").dataset.depth, "1", "仅预览，不提前保存");
+  const removed = [];
+  const observer = new MutationObserver((records) =>
+    records.forEach((record) => removed.push(...record.removedNodes)),
+  );
+  observer.observe(marker().parentElement, { childList: true });
+  hit = row(host, "none");
+  hit.getBoundingClientRect = () => ({ top: 100, height: 80, bottom: 180 });
+  await send("pointermove", 105);
+  observer.disconnect();
+  assert.equal(marker().nextElementSibling, hit.parentElement);
+  assert.ok(
+    !removed.includes(row(host, "late").parentElement),
+    "向上调整插入线时不能移除正在捕获指针的待办",
+  );
+  hit = row(host, "late");
+  await send("pointermove", 220);
+  assert.ok(!marker() && !hint());
+  await send("pointerup", 220);
+  assert.equal(row(host, "late").dataset.depth, "1");
+  await send("pointerdown", 220);
+  hit = row(host, "none");
+  await send("pointermove", 105);
+  await pressKey(host, "Escape");
+  await send("pointerup", 105);
+  assert.equal(row(host, "late").dataset.depth, "1");
+  await send("pointerdown", 220);
+  hit = host.querySelector(".pending-panel .todo-panel-body");
+  await send("pointermove", 380);
+  await send("pointerup", 380);
+  assert.deepEqual(order(host), ["none", "early", "late"]);
+  assert.equal(row(host, "late").dataset.depth, "0");
+  assert.ok(!marker() && !hint());
+  hit = host.querySelector(".done-panel .todo-panel-body");
+  await send("pointerdown", 180, "done");
+  await send("pointermove", 120, "done");
+  assert.ok(hint() && !marker());
+  await send("pointerup", 120, "done");
+  assert.equal(row(host, "done").dataset.parentTaskId, undefined);
+  assert.ok(row(host, "done").closest(".done-panel"));
+});
+
+test("子待办沿直线或斜向拖到另一父项中间，立即换组，横向位移不会触发移出", async (t) => {
+  const { host, controls } = await mount(t);
+  await act(async () =>
+    controls.update((state) => ({
+      ...state,
+      objects: state.objects.map((note) => ({
+        ...note,
+        blocks: note.blocks.map((block) =>
+          block.id === "early" ? { ...block, parentTaskId: "none" } : block,
+        ),
+      })),
+    })),
+  );
+  const previous = document.elementFromPoint;
+  let hit = row(host, "late");
+  document.elementFromPoint = () => hit;
+  t.after(() => {
+    document.elementFromPoint = previous;
+  });
+  for (const id of ["late", "none"]) {
+    row(host, id).getBoundingClientRect = () => ({
+      top: 100,
+      height: 80,
+      bottom: 180,
+    });
+  }
+  const send = async (type, x, y) => {
+    const event = new MouseEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      clientX: x,
+      clientY: y,
+    });
+    Object.defineProperty(event, "pointerId", { value: 6 });
+    await act(async () => row(host, "early").dispatchEvent(event));
+  };
+  for (const [from, to, x] of [
+    ["none", "late", 210],
+    ["late", "none", 115],
+  ]) {
+    hit = row(host, to);
+    await send("pointerdown", 210, 300);
+    await send("pointermove", x, 140);
+    assert.equal(
+      hit.querySelector(".todo-nest-hint").textContent,
+      "松手移入此待办",
+    );
+    assert.ok(!host.querySelector(".todo-lift-marker"));
+    assert.equal(
+      row(host, "early").dataset.parentTaskId,
+      from,
+      "预览期间留在原父项",
+    );
+    await send("pointerup", x, 140);
+    assert.equal(row(host, "early").dataset.parentTaskId, to);
+  }
+  hit = row(host, "late");
+  await send("pointerdown", 210, 300);
+  await send("pointermove", 210, 140);
+  await send("pointermove", 210, 108);
+  assert.ok(!host.querySelector(".todo-nest-hint"));
+  assert.equal(
+    host.querySelector(".todo-lift-marker").nextElementSibling,
+    hit.parentElement,
+  );
+  await send("pointerup", 210, 108);
+  assert.equal(row(host, "early").dataset.depth, "0");
+  assert.deepEqual(order(host), ["none", "early", "late"]);
+});
+
+test("待办右键提供添加子待办、复制和删除，删除后只移除目标待办", async (t) => {
   const { host, controls } = await mount(t);
   const event = new MouseEvent("contextmenu", {
     bubbles: true,
@@ -1511,7 +1756,8 @@ test("待办右键提供复制和删除，删除后只移除目标待办", async
   const menu = document.querySelector('[role="menu"]');
   assert.ok(menu);
   assert.ok(labeledButton("复制文字", menu));
-  assert.equal(menu.querySelectorAll("button").length, 2);
+  assert.equal(menu.querySelectorAll("button").length, 3);
+  assert.ok(labeledButton("添加子待办", menu));
   await click(labeledButton("删除", menu));
   assert.deepEqual(order(host), ["none", "early"]);
   assert.equal(controls.state().trash[0].task.block.id, "late");
@@ -1559,6 +1805,11 @@ test("只读待办的紧凑右键菜单仍拦截浏览器菜单并禁止删除",
   });
   await act(async () => row(host, "early").dispatchEvent(event));
   assert.equal(event.defaultPrevented, true);
+  assert.equal(
+    labeledButton("添加子待办", document.querySelector('[role="menu"]'))
+      .disabled,
+    true,
+  );
   assert.equal(
     labeledButton("删除", document.querySelector('[role="menu"]')).disabled,
     true,

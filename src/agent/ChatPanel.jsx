@@ -17,6 +17,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { api } from "../api.js";
+import AgentNotebook from "./AgentNotebook.jsx";
 import { createPortal } from "react-dom";
 import MemoryPanel, { memoryScopeName } from "./MemoryPanel.jsx";
 import { ProjectSummary } from "./ProjectSummaryPanel.jsx";
@@ -1850,6 +1851,7 @@ function ChatWorkspace({
       }
       inline={!!workspaceView}
       catalog={provider}
+      assistantTarget={{ canvasId: accountScope[1], sectionId: accountScope[2] }}
       selected={selectedProfile?.id}
       failedId={
         pickerOpen && modelMenu.jobId
@@ -2447,13 +2449,8 @@ function ChatWorkspace({
             !executionState?.runId &&
             !pendingJob && (
               <div className="agent-chat-welcome">
-                <span className="agent-chat-welcome-icon" aria-hidden="true">
-                  <Sparkles size={24} />
-                </span>
-                <h3>把想法，变成下一步。</h3>
-                <p className="studio-welcome-description">
-                  讨论需求、整理待办，让项目从这里开始。
-                </p>
+                <AgentNotebook />
+                <h3>想先聊聊什么？</h3>
                 <div>
                   <Button
                     variant="outline"

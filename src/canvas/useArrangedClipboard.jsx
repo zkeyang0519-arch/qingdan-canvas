@@ -1,8 +1,8 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Copy, ClipboardPaste, Trash2 } from "lucide-react";
+import { Copy, ClipboardPaste, Trash2, ListPlus, Outdent } from "lucide-react";
 import { blockText, objectText } from "./model.js";
-import { panePages, writablePage } from "./arranged-model.js";
+import { liftPageTask, panePages, writablePage } from "./arranged-model.js";
 import ContextMenu from "./ContextMenu.jsx";
 import { Modal } from "./Panels.jsx";
 import { useTodoTools } from "./TodoTools.jsx";
@@ -19,6 +19,7 @@ export default function useArrangedClipboard({
   selected,
   blocked,
   beforeAction,
+  onAddChild,
   onToast,
   pasteText,
 }) {
@@ -68,7 +69,7 @@ export default function useArrangedClipboard({
       .page;
   const valid = (target) =>
     target.epoch === epoch.current && currentPage()?.id === target.pageId;
-  const canPaste = (target) =>
+  const canWrite = (target) =>
     valid(target) &&
     !live.current.blocked &&
     !live.current.workspace.readOnly &&
@@ -93,12 +94,12 @@ export default function useArrangedClipboard({
     }
   };
   const paste = async (target) => {
-    if (!canPaste(target)) return;
+    if (!canWrite(target)) return;
     try {
       const text = await navigator.clipboard.readText();
-      if (canPaste(target)) live.current.pasteText(text, "", target.pageId);
+      if (canWrite(target)) live.current.pasteText(text, "", target.pageId);
     } catch {
-      if (!canPaste(target)) return;
+      if (!canWrite(target)) return;
       target.returnFocus?.focus({ preventScroll: true });
       live.current.onToast("请按 Ctrl / ⌘ + V 粘贴到当前清单。");
     }
@@ -137,8 +138,34 @@ export default function useArrangedClipboard({
   };
 
   const task = menu?.taskId ? currentTask(menu) : null;
+  const cannotEdit =
+    !task || task.locked || workspace.readOnly || blocked || !writable;
   const items = menu?.taskId
     ? [
+        {
+          label: "添加子待办",
+          icon: <ListPlus size={15} />,
+          disabled: cannotEdit,
+          action: () => {
+            const parent = currentTask(menu);
+            if (parent && !parent.locked && canWrite(menu)) onAddChild(parent);
+          },
+        },
+        ...(task?.parentKey
+          ? [
+              {
+                label: "移为独立待办",
+                icon: <Outdent size={15} />,
+                disabled: cannotEdit,
+                action: () => {
+                  if (!canWrite(menu) || !currentTask(menu)) return;
+                  workspace.update((state) =>
+                    liftPageTask(state, boardId, menu.pageId, menu.taskId),
+                  );
+                },
+              },
+            ]
+          : []),
         {
           label: "复制文字",
           icon: <Copy size={15} />,
@@ -151,7 +178,7 @@ export default function useArrangedClipboard({
           label: "删除",
           icon: <Trash2 size={15} />,
           danger: true,
-          disabled: !task || task.locked || workspace.readOnly || blocked,
+          disabled: cannotEdit,
           action: () => {
             const current = currentTask(menu);
             if (current)
@@ -163,7 +190,7 @@ export default function useArrangedClipboard({
         {
           label: "粘贴为待办",
           icon: <ClipboardPaste size={15} />,
-          disabled: !menu || !canPaste(menu),
+          disabled: !menu || !canWrite(menu),
           action: () => {
             void paste(menu);
           },

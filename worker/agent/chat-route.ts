@@ -50,6 +50,8 @@ export async function chatRoute(
       "retention",
       "remember",
       "save-tasks",
+      "arranged-capture",
+      "arranged-connection",
     ].includes(action),
     "聊天接口不存在。",
     404,
@@ -108,6 +110,9 @@ export async function chatRoute(
     env.AGENT_CHATS.idFromName(user.id),
   ).fetch("https://agent.internal/chat", {
     method: "POST",
+    ...(action === "arranged-capture" || action === "arranged-connection"
+      ? { signal: request.signal }
+      : {}),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       action,

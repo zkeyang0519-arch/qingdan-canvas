@@ -329,6 +329,44 @@
   font-size: 12px;
   white-space: nowrap;
 }
+.qd-assistant-model {
+  align-items: start;
+}
+.qd-assistant-options {
+  min-width: 0;
+}
+.qd-assistant-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-top: 6px;
+}
+.qd-assistant-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  color: var(--agent-accent, #365f40);
+}
+.qd-assistant-actions button:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.qd-model-settings .qd-assistant-options p {
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  color: var(--agent-accent, #365f40);
+  margin: 4px 0 0;
+}
+.qd-model-settings .qd-assistant-options p[role="alert"] {
+  color: #a63d32;
+}
 .qd-model-saved {
   display: inline-flex;
   align-items: center;

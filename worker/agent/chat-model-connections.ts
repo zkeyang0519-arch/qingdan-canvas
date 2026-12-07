@@ -16,6 +16,10 @@ const fields = {
 export const modelSettingsSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("list") }),
   z.strictObject({ action: z.literal("default"), id: connectionId }),
+  z.strictObject({
+    action: z.literal("assistant"),
+    id: connectionId.nullable(),
+  }),
   z.strictObject({ action: z.literal("delete"), id: connectionId }),
   z.strictObject({
     action: z.literal("update"),
@@ -30,17 +34,12 @@ export const modelSettingsSchema = z.discriminatedUnion("action", [
   }),
   z.strictObject({
     action: z.literal("add"),
-    service: z.string().trim().min(1).max(60),
-    model: z
-      .string()
-      .trim()
-      .regex(/^[a-z0-9][a-z0-9._:/@+-]{0,159}$/i),
-    baseUrl: z.string().trim().min(1).max(2048),
+    ...fields,
+    useForAssistant: z.literal(true).optional(),
     apiKey: z
       .string()
       .trim()
       .regex(/^[!-~]{1,4096}$/),
-    apiFormat: z.enum(["responses", "chat_completions"]).default("responses"),
   }),
 ]);
 type Connection = {
@@ -95,13 +94,30 @@ export class ChatModelConnections {
       CREATE TABLE IF NOT EXISTS agent_model_preferences (name TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS agent_model_versions(id TEXT PRIMARY KEY,root_id TEXT NOT NULL,status TEXT NOT NULL,replacement TEXT);`);
   }
+  private preference(name: "default" | "assistant") {
+    return this.sql
+      .exec<{ value: string }>(
+        "SELECT value FROM agent_model_preferences WHERE name=?",
+        name,
+      )
+      .toArray()[0]?.value;
+  }
   get defaultId() {
-    return (
-      this.sql
-        .exec<{ value: string }>(
-          "SELECT value FROM agent_model_preferences WHERE name='default'",
-        )
-        .toArray()[0]?.value ?? "xingchi"
+    return this.preference("default") ?? "xingchi";
+  }
+  get assistantId() {
+    // An absent preference preserves the original per-project selection.
+    return this.preference("assistant") ?? null;
+  }
+  private setPreference(name: "default" | "assistant", id: string | null) {
+    if (id === null) {
+      this.sql.exec("DELETE FROM agent_model_preferences WHERE name=?", name);
+      return;
+    }
+    this.sql.exec(
+      "INSERT OR REPLACE INTO agent_model_preferences(name,value) VALUES(?,?)",
+      name,
+      id,
     );
   }
   list() {
@@ -119,6 +135,7 @@ export class ChatModelConnections {
       }));
     return {
       defaultId: this.defaultId,
+      assistantId: this.assistantId,
       modelsEndpoint: "/api/agent/chat/models",
       apiFormats: ["responses", "chat_completions"],
       profiles: [
@@ -172,12 +189,9 @@ export class ChatModelConnections {
   }
   change(input: z.infer<typeof modelSettingsSchema>) {
     if (input.action === "list") return this.list();
-    if (input.action === "default") {
-      this.requireConfigured(input.id);
-      this.sql.exec(
-        "INSERT OR REPLACE INTO agent_model_preferences VALUES('default',?)",
-        input.id,
-      );
+    if (input.action === "default" || input.action === "assistant") {
+      if (input.id !== null) this.requireConfigured(input.id);
+      this.setPreference(input.action, input.id);
       return this.list();
     }
     if (input.action === "delete" || input.action === "update") {
@@ -257,10 +271,11 @@ export class ChatModelConnections {
           "UPDATE agent_model_connections SET api_key='' WHERE id IN (SELECT id FROM agent_model_versions WHERE root_id=?)",
           rootId,
         );
-        if (this.defaultId === input.id)
-          this.sql.exec(
-            "INSERT OR REPLACE INTO agent_model_preferences VALUES('default','unselected')",
-          );
+        // Deleting a selected connection must not silently send notes to another provider.
+        this.sql.exec(
+          "UPDATE agent_model_preferences SET value='unselected' WHERE name IN ('default','assistant') AND value=?",
+          input.id,
+        );
         return { ...this.list(), deleted: input.id };
       }
       const baseUrl = connectionUrl(input.baseUrl);
@@ -294,16 +309,16 @@ export class ChatModelConnections {
         "retired",
         updated,
       );
-      if (this.defaultId === input.id)
-        this.sql.exec(
-          "INSERT OR REPLACE INTO agent_model_preferences VALUES('default',?)",
-          updated,
-        );
+      this.sql.exec(
+        "UPDATE agent_model_preferences SET value=? WHERE name IN ('default','assistant') AND value=?",
+        updated,
+        input.id,
+      );
       return { ...this.list(), updated, replaced: input.id };
     }
     check(this.list().profiles.length < 65, "模型连接已达上限。", 409);
     const baseUrl = connectionUrl(input.baseUrl);
-    const useAsDefault = !this.status().configured;
+    const useAsDefault = !input.useForAssistant && !this.status().configured;
     const added = crypto.randomUUID();
     this.sql.exec(
       "INSERT INTO agent_model_connections VALUES(?,?,?,?,?,?)",
@@ -320,11 +335,8 @@ export class ChatModelConnections {
       added,
       "active",
     );
-    if (useAsDefault)
-      this.sql.exec(
-        "INSERT OR REPLACE INTO agent_model_preferences VALUES('default',?)",
-        added,
-      );
+    if (input.useForAssistant) this.setPreference("assistant", added);
+    else if (useAsDefault) this.setPreference("default", added);
     return { ...this.list(), added };
   }
 }

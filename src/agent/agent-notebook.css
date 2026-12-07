@@ -1,0 +1,132 @@
+/* A small paper stack carries the same angled sheets as the edge control. */
+.capture-still {
+  display: block;
+  flex-shrink: 0;
+  position: relative;
+  width: 126px;
+  height: 99px;
+  margin: 0 auto 20px;
+  isolation: isolate;
+}
+.capture-still::before {
+  content: "";
+  position: absolute;
+  inset: 28% -20% -20%;
+  z-index: -1;
+  background: radial-gradient(
+    ellipse 50% 42% at 50% 59%,
+    #aacda84f,
+    transparent 98%
+  );
+}
+.capture-page-back,
+.capture-page {
+  position: absolute;
+  top: 13px;
+  left: 31px;
+  width: 62px;
+  height: 74px;
+  border-radius: 9px 11px 11px 10px;
+}
+.capture-page-back {
+  transform: translate(7px, -4px) rotate(12deg);
+  background: linear-gradient(144deg, #d0e4cc, #8db39a 67%, #6a977e);
+  border: 1px solid #8fb399;
+  box-shadow:
+    inset 0 1px 2px #ffffffae,
+    0 3px 0 #649479,
+    1px 7px 11px #304d3924;
+}
+.capture-page {
+  padding: 23px 12px 9px;
+  transform: translate(-6px, 1px) rotate(-10deg);
+  border: 1px solid #d6dcd1;
+  border-radius: 9px 9px 15px 9px;
+  background: linear-gradient(140deg, #fff 42%, #f7f9f2 87%, #e8eee2);
+  box-shadow:
+    inset 0 -2px 2px #bec7b626,
+    0 2px 0 #e9eddf,
+    0 3px 0 #bdc7b8,
+    0 8px 11px #2a4e3226;
+}
+.capture-page::before {
+  position: absolute;
+  content: "";
+  width: 5px;
+  height: 14px;
+  top: -5px;
+  left: 15px;
+  background: linear-gradient(90deg, #425c4c, #86a88c 45%, #3a5b46);
+  border-radius: 4px;
+  box-shadow:
+    10px 0 #567962,
+    20px 0 #567962,
+    0 2px 2px #1c2d2633,
+    10px 2px 2px #1c2d2633,
+    20px 2px 2px #1c2d2633;
+}
+.capture-page i {
+  display: block;
+  position: relative;
+  height: 3px;
+  background: #dfe6d8;
+  width: 68%;
+  margin: 0 0 9px 11px;
+  border-radius: 4px;
+}
+.capture-page i:first-child {
+  background: #9abca1;
+}
+.capture-page i:last-child {
+  width: 42%;
+}
+.capture-page i::before {
+  content: "";
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border: 1px solid #b8c7b6;
+  border-radius: 50%;
+  top: -1.5px;
+  left: -11px;
+}
+.capture-page i:first-child::before {
+  background: #679476;
+  border-color: #679476;
+}
+.capture-pencil {
+  position: absolute;
+  left: 86px;
+  top: 17px;
+  display: block;
+  width: 11px;
+  height: 62px;
+  transform: rotate(35deg);
+  border-radius: 4px 4px 1px 1px;
+  background: linear-gradient(
+    90deg,
+    #254834,
+    #548568 42%,
+    #2e6349 68%,
+    #204231
+  );
+  filter: drop-shadow(2px 4px 2px #24372d3d);
+}
+.capture-pencil::before,
+.capture-pencil::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  width: 100%;
+}
+.capture-pencil::before {
+  top: 6px;
+  height: 5px;
+  background: linear-gradient(90deg, #b39762, #fbe4ae 42%, #b79350);
+}
+.capture-pencil::after {
+  bottom: -13px;
+  height: 14px;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  background: linear-gradient(to bottom, #e2c492, #f0d7ac 70%, #294735 71%);
+}

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   createWorkspace,
   createObject,
+  duplicateObjects,
   makeBlock,
 } from "../src/canvas/model.js";
 import * as arranged from "../src/canvas/arranged-model.js";
@@ -61,6 +62,205 @@ const pending = (state, boardId) =>
     .pages.find((p) => p.id === "page")
     .tasks.filter((t) => !t.block.done)
     .map((t) => t.key);
+
+test("跨便签子待办随父项移动，保留截止和备注，拒绝循环、跨项目及锁定目标", () => {
+  const { state, boardId, second } = fixture();
+  second.blocks[0].remark = { text: "留好原文", updatedAt: second.createdAt };
+  const move = (s, source, target, placement = "inside") =>
+    arranged.movePendingPageTask(s, boardId, "page", source, target, placement);
+  const tree = (s) =>
+    arranged.panePages(s, boardId).pages.find((p) => p.id === "page").tasks;
+  const parent = move(state, "early-a", "no-date-a");
+  const nested = move(parent, "late", "early-a");
+  assert.deepEqual(pending(nested, boardId), [
+    "no-date-a",
+    "early-a",
+    "late",
+    "no-date-b",
+    "early-b",
+  ]);
+  assert.equal(tree(nested).find((t) => t.key === "late").depth, 2);
+  assert.strictEqual(move(nested, "no-date-a", "late"), nested);
+  assert.strictEqual(move(nested, "late", "other-task"), nested);
+  assert.strictEqual(move(nested, "late", "done"), nested);
+  const locked = {
+    ...nested,
+    objects: nested.objects.map((o) =>
+      o.id === second.id ? { ...o, locked: true } : o,
+    ),
+  };
+  assert.strictEqual(move(locked, "late", "early-b"), locked);
+  const moved = move(nested, "no-date-a", "early-b", "after");
+  assert.deepEqual(pending(moved, boardId).slice(-3), [
+    "no-date-a",
+    "early-a",
+    "late",
+  ]);
+  const restored = {
+    ...moved,
+    objects: moved.objects.map(sharedObject).reverse(),
+  };
+  assert.deepEqual(pending(restored, boardId), pending(moved, boardId));
+  const child = tree(restored).find((t) => t.key === "early-a");
+  assert.equal(child.block.remark.text, "留好原文");
+  assert.equal(child.block.dueAt, second.blocks[0].dueAt);
+  const copy = duplicateObjects(nested, ["page"]);
+  const copied = arranged
+    .panePages(copy, boardId)
+    .pages.find((p) => p.id !== "page" && p.group);
+  const copyParent = copied.tasks.find(
+    (t) => t.block.runs[0].text === "no-date-a",
+  );
+  assert.equal(
+    copied.tasks.find((t) => t.block.runs[0].text === "early-a").parentKey,
+    copyParent.key,
+  );
+  const removed = arranged.deletePageTasks(nested, boardId, "page", [
+    "no-date-a",
+  ]);
+  assert.equal(tree(removed).find((t) => t.key === "early-a").depth, 0);
+  assert.equal(tree(removed).find((t) => t.key === "late").depth, 1);
+  const undone = {
+    ...nested,
+    objects: undoChanges(parent.objects, nested.objects, nested.objects),
+  };
+  assert.equal(tree(undone).find((t) => t.key === "late").depth, 0);
+});
+
+test("拖出子待办时整支移到插入线位置，保留备注和截止时间，一次撤销恢复原组", () => {
+  const { state, boardId, first, second } = fixture();
+  const move = (s, id, target, placement = "inside") =>
+    arranged.movePendingPageTask(s, boardId, "page", id, target, placement);
+  first.blocks[1].remark = { text: "保留资料", updatedAt: first.createdAt };
+  const branch = move(move(state, "late", "no-date-a"), "early-a", "late");
+  const nested = move(branch, "no-date-b", "no-date-a");
+  const lifted = move(nested, "late", "no-date-a", "lift-after");
+  assert.deepEqual(pending(lifted, boardId), [
+    "no-date-a",
+    "no-date-b",
+    "late",
+    "early-a",
+    "early-b",
+  ]);
+  const block = (s, id) =>
+    s.objects.flatMap((o) => o.blocks || []).find((b) => b.id === id);
+  assert.ok(!Object.hasOwn(block(lifted, "late"), "parentTaskId"));
+  assert.equal(block(lifted, "late").remark.text, "保留资料");
+  assert.equal(block(lifted, "late").dueAt, first.blocks[1].dueAt);
+  assert.equal(block(lifted, "early-a").parentTaskId, "late");
+  const reloaded = {
+    ...lifted,
+    objects: lifted.objects.map(sharedObject).reverse(),
+  };
+  assert.deepEqual(pending(reloaded, boardId), pending(lifted, boardId));
+  const undone = {
+    ...lifted,
+    objects: undoChanges(nested.objects, lifted.objects, lifted.objects),
+  };
+  assert.deepEqual(pending(undone, boardId), pending(nested, boardId));
+  assert.equal(block(undone, "late").parentTaskId, "no-date-a");
+  assert.deepEqual(
+    pending(move(nested, "late", "no-date-a", "lift-before"), boardId),
+    ["late", "early-a", "no-date-a", "no-date-b", "early-b"],
+  );
+  for (const invalid of ["early-a", "no-date-b", "done", "other-task"])
+    assert.strictEqual(move(nested, "late", invalid, "lift-after"), nested);
+  assert.strictEqual(move(lifted, "late", "early-b", "lift-after"), lifted);
+  const locked = {
+    ...nested,
+    objects: nested.objects.map((o) =>
+      o.id === second.id ? { ...o, locked: true } : o,
+    ),
+  };
+  assert.strictEqual(move(locked, "late", "no-date-a", "lift-after"), locked);
+});
+
+test("跨组插入只需一次提交，保留下级、截止时间和目标位置并拒绝过期组或循环", () => {
+  const { state, boardId, first, second } = fixture();
+  first.blocks[1].parentTaskId = "no-date-a";
+  second.blocks[0].parentTaskId = "late";
+  second.blocks[2].parentTaskId = "no-date-b";
+  const move = (s, id, target, placement, parent) =>
+    arranged.movePendingPageTask(
+      s,
+      boardId,
+      "page",
+      id,
+      target,
+      placement,
+      parent,
+    );
+  const block = (s, id) =>
+    s.objects.flatMap((o) => o.blocks || []).find((b) => b.id === id);
+  const before = move(state, "late", "early-b", "before", "no-date-b");
+  assert.deepEqual(pending(before, boardId), [
+    "no-date-a",
+    "no-date-b",
+    "late",
+    "early-a",
+    "early-b",
+  ]);
+  assert.equal(block(before, "late").parentTaskId, "no-date-b");
+  assert.equal(block(before, "late").dueAt, first.blocks[1].dueAt);
+  assert.equal(block(before, "early-a").parentTaskId, "late");
+  const appended = move(state, "late", "no-date-b", "inside");
+  assert.deepEqual(pending(appended, boardId), [
+    "no-date-a",
+    "no-date-b",
+    "early-b",
+    "late",
+    "early-a",
+  ]);
+  assert.deepEqual(
+    pending(move(state, "late", "early-b", "after", "no-date-b"), boardId),
+    pending(appended, boardId),
+  );
+  const undone = {
+    ...before,
+    objects: undoChanges(state.objects, before.objects, before.objects),
+  };
+  assert.equal(block(undone, "late").parentTaskId, "no-date-a");
+  assert.deepEqual(pending(undone, boardId), pending(state, boardId));
+  assert.strictEqual(
+    move(state, "late", "early-b", "before", "no-date-a"),
+    state,
+  );
+  assert.strictEqual(move(state, "late", "early-a", "before", "late"), state);
+  assert.strictEqual(move(state, "late", "early-b", "before"), state);
+  assert.strictEqual(
+    move(state, "no-date-a", "early-b", "before", "no-date-b"),
+    state,
+  );
+});
+
+test("已完成的子待办可在完成栏直接换父项或独立，不改变勾选状态", () => {
+  const { state, boardId, first, second } = fixture();
+  first.blocks[2].parentTaskId = "late";
+  first.blocks[1].done = true;
+  second.blocks[0].done = true;
+  const move = (s, id, parent) =>
+    arranged.moveCompletedChild(s, boardId, "page", id, parent);
+  const done = (s) => s.objects.find((o) => o.id === first.id).blocks[2];
+  const moved = move(state, "done", "early-a");
+  assert.equal(done(moved).parentTaskId, "early-a");
+  assert.equal(done(moved).completedAt, done(state).completedAt);
+  assert.strictEqual(move(moved, "done", "no-date-b"), moved);
+  assert.strictEqual(move(moved, "done", "done"), moved);
+  assert.strictEqual(move(moved, "early-a", "done"), moved);
+  const detached = move(moved, "done", null);
+  assert.equal(done(detached).parentTaskId, undefined);
+  assert.equal(done(detached).done, true);
+});
+
+test("远端合并形成循环或引用缺失时，每个事项仍可见且只出现一次", () => {
+  const { state, boardId, first, second } = fixture();
+  first.blocks[0].parentTaskId = "early-a";
+  second.blocks[0].parentTaskId = "no-date-a";
+  first.blocks[1].parentTaskId = "missing";
+  const ids = pending(state, boardId);
+  assert.equal(ids.length, 5);
+  assert.equal(new Set(ids).size, 5);
+});
 
 test("DDL 排序跨便签按时间升序，无日期置底，同时间与无日期保留相对顺序", () => {
   assert.equal(typeof arranged.sortPendingPageTasks, "function");

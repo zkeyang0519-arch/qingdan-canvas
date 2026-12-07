@@ -204,6 +204,194 @@ async function fill(host, value) {
 }
 const openRename = (host) => click(button(host, "修改项目名称：原项目"));
 
+test("连接检查只发送项目标识，验证失败保留原话且不会自动重试", async (t) => {
+  localStorage.clear();
+  sessionStorage.clear();
+  const requests = apiFixture(t, undefined, (path) => {
+    if (path === "/api/agent/chat/arranged-capture")
+      return response({ error: "模型服务拒绝了访问凭据。" }, 502);
+    if (path === "/api/agent/chat/arranged-connection")
+      return response({ status: 401, host: "models.example.com", model: "example", editable: true });
+  });
+  const { host } = await mount(t);
+  await click(host.querySelector(".room-card"));
+  await click(button(host, "排列"));
+  await click(button(host, "Agent"));
+  const input = host.querySelector(".capture-composer textarea");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set.call(input, "核对设计草稿");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await submit(host);
+  await click(button(host, "检查连接"));
+  assert.match(host.querySelector(".capture-error").textContent, /HTTP 401/);
+  assert.match(host.querySelector(".capture-log").textContent, /核对设计草稿/);
+  const check = requests.find(r => r.url.endsWith("/arranged-connection"));
+  assert.deepEqual(JSON.parse(check.body), {canvasId: original.id, sectionId: "ungrouped"});
+  assert.equal(requests.filter(r => r.url.endsWith("/arranged-capture")).length, 1);
+  assert.equal(host.querySelectorAll(".pending-panel .todo-row").length, 0);
+});
+
+test("排列助手关闭后可继续引导，过时回复不会写入，标题、备注和截止字段一起加入未完成", async (t) => {
+  localStorage.clear();
+  sessionStorage.clear();
+  const calls = [];
+  apiFixture(t, undefined, (path, options) => {
+    if (path === "/api/agent/chat/arranged-capture") {
+      return new Promise((resolve) =>
+        calls.push({ input: JSON.parse(options.body), resolve }),
+      );
+    }
+  });
+  const { host } = await mount(t);
+  await click(host.querySelector(".room-card"));
+  await click(button(host, "排列"));
+  const handle = host.querySelector(".workspace-agent-handle");
+  await act(async () => {
+    handle.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  });
+  async function write(text) {
+    const input = host.querySelector(".capture-composer textarea");
+    assert.ok(input && !input.disabled);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        window.HTMLTextAreaElement.prototype,
+        "value",
+      ).set.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await submit(host);
+  }
+  await write("周五前把两版封面给小林，都是 PNG，不要水印。");
+  await click(button(host, "收起助手"));
+  assert.equal(handle.dataset.busy, "true");
+  await click(handle);
+  await write("改到周四18点，其他要求照旧。");
+  assert.equal(calls.length, 2);
+  assert.deepEqual(
+    calls[1].input.entries.map((e) => e.text),
+    [
+      "周五前把两版封面给小林，都是 PNG，不要水印。",
+      "改到周四18点，其他要求照旧。",
+    ],
+  );
+  await click(button(host, "收起助手"));
+  assert.equal(host.querySelectorAll(".pending-panel .todo-row").length, 0);
+  const revealed = [];
+  t.mock.method(window.HTMLElement.prototype, "scrollIntoView", function () {
+    if (this.matches(".pending-panel .todo-row")) revealed.push(this);
+  });
+  async function reply(index, title, dueLocal) {
+    await act(async () =>
+      calls[index].resolve(
+        response({
+          text: "已整理",
+          tasks: [{ title, dueLocal, detail: "两版均为 PNG，禁止水印。" }],
+        }),
+      ),
+    );
+  }
+  await reply(1, "给小林两版封面", "2026-12-10T18:00");
+  await reply(0, "过时的周五版本", "2026-12-11");
+  assert.equal(handle.dataset.busy, undefined);
+  const rows = host.querySelectorAll(".pending-panel .todo-row");
+  assert.equal(rows.length, 1);
+  assert.equal(revealed.length, 1);
+  assert.equal(revealed[0], rows[0]);
+  assert.equal(host.querySelector(".workspace-agent-panel"), null);
+  assert.ok(rows[0].classList.contains("located"));
+  assert.match(rows[0].textContent, /给小林两版封面/);
+  assert.ok(rows[0].querySelector('[aria-label^="修改截止时间"]'));
+  assert.doesNotMatch(host.textContent, /过时的周五版本/);
+  await click(button(rows[0], "查看备注：给小林两版封面"));
+  assert.match(document.body.textContent, /两版均为 PNG，禁止水印/);
+  await click(button(document, "关闭备注"));
+  await click(handle);
+  assert.match(host.querySelector(".capture-log").textContent, /其他要求照旧/);
+  const receipt = button(host, "定位待办：给小林两版封面");
+  assert.match(receipt.textContent, /18:00/);
+  await click(receipt);
+  assert.equal(host.querySelector(".workspace-agent-panel"), null);
+  assert.ok(host.querySelector(".pending-panel .todo-row.located"));
+  await click(handle);
+  await click(host.querySelector(".capture-day"));
+  assert.ok(host.querySelector(".capture-calendar .rdp-month_grid"));
+  await click(button(host, "回到今天"));
+  assert.match(host.querySelector(".capture-log").textContent, /给小林两版封面/);
+  await write("今天剪得很顺。");
+  await act(async () =>
+    calls[2].resolve(response({ text: "记下了。", tasks: [] })),
+  );
+  assert.equal(host.querySelectorAll(".pending-panel .todo-row").length, 1);
+  await write("整理素材，再给小林发链接。");
+  const composer = host.querySelector(".capture-composer textarea");
+  composer.focus();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      window.HTMLTextAreaElement.prototype,
+      "value",
+    ).set.call(composer, "下一条还在写");
+    composer.dispatchEvent(new Event("input", { bubbles: true }));
+    calls[3].resolve(response({
+      text: "已整理",
+      tasks: [
+        { title: "整理素材", detail: "", dueLocal: null },
+        { title: "给小林发链接", detail: "", dueLocal: null },
+      ],
+    }));
+  });
+  const added = host.querySelectorAll(".pending-panel .todo-row.located");
+  assert.equal(added.length, 2);
+  assert.match(added[0].textContent, /整理素材/);
+  assert.match(added[1].textContent, /给小林发链接/);
+  assert.equal(revealed.at(-1), added[1]);
+  assert.equal(document.activeElement, composer);
+  assert.equal(composer.value, "下一条还在写");
+});
+
+test("原回执可以补上这周的截止时间，保留已有时间和手动清空的时间", async (t) => {
+  localStorage.clear();
+  sessionStorage.clear();
+  const requests = apiFixture(t);
+  const { host } = await mount(t);
+  await click(host.querySelector(".room-card"));
+  const titles = ["排版", "发链接", "归档"];
+  const now = new Date();
+  const dayKey = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+    .map(value => String(value).padStart(2, "0")).join("-");
+  const end = new Date(now);
+  const weekday = now.getDay() || 7;
+  end.setDate(now.getDate() + (weekday <= 5 ? 5 : 7) - weekday);
+  end.setHours(23, 59, 0, 0);
+  const notes = titles.map(title => ({
+    ...createObject(original.id, "note"), noteKind: "checklist", blocks: [makeBlock(title)],
+  }));
+  notes[1].blocks[0].dueAt = null;
+  notes[2].blocks[0].dueAt = "2027-02-03T10:00:00.000Z";
+  localStorage.setItem(
+    "qingdan.capture.day:" + JSON.stringify([user.id, original.id, "ungrouped", dayKey]),
+    JSON.stringify([
+      { id: "old:1", role: "user", text: "这周要排版、发链接、归档", at: now.toISOString() },
+      { id: "old:reply", role: "assistant", text: "已加入", noteIds: notes.map(n => n.id), at: now.toISOString() },
+    ]),
+  );
+  await act(async () => sockets.at(-1).onmessage({ data: JSON.stringify({
+    type: "snapshot", rows: notes.map(data => ({ id: data.id, revision: 1, deleted: false, data })),
+  }) }));
+  await click(button(host, "排列"));
+  await click(button(host, "Agent"));
+  assert.equal(host.querySelectorAll(".capture-restore-time").length, 1);
+  await click(button(host, "补上截止时间：排版"));
+  assert.equal(host.querySelectorAll(".capture-restore-time").length, 0);
+  assert.equal(host.querySelectorAll(".pending-panel .todo-row").length, 3);
+  const deadline = note => host.querySelector('[data-task-id="' + note.blocks[0].id + '"] .todo-due-time')?.dateTime;
+  assert.equal(deadline(notes[0]), end.toISOString());
+  assert.equal(deadline(notes[1]), undefined);
+  assert.equal(deadline(notes[2]), "2027-02-03T10:00:00.000Z");
+  assert.equal(requests.some(r => r.url.includes("/arranged-capture")), false);
+});
+
 async function sharedTodoWorkspace(t, { bound = false } = {}) {
   localStorage.clear();
   sessionStorage.clear();
@@ -303,6 +491,10 @@ async function sharedTodoWorkspace(t, { bound = false } = {}) {
   );
   const openAgent = async () => {
     await click(button(host, "Agent"));
+    const fullChat = [...host.querySelectorAll("button")].find(
+      (b) => b.textContent.trim() === "完整对话",
+    );
+    if (fullChat) await click(fullChat);
     const closeBinding = document.querySelector(
       '[aria-label="关闭绑定 agent"]',
     );
@@ -388,7 +580,7 @@ for (const bound of [false, true]) {
   });
 }
 
-test("保留 Agent 文字入口，移除验证按钮，运维入口位于帮助与邀请之间", async (t) => {
+test("Agent 由贴边入口打开，顶部视图只切换画布和排列", async (t) => {
   apiFixture(t);
   globalThis.projectRenameDraftRead = () => ({
     view: { dynamicIsland: { enabled: true, pinned: true } },
@@ -404,8 +596,9 @@ test("保留 Agent 文字入口，移除验证按钮，运维入口位于帮助�
       [...host.querySelectorAll(".view-mode-switch button")].map((item) =>
         item.textContent.trim(),
       ),
-      ["画布", "排列", "Agent"],
+      ["画布", "排列"],
     );
+    assert.ok(host.querySelector(".workspace-agent-handle"));
     assert.equal(host.querySelector(".dynamic-island-mode-button"), null);
     assert.equal(host.querySelector(".dynamic-island"), null);
     assert.ok(host.querySelector('button[aria-label="轻岛"]'));
@@ -442,8 +635,8 @@ for (const features of [undefined, { agent: false }])
     );
     assert.equal(host.querySelector(".agent-workspace"), null);
     assert.equal(host.querySelector(".agent-workspace textarea"), null);
-    await click(button(host, "返回画布"));
-    assert.equal(button(host, "画布").getAttribute("aria-pressed"), "true");
+    await click(button(host, "返回排列"));
+    assert.equal(button(host, "排列").getAttribute("aria-pressed"), "true");
     await click(button(host, "Agent"));
     assert.match(host.textContent, /Agent 正在开发中/);
     assert.equal(
@@ -512,14 +705,14 @@ test("同账号重新校验后停用 Agent 会立即卸载操作区", async (t) 
   assert.match(host.textContent, /Agent 正在开发中/);
 });
 
-test("Agent 模块可进入和返回，关闭运维后恢复 Agent 工作区", async (t) => {
+test("画布助手浮层保留原对话，排列模式从同一入口整理待办", async (t) => {
   apiFixture(t);
   const { host } = await mount(t);
   await click(host.querySelector(".room-card"));
   await click(button(host, "Agent"));
   const agent = host.querySelector(".agent-workspace");
   assert.ok(agent);
-  assert.equal(button(host, "Agent").getAttribute("aria-pressed"), "true");
+  assert.equal(button(host, "Agent").getAttribute("aria-expanded"), "true");
   assert.equal(host.querySelector('[aria-label="画布工具"]'), null);
   assert.equal(host.querySelector('[aria-label="Agent 验证"]'), null);
   assert.equal(host.querySelector(".topbar .lucide-bot"), null);
@@ -528,11 +721,13 @@ test("Agent 模块可进入和返回，关闭运维后恢复 Agent 工作区", a
   await click(button(host, "关闭运维资产"));
   assert.equal(host.querySelector(".operations-overlay"), null);
   assert.equal(host.querySelector(".agent-workspace"), agent);
-  assert.equal(button(host, "Agent").getAttribute("aria-pressed"), "true");
+  assert.equal(button(host, "Agent").getAttribute("aria-expanded"), "true");
   await click(button(host, "排列"));
   assert.equal(host.querySelector(".agent-workspace"), null);
   assert.equal(button(host, "排列").getAttribute("aria-pressed"), "true");
   await click(button(host, "Agent"));
+  assert.ok(host.querySelector('[aria-label="今天的事或问题"]'));
+  await click(button(host, "完整对话"));
   assert.ok(host.querySelector(".agent-workspace"));
   await click(button(host, "画布"));
   assert.equal(host.querySelector(".agent-workspace"), null);
@@ -583,7 +778,7 @@ test("从画布或排列进入运维时隐藏收纳入口，关闭后恢复同�
   assert.equal(button(host, "排列").getAttribute("aria-pressed"), "true");
 });
 
-test("灵感板、清单、便签显示创建时间，排列每行显示条目创建时间而非DDL", async (t) => {
+test("排列分开展示创建时间与截止时间，保留灵感板、清单和便签创建时间", async (t) => {
   apiFixture(t);
   const { host } = await mount(t);
   await click(host.querySelector(".room-card"));
@@ -631,6 +826,9 @@ test("灵感板、清单、便签显示创建时间，排列每行显示条目�
     `[data-task-id="${checklist.blocks[0].id}"] .todo-created-meta time`,
   );
   assert.equal(time?.getAttribute("datetime"), "2026-10-02T03:04:00.000Z");
+  const due = host.querySelector(".pending-panel .todo-due-time");
+  assert.equal(due?.getAttribute("datetime"), "2027-01-01T12:00:00.000Z");
+  assert.match(due.textContent, /截止/);
   assert.ok(
     [...host.querySelectorAll(".checklist-created-at")].some(
       (el) => el.getAttribute("datetime") === createdAt,

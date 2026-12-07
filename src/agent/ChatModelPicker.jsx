@@ -4,7 +4,133 @@ import { Button } from "./ui/button.jsx";
 import { Input } from "./ui/input.jsx";
 import { Badge } from "./ui/badge.jsx";
 import WorkspaceDrawer from "./WorkspaceDrawer.jsx";
+import { checkAssistantConnection } from "./assistant-connection.js";
 import "./chat-model-picker.css";
+
+function AssistantModelSetting({
+  catalog,
+  target,
+  call,
+  locked,
+  onSave,
+  onAdd,
+}) {
+  const fieldId = useId();
+  const saved = catalog.assistantId ?? "";
+  const [choice, setChoice] = useState(saved);
+  const [report, setReport] = useState(null);
+  const checking = useRef(null);
+  useEffect(() => () => checking.current?.abort(), []);
+  const missing =
+    choice && !catalog.profiles.some((p) => p.id === choice && p.configured);
+  const changed = choice !== saved;
+
+  async function inspect() {
+    if (checking.current) return;
+    const controller = new AbortController();
+    checking.current = controller;
+    setReport({ pending: true });
+    try {
+      const result = await checkAssistantConnection(call, target, {
+        signal: controller.signal,
+      });
+      if (!controller.signal.aborted) setReport(result);
+    } catch (error) {
+      if (!controller.signal.aborted)
+        setReport({ ok: false, message: error.message });
+    } finally {
+      checking.current = null;
+    }
+  }
+
+  return (
+    <div
+      className="qd-model-setting-row qd-assistant-model"
+      role="group"
+      aria-label="排列助手 BYOK"
+    >
+      <label className="qd-model-field-label" htmlFor={fieldId}>
+        <strong>排列助手模型</strong>
+        <small>用于所有画布的随记和待办整理</small>
+      </label>
+      <div className="qd-assistant-options">
+        <div className="qd-model-field-control">
+          <select
+            id={fieldId}
+            aria-label="排列助手模型"
+            value={choice}
+            disabled={locked || report?.pending}
+            onChange={(event) => {
+              setChoice(event.target.value);
+              setReport(null);
+            }}
+          >
+            {missing && (
+              <option value={choice} disabled>
+                请重新选择助手模型
+              </option>
+            )}
+            <option value="">跟随项目对话</option>
+            {catalog.profiles
+              .filter((p) => p.configured)
+              .map((profile) => (
+                <option key={profile.id} value={profile.id}>
+                  {profile.model} · {profile.service}
+                </option>
+              ))}
+          </select>
+          <div className="qd-model-row-action">
+            {changed ? (
+              <Button
+                type="button"
+                className="primary"
+                aria-label="保存排列助手模型"
+                disabled={locked || !!missing}
+                onClick={() => onSave(choice || null)}
+              >
+                保存
+              </Button>
+            ) : (
+              <span className="qd-model-saved">
+                {!missing && <Check size={13} aria-hidden="true" />}
+                {missing ? "待配置" : saved ? "已保存" : "跟随项目"}
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="qd-assistant-actions">
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            onClick={onAdd}
+            disabled={locked || report?.pending}
+          >
+            <Plus size={14} aria-hidden="true" />
+            新建助手连接
+          </button>
+          {target?.canvasId && target.sectionId && (
+            <button
+              type="button"
+              aria-label="检查助手连接"
+              title={
+                changed
+                  ? "先保存选择，再检查连接"
+                  : "只查询模型列表，不发送随记"
+              }
+              onClick={inspect}
+              disabled={locked || changed || !!missing || report?.pending}
+            >
+              {report?.pending ? "检查中…" : "检查连接"}
+            </button>
+          )}
+        </div>
+        {report?.message && (
+          <p role={report.ok ? "status" : "alert"}>{report.message}</p>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export function ModelErrorDetails({ diagnostic, previousError }) {
   if (!diagnostic && !previousError) return null;
@@ -27,6 +153,7 @@ export function ModelErrorDetails({ diagnostic, previousError }) {
 
 export default function ChatModelPicker({
   catalog,
+  assistantTarget,
   selected,
   failedId,
   busy,
@@ -40,7 +167,9 @@ export default function ChatModelPicker({
   const choices = catalog.profiles.filter(
     (profile) => profile.configured && profile.id !== failedId,
   );
-  const [adding, setAdding] = useState(!!failedId && !choices.length);
+  const [adding, setAdding] = useState(
+    failedId && !choices.length ? "chat" : null,
+  );
   const [editing, setEditing] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [editUrl, setEditUrl] = useState("");
@@ -71,7 +200,16 @@ export default function ChatModelPicker({
   const current = catalog.profiles.find((profile) => profile.id === selected);
   const proposed = catalog.profiles.find((profile) => profile.id === pending);
   const deepseek = preset === "deepseek";
-  const formOpen = adding || !!editing;
+  const formOpen = !!adding || !!editing;
+  const creatingAssistant = adding === "assistant";
+  function startAdding(mode) {
+    setPreset("custom");
+    setEditing(null);
+    setDeleting(null);
+    setAdding(mode);
+    setError("");
+    setNotice("");
+  }
   let destinationChanged = false;
   if (editing) {
     try {
@@ -118,8 +256,8 @@ export default function ChatModelPicker({
       if (!active.current) return;
       onCatalog(next);
       if (next.added) {
-        setPending(next.added);
-        setAdding(false);
+        if (!body.useForAssistant) setPending(next.added);
+        setAdding(null);
       }
       if (next.updated) {
         if (pending === next.replaced || failedId === next.replaced)
@@ -130,15 +268,22 @@ export default function ChatModelPicker({
         if (pending === next.deleted) setPending("");
         setDeleting(null);
       }
-      setNotice(
-        next.added
-          ? "连接已保存，点击「应用」即可用于当前对话。"
-          : next.updated
-            ? "连接已更新，之后的消息将使用新设置。"
-            : next.deleted
-              ? "连接已删除，使用此连接的聊天需重新选择模型。"
-              : "新对话默认模型已更新。",
-      );
+      if (body.useForAssistant || body.action === "assistant") {
+        setNotice(
+          next.assistantId
+            ? "排列助手模型已保存。"
+            : "排列助手将跟随各项目的对话模型。",
+        );
+      } else
+        setNotice(
+          next.added
+            ? "连接已保存，点击「应用」即可用于当前对话。"
+            : next.updated
+              ? "连接已更新，之后的消息将使用新设置。"
+              : next.deleted
+                ? "连接已删除，使用此连接的聊天需重新选择模型。"
+                : "新对话默认模型已更新。",
+        );
     } catch (err) {
       if (active.current) setError(err.message);
     } finally {
@@ -309,6 +454,21 @@ export default function ChatModelPicker({
             </div>
           </div>
         </div>
+        {!failedId && Object.hasOwn(catalog, "assistantId") && (
+          <AssistantModelSetting
+            key={JSON.stringify([
+              catalog.assistantId,
+              assistantTarget?.canvasId,
+              assistantTarget?.sectionId,
+            ])}
+            catalog={catalog}
+            target={assistantTarget}
+            locked={locked || formOpen}
+            call={call}
+            onSave={(id) => change({ action: "assistant", id })}
+            onAdd={() => startAdding("assistant")}
+          />
+        )}
         {!catalog.profiles.some((profile) => profile.configured) && (
           <p className="qd-model-empty">
             还没有可用的模型连接，请先新建一个连接。
@@ -339,13 +499,7 @@ export default function ChatModelPicker({
             className="qd-model-add"
             disabled={locked || formOpen}
             aria-haspopup="dialog"
-            onClick={() => {
-              setPreset("custom");
-              setEditing(null);
-              setAdding(true);
-              setError("");
-              setNotice("");
-            }}
+            onClick={() => startAdding("chat")}
           >
             <Plus size={14} aria-hidden="true" />
             新建模型连接
@@ -364,6 +518,7 @@ export default function ChatModelPicker({
                     {profile.model}
                     {profile.id === selected && " · 当前使用"}
                     {profile.id === catalog.defaultId && " · 新对话默认"}
+                    {profile.id === catalog.assistantId && " · 排列助手"}
                   </small>
                   {profile.baseUrl && (
                     <small className="qd-connection-address">
@@ -386,7 +541,7 @@ export default function ChatModelPicker({
                       aria-label={`编辑 ${profile.service} ${profile.model}`}
                       onClick={() => {
                         setEditing(profile);
-                        setAdding(false);
+                        setAdding(null);
                         setEditUrl(profile.baseUrl || "");
                         setKeyEntered(false);
                         setReuseKey(false);
@@ -427,6 +582,9 @@ export default function ChatModelPicker({
                       {profile.id === catalog.defaultId
                         ? "，新对话默认模型也需要重新设置"
                         : ""}
+                      {profile.id === catalog.assistantId
+                        ? "，排列助手也需要重新选择连接"
+                        : ""}
                       。
                     </p>
                     <div>
@@ -460,13 +618,15 @@ export default function ChatModelPicker({
             title={
               editing
                 ? "编辑模型连接"
-                : deepseek
-                  ? "添加 DeepSeek 官方连接"
-                  : "新建模型连接"
+                : creatingAssistant
+                  ? "新建助手连接 · BYOK"
+                  : deepseek
+                    ? "添加 DeepSeek 官方连接"
+                    : "新建模型连接"
             }
             onClose={() => {
               if (!saving) {
-                setAdding(false);
+                setAdding(null);
                 setEditing(null);
                 setError("");
               }
@@ -491,10 +651,19 @@ export default function ChatModelPicker({
                           values.apiFormat || editing.apiFormat || "responses",
                         reuseApiKey: reuseKey,
                       }
-                    : { action: "add", ...values },
+                    : {
+                        action: "add",
+                        ...values,
+                        ...(creatingAssistant && { useForAssistant: true }),
+                      },
                 );
               }}
             >
+              {creatingAssistant && (
+                <p className="qd-model-preset-note">
+                  保存后，右侧排列助手会使用这条连接。
+                </p>
+              )}
               {!editing && (
                 <label>
                   连接模板
@@ -639,14 +808,20 @@ export default function ChatModelPicker({
                   }
                   type="submit"
                 >
-                  {saving ? "正在保存…" : editing ? "保存修改" : "保存模型连接"}
+                  {saving
+                    ? "正在保存…"
+                    : editing
+                      ? "保存修改"
+                      : creatingAssistant
+                        ? "保存并用于助手"
+                        : "保存模型连接"}
                 </Button>
                 <Button
                   variant="ghost"
                   type="button"
                   disabled={saving}
                   onClick={() => {
-                    setAdding(false);
+                    setAdding(null);
                     setEditing(null);
                     setError("");
                   }}

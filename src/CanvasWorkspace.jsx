@@ -3,6 +3,7 @@ import React, {
   lazy,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -37,13 +38,14 @@ import {
   Server,
 } from "lucide-react";
 import DesktopLaunchButton from "./desktop/DesktopLaunchButton.jsx";
-import AgentComingSoon from "./agent/AgentComingSoon.jsx";
+import WorkspaceAgentDock from "./agent/WorkspaceAgentDock.jsx";
 import Canvas from "./canvas/Canvas.jsx";
 import ArrangedWorkspace from "./canvas/ArrangedWorkspace.jsx";
 import {
   setSurface,
   createChecklistPage,
-  appendPageObjects,
+  addArrangedTodos,
+  panePages,
   deletePageTasks,
 } from "./canvas/arranged-model.js";
 import ContextMenu from "./canvas/ContextMenu.jsx";
@@ -66,8 +68,6 @@ import {
 } from "./canvas/Panels.jsx";
 import {
   createInspirationBoard,
-  createObject,
-  makeBlock,
   patchObjects,
   deleteObjects,
   takeOutObject,
@@ -138,6 +138,7 @@ export default function CanvasWorkspace({
   const [observedBatch, setObservedBatch, observedBatchStorage] =
     useObservedBatchTarget(user.id, room.id);
   const [agentStartAtBatch, setAgentStartAtBatch] = useState(false);
+  const [agentPanel, setAgentPanel] = useState(null);
   const [selection, setSelection] = useState([]),
     [editing, setEditing] = useState(null);
   const [context, setContext] = useState(null),
@@ -194,8 +195,22 @@ export default function CanvasWorkspace({
     workspace.end();
   }, [workspace.end]);
   const view = state ? getView(state, room.id) : {};
-  const arranged = view.surface === "arranged";
-  const agentMode = view.surface === "agent";
+  const legacyAgent = view.surface === "agent";
+  const arranged = view.surface === "arranged" || legacyAgent;
+  const visibleAgent = legacyAgent ? "workspace" : agentPanel;
+  const agentMode = visibleAgent === "workspace" || visibleAgent === "settings";
+  const dockPages = useMemo(() => {
+    if (!agentEnabled || !visibleAgent || !state) return null;
+    return arranged ? panePages(state, room.id) : { pages: todoPages(state, room.id) };
+  }, [agentEnabled, visibleAgent, state, arranged, room.id]);
+  const closeAgent = useCallback(() => {
+    setAgentPanel(null);
+    if (legacyAgent)
+      update((s) => setSurface(s, room.id, "arranged"), {
+        record: false,
+        navigation: true,
+      });
+  }, [legacyAgent, update, room.id]);
   const switchSurface = (surface, { showBatch = false } = {}) => {
     if (composing.current) {
       pendingMode.current = { surface, showBatch };
@@ -211,6 +226,11 @@ export default function CanvasWorkspace({
       setMenuDialog(null);
       setOperationsOpen(false);
       setAgentStartAtBatch(surface === "agent" && showBatch);
+      if (surface === "agent") {
+        setAgentPanel("workspace");
+        return;
+      }
+      setAgentPanel(null);
       update((s) => setSurface(s, room.id, surface), {
         record: false,
         navigation: true,
@@ -234,18 +254,7 @@ export default function CanvasWorkspace({
       : null;
   };
   const addAgentTodo = (pageId, text) => {
-    if (readOnly || !text.trim()) return false;
-    const note = {
-      ...createObject(room.id, "note"),
-      noteKind: "checklist",
-      blocks: [makeBlock(text.replace(/\r\n?/g, "\n"))],
-    };
-    update((current) => appendPageObjects(current, room.id, pageId, [note]));
-    return (
-      workspace.current.current?.objects.some(
-        (object) => object.id === note.id,
-      ) || false
-    );
+    return addArrangedTodos(workspace, room.id, pageId, [{ title: text }]);
   };
   const deleteAgentTodo = (pageId, { noteId, taskId }) => {
     if (readOnly) return false;
@@ -402,6 +411,7 @@ export default function CanvasWorkspace({
   const locate = (id) => {
     const object = workspace.current.current.objects.find((o) => o.id === id);
     if (!object) return;
+    closeAgent();
     markLocated(id);
     setPanel(null);
     const parents = ancestors(workspace.current.current.objects, id);
@@ -430,7 +440,6 @@ export default function CanvasWorkspace({
     };
     onView({
       ...view,
-      ...(agentMode ? { surface: "canvas" } : {}),
       x: size.width / 2 - (object.x + object.width / 2) * view.scale,
       y: size.height / 2 - (object.y + object.height / 2) * view.scale,
     });
@@ -782,7 +791,7 @@ export default function CanvasWorkspace({
         onToast={showToast}
       >
         <div
-          className={`app-shell cloud-canvas${agentMode ? " agent-mode" : arranged ? " arranged-mode" : " canvas-mode"}`}
+          className={`app-shell cloud-canvas${arranged ? " arranged-mode" : " canvas-mode"}`}
           onCompositionStartCapture={() => {
             composing.current = true;
           }}
@@ -855,7 +864,7 @@ export default function CanvasWorkspace({
               aria-label="工作区视图"
             >
               <button
-                aria-pressed={!arranged && !agentMode}
+                aria-pressed={!arranged}
                 onClick={() => switchSurface("canvas")}
               >
                 <Frame size={14} />
@@ -867,12 +876,6 @@ export default function CanvasWorkspace({
               >
                 <Columns2 size={14} />
                 排列
-              </button>
-              <button
-                aria-pressed={agentMode}
-                onClick={() => switchSurface("agent")}
-              >
-                Agent
               </button>
             </div>
             <div className="nav-end">
@@ -1002,9 +1005,33 @@ export default function CanvasWorkspace({
               readOnly={readOnly}
             />
           )}
-          {agentMode && !agentEnabled ? (
-            <AgentComingSoon onBack={() => switchSurface("canvas")} />
-          ) : agentMode ? (
+          <WorkspaceAgentDock
+            key={JSON.stringify([user.id, room.id])}
+            open={agentMode ? "workspace" : visibleAgent}
+            onOpen={(mode) => {
+              if (legacyAgent && mode === "capture")
+                update((s) => setSurface(s, room.id, "arranged"), {
+                  record: false,
+                  navigation: true,
+                });
+              setAgentPanel(mode);
+              if (!agentMode) setAgentStartAtBatch(false);
+            }}
+            onClose={closeAgent}
+            onLocate={locate}
+            onTodosAdded={(pageId, noteIds) =>
+              canvas.current?.revealAddedTodos?.(pageId, noteIds)
+            }
+            preferCapture={arranged}
+            enabled={agentEnabled}
+            account={user.id}
+            canvas={room.id}
+            page={dockPages?.page}
+            workspace={workspace}
+            blocked={
+              operationsOpen || !!panel || !!menuDialog || !!imagePreview
+            }
+          >
             <Suspense
               fallback={
                 <div className="agent-loading" role="status">
@@ -1017,7 +1044,9 @@ export default function CanvasWorkspace({
                 webAgent={webAgent}
                 roomId={room.id}
                 userId={user.id}
-                pages={todoPages(state, room.id)}
+                pages={dockPages?.pages ?? []}
+                initialPageId={dockPages?.page?.id}
+                startInSettings={visibleAgent === "settings"}
                 initialBatchTarget={observedBatch}
                 startAtBatch={agentStartAtBatch}
                 onBatchTargetChange={setObservedBatch}
@@ -1028,7 +1057,8 @@ export default function CanvasWorkspace({
                 onSetTodoDone={readOnly ? undefined : setAgentTodoDone}
               />
             </Suspense>
-          ) : arranged ? (
+          </WorkspaceAgentDock>
+          {arranged ? (
             <ArrangedWorkspace
               onHistory={runHistory}
               workspace={workspace}

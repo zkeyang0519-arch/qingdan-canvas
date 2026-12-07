@@ -507,7 +507,8 @@
   outline: 2px solid #8fa87a;
   outline-offset: 2px;
 }
-.checklist-list .todo-row[data-reorderable="true"] {
+.checklist-list .todo-row[data-reorderable="true"],
+.checklist-list .todo-row[data-liftable] {
   cursor: grab;
 }
 .checklist-list .todo-row.is-reordering {
@@ -519,6 +520,144 @@
 }
 .checklist-list .todo-row.drop-after {
   box-shadow: inset 0 -2px #8fa87a;
+}
+.checklist-list :is(.todo-row-slot, .todo-draft)[data-child] {
+  position: relative;
+  margin-inline-start: min(calc(var(--task-depth) * 23px), 27%);
+}
+.checklist-list :is(.todo-row-slot, .todo-draft)[data-child]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  inset-inline-start: -14px;
+  height: 50%;
+  width: 11px;
+  pointer-events: none;
+  border-left: 1px solid #cbd6c8;
+  border-bottom: 1px solid #cbd6c8;
+  border-bottom-left-radius: 7px;
+}
+.checklist-list .todo-row[data-nest-wait]::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: 3px;
+  border-radius: 9px;
+  background: #43825910;
+  transform-origin: left;
+  animation: nest-intent var(--nest-delay) ease-out both;
+}
+@keyframes nest-intent {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+.cloud-canvas .checklist-list .todo-row[data-deadline].drop-inside {
+  border-radius: 10px;
+  background: #e8f3ea;
+  box-shadow: inset 0 0 0 1.5px #669675;
+}
+.cloud-canvas .checklist-list .todo-row[data-deadline][data-lift-preview] {
+  opacity: 1;
+  background: #edf5ef;
+  border-radius: 9px;
+}
+.checklist-list
+  .todo-row:is([data-lift-preview], [data-join-preview], .drop-inside)
+  .todo-row-tools {
+  visibility: hidden;
+}
+.checklist-list .todo-lift-marker {
+  position: relative;
+  pointer-events: none;
+  z-index: 3;
+  height: 0;
+  color: #42805a;
+}
+.checklist-list .todo-lift-marker::before,
+.checklist-list .todo-lift-marker::after {
+  content: "";
+  position: absolute;
+  background: currentColor;
+  border-radius: 4px;
+}
+.checklist-list .todo-lift-marker::before {
+  inset: -1px 0 auto;
+  height: 2px;
+}
+.checklist-list .todo-lift-marker::after {
+  top: -4px;
+  left: -1px;
+  width: 8px;
+  height: 8px;
+}
+.checklist-list .todo-row.drop-inside > .todo-nest-hint,
+.checklist-list .todo-row[data-join-preview] > .todo-join-hint,
+.checklist-list .todo-row[data-lift-preview] > .todo-lift-hint {
+  pointer-events: none;
+  position: absolute;
+  z-index: 4;
+  inset-inline-end: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  background: #305e44;
+  color: #fff;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.checklist-list .todo-row[data-join-preview] > .todo-join-hint {
+  max-width: min(64%, 240px);
+  gap: 0;
+}
+.todo-join-hint svg {
+  flex: none;
+  margin-right: 5px;
+}
+.todo-join-hint > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.checklist-list .todo-children-toggle,
+.todo-child-count,
+.todo-parent-caption {
+  color: #496c53;
+  font-size: 11px;
+  font-weight: 500;
+}
+.checklist-list .todo-children-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border-radius: 5px;
+  padding: 1px 5px;
+  background: #edf3ea;
+}
+.checklist-list .todo-children-toggle:hover {
+  background: #dbe9da;
+}
+.todo-parent-caption {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 3px;
+}
+.todo-parent-caption svg {
+  display: inline;
+  margin-right: 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .checklist-list .todo-row[data-nest-wait]::after {
+    animation: none;
+  }
 }
 .checklist-list .todo-panel-action {
   width: 23px;

@@ -48,10 +48,21 @@ import type { ProjectContext } from "../../shared/agent/project";
 import {
   ChatModelError,
   chatModelStatus,
+  checkModelAccess,
   generateChatReply,
+  generateStructuredReply,
   type ChatGenerationOptions,
 } from "./chat-model";
 import { agentReplySchema, CHAT_INPUT_LIMIT } from "../../shared/agent/chat";
+import { membership } from "../auth";
+import { resolveCaptureTimes } from "../../shared/agent/capture-time";
+import {
+  captureInput,
+  captureContext,
+  captureReplyFormat,
+  captureTarget,
+  type CaptureInput,
+} from "./arranged-capture";
 import {
   ChatModelConnections,
   modelSettingsSchema,
@@ -94,6 +105,8 @@ const source = {
   messageId: id,
 };
 const schemas = {
+  "arranged-capture": captureInput,
+  "arranged-connection": captureTarget,
   "annotation-source": z.strictObject({
     bindingId: id,
     bindingRevision: rev,
@@ -285,6 +298,10 @@ export class AgentChatRouter extends DurableObject<Env> {
   private history: HistoryLedger;
   private running = new Map<string, Promise<void>>();
   private controllers = new Map<string, AbortController>();
+  private captures = new Map<
+    string,
+    { revision: number; controller: AbortController }
+  >();
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.history = new HistoryLedger(ctx.storage.sql);
@@ -622,12 +639,22 @@ export class AgentChatRouter extends DurableObject<Env> {
       if (input.modelProfileId || input.defaultProfileId || input.retryOf)
         check(this.supportsModelSelection, "此聊天服务未启用模型切换。", 400);
       const identity = await this.identity(envelope.identity);
-      if (action === "send")
+      if (action === "send" || action === "arranged-capture")
         check(
           !(await runtimeAdmissionsPaused(this.env)),
           "已预约更新，暂不接收新任务。",
           423,
         );
+      if (action === "arranged-capture")
+        return await this.captureArranged(identity, input, request.signal);
+      if (action === "arranged-connection") {
+        const { profile, principal } = await this.captureConnection(identity, input);
+        const report = await checkModelAccess(this.models.configuration(profile), request.signal);
+        await this.identity(identity);
+        await membership(this.env, input.canvasId, identity.accountId);
+        if (principal) await authorizeChat(this.env, principal);
+        return json({ ...report, editable: profile !== "xingchi" });
+      }
       if (action === "models") {
         check(
           !this.externalModelCatalog,
@@ -1205,9 +1232,105 @@ export class AgentChatRouter extends DurableObject<Env> {
       }
       return json(await this.saveTasks(input, p, message, project));
     } catch (error) {
+      if (error instanceof ChatModelError)
+        return json({error: error.message}, 502);
       return failure(error);
     }
   }
+  private async captureConnection(
+    identity: Identity,
+    capture: z.infer<typeof captureTarget>,
+  ) {
+    await membership(this.env, capture.canvasId, identity.accountId);
+    const binding = await this.env.DB.prepare(
+      "SELECT b.binding_id FROM agent_bindings b JOIN agent_devices d ON b.runner_id=d.runner_id AND d.owner_id=b.owner_id WHERE b.owner_id=? AND b.canvas_id=? AND b.section_id=? AND b.enabled=1 AND d.revoked_at IS NULL",
+    )
+      .bind(identity.accountId, capture.canvasId, capture.sectionId)
+      .first<{ binding_id: string }>();
+    let principal: ExecutionPrincipal | undefined;
+    if (binding) {
+      try {
+        principal = await bindingPrincipal(
+          this.env,
+          identity.accountId,
+          binding.binding_id,
+        );
+      } catch (error) {
+        if (!(error instanceof HttpError && error.status === 403)) throw error;
+      }
+    }
+    const conversation =
+      principal?.bindingId ||
+      "web:" + capture.canvasId + ":" + capture.sectionId;
+    const profile =
+      this.models.assistantId ??
+      this.store.listThreads(conversation)[0]?.modelProfileId ??
+      this.models.defaultId;
+    check(
+      profile !== "unselected",
+      "请在「设置 → 对话模型」中重新选择排列助手模型。",
+      409,
+    );
+    this.models.requireConfigured(profile);
+    return { profile, principal, conversation };
+  }
+  private async captureArranged(
+    identity: Identity,
+    capture: CaptureInput,
+    signal: AbortSignal,
+  ) {
+    const { profile, principal, conversation } = await this.captureConnection(identity, capture);
+    const epoch = this.store.getMemoryEpoch();
+    const context = captureContext(
+      capture,
+      this.store.contextMemories(conversation, 12),
+    );
+    const key = JSON.stringify([
+      capture.canvasId,
+      capture.sectionId,
+      capture.roundId,
+    ]);
+    const prior = this.captures.get(key);
+    const revision = capture.entries.length;
+    check(!prior || revision >= prior.revision, "本轮已收到更新的引导。", 409);
+    check(
+      prior || this.captures.size < 5,
+      "已有多轮整理正在进行，请稍后重试。",
+      429,
+    );
+    prior?.controller.abort();
+    const controller = new AbortController();
+    this.captures.set(key, { revision, controller });
+    try {
+      const { reply } = await generateStructuredReply(
+        this.models.configuration(profile),
+        context,
+        captureReplyFormat,
+        fetch,
+        { signal: AbortSignal.any([signal, controller.signal]) },
+      );
+      await this.identity(identity);
+      await membership(this.env, capture.canvasId, identity.accountId);
+      if (principal) await authorizeChat(this.env, principal);
+      check(
+        this.store.getMemoryEpoch() === epoch,
+        "记忆已更新，请重新整理。",
+        409,
+      );
+      check(!controller.signal.aborted, "本轮已收到更新的引导。", 409);
+      const deadlines = resolveCaptureTimes(capture.entries, capture.timeZone, reply.tasks);
+      const tasks = reply.tasks.map(({ title, detail }, index) => ({
+        title,
+        detail,
+        dueLocal: deadlines[index],
+      }));
+      return json({ text: reply.text, tasks });
+    } finally {
+      if (this.captures.get(key)?.controller === controller)
+        this.captures.delete(key);
+    }
+  }
+
   private async saveTasks(
     input: any,
     p: ChatPrincipal,

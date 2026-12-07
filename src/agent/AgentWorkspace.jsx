@@ -65,6 +65,8 @@ function WorkspaceScope({
   userId,
   pages = [],
   initialBatchTarget,
+  initialPageId,
+  startInSettings = false,
   startAtBatch = false,
   fullWorkspaceUrl,
   webAgent = false,
@@ -97,7 +99,8 @@ function WorkspaceScope({
     true,
     { storageKey: storage + ":batches", validate: validTargets },
   );
-  const [pane, setPane] = useState("chat");
+  const [pane, setPane] = useState(startInSettings ? "settings" : "chat");
+  const entryPage = useRef(null);
   const planHandler = useRef(null);
   const registerPlanHandler = useCallback((handler) => {
     planHandler.current = handler;
@@ -163,7 +166,11 @@ function WorkspaceScope({
   const otherDrawerOpen = useRef(false);
   otherDrawerOpen.current = !["chat", "tasks"].includes(pane) || creating;
   const progressSeen = useRef(new Map());
-  const page = pages.find((item) => item.id === selected) || pages[0];
+  const openingPage =
+    !startAtBatch && initialPageId && entryPage.current !== initialPageId
+      ? initialPageId
+      : selected;
+  const page = pages.find((item) => item.id === openingPage) || pages[0];
   const selectedRef = useRef(page?.id);
   selectedRef.current = page?.id;
   const taskPane = useRef(null);
@@ -287,8 +294,9 @@ function WorkspaceScope({
   }, [fullWorkspaceUrl]);
 
   useEffect(() => {
+    entryPage.current = initialPageId;
     if (pageId) setSelected(pageId);
-  }, [storage, pageId]);
+  }, [storage, pageId, initialPageId]);
   useEffect(() => {
     if (!validTarget(initialBatchTarget)) return;
     if (startAtBatch) setSelected(initialBatchTarget.sectionId);

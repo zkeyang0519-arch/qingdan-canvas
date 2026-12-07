@@ -10,12 +10,157 @@ import { sharedObject } from "../shared/canvas-contract.js";
 import { prepareEdit } from "../src/sync/workspace-changes.js";
 import { mergeData, undoChanges } from "../src/sync/replica.js";
 import * as deadlines from "../shared/deadline.js";
+import { resolveCaptureTimes } from "../shared/agent/capture-time.ts";
 import * as arranged from "../src/canvas/arranged-model.js";
 import { todoPages } from "../src/canvas/todoPages.js";
 import * as selection from "../src/canvas/deadlineInput.js";
 
 const dueAt = "2026-10-22T02:00:00.000Z";
 const dueStartAt = "2026-10-19T16:00:00.000Z";
+const zone = "Asia/Shanghai";
+const at = "2026-12-06T16:30:00.000Z"; // Monday in Shanghai, Sunday in UTC.
+
+test("工作日说这周按发送时区取周五，模型漏填或换了说法也能落到 23:59", () => {
+  for (const text of [
+    "这周提交方案",
+    "本周内提交方案",
+    "这个星期提交方案",
+    "这周工作日内提交方案",
+    "这周一共要提交方案",
+    "这周 3 件事，先提交方案",
+  ]) {
+    const [local] = resolveCaptureTimes([{ text, at }], zone, [
+      { title: "提交方案" },
+    ]);
+    assert.equal(local, "2026-12-11", text);
+    assert.equal(
+      deadlines.parseCaptureDeadline(local, zone),
+      "2026-12-11T15:59:00.000Z",
+    );
+  }
+  const source = [{ text: "我这周要交设计稿", at }];
+  const model = [
+    { title: "交设计稿", dueSource: "本周", dueLocal: "2026-12-13" },
+  ];
+  assert.deepEqual(resolveCaptureTimes(source, zone, model), ["2026-12-11"]);
+  assert.deepEqual(resolveCaptureTimes(source, "UTC", model), ["2026-12-06"]);
+  assert.deepEqual(
+    resolveCaptureTimes(
+      [{ text: "这周提交", at: "2026-12-30T11:00:00Z" }],
+      zone,
+      [{ title: "提交" }],
+    ),
+    ["2027-01-01"],
+  );
+});
+
+test("周五当天截止，周末说这周不会回填到周五，明确的周几覆盖默认值", () => {
+  const result = (text, date = at) =>
+    resolveCaptureTimes([{ text, at: date }], zone, [{ title: "交报告" }])[0];
+  for (const day of [7, 8, 9, 10, 11, 12, 13]) {
+    const instant = "2026-12-" + String(day).padStart(2, "0") + "T04:00:00Z";
+    assert.equal(
+      result("这周交报告", instant),
+      day <= 11 ? "2026-12-11" : "2026-12-13",
+    );
+  }
+  assert.equal(result("这周末交报告"), "2026-12-13");
+  assert.equal(result("这周日交报告"), "2026-12-13");
+  assert.equal(result("这周六上午十点交报告"), "2026-12-12T10:00");
+  assert.equal(result("本周最后一个工作日交报告"), "2026-12-11");
+  assert.equal(result("下周交报告"), "2026-12-18");
+  assert.equal(result("下周末交报告"), "2026-12-20");
+});
+
+test("明确周几及钟点优先，后续改期沿用钟点，取消则清空", () => {
+  const task = [{ title: "发海报" }];
+  const initial = { text: "这周四下午三点半发海报", at };
+  assert.deepEqual(resolveCaptureTimes([initial], zone, task), [
+    "2026-12-10T15:30",
+  ]);
+  assert.deepEqual(
+    resolveCaptureTimes([initial, { text: "改到下周二", at }], zone, task),
+    ["2026-12-15T15:30"],
+  );
+  assert.deepEqual(
+    resolveCaptureTimes([initial, { text: "改到明天 18：30", at }], zone, task),
+    ["2026-12-08T18:30"],
+  );
+  assert.deepEqual(
+    resolveCaptureTimes([initial, { text: "取消截止时间", at }], zone, task),
+    [null],
+  );
+  assert.deepEqual(
+    resolveCaptureTimes([initial, { text: "改到12月21日16点", at }], zone, [
+      {
+        title: "发海报",
+        dueSource: "12月21日16点",
+        dueLocal: "2026-12-21T16:00",
+      },
+    ]),
+    ["2026-12-21T16:00"],
+  );
+});
+
+test("按事项分配本周和下周，忽略其它事项的时间、回顾和无时间的随记", () => {
+  const tasks = [{ title: "排版" }, { title: "发链接" }];
+  assert.deepEqual(
+    resolveCaptureTimes(
+      [{ text: "这周要做两件事：排版、发链接", at }],
+      zone,
+      tasks,
+    ),
+    ["2026-12-11", "2026-12-11"],
+  );
+  assert.deepEqual(
+    resolveCaptureTimes([{ text: "这周排版，下周发链接", at }], zone, tasks),
+    ["2026-12-11", "2026-12-18"],
+  );
+  assert.deepEqual(
+    resolveCaptureTimes(
+      [{ text: "排版，这周五下午三点发链接", at }],
+      zone,
+      tasks,
+    ),
+    [null, "2026-12-11T15:00"],
+  );
+  assert.deepEqual(
+    resolveCaptureTimes(
+      [{ text: "这周的拍摄已经结束了，记得排版", at }],
+      zone,
+      [tasks[0]],
+    ),
+    [null],
+  );
+  assert.deepEqual(
+    resolveCaptureTimes([{ text: "尽快排版", at }], zone, [
+      { title: "排版", dueSource: "本周", dueLocal: "2026-12-13" },
+    ]),
+    [null],
+  );
+});
+
+test("Agent 用原始时区设置 DDL，纯日期沿用手动日末时间", () => {
+  assert.equal(deadlines.parseCaptureDeadline(null, "Asia/Shanghai"), null);
+  assert.equal(
+    deadlines.parseCaptureDeadline("2026-12-10", "Asia/Shanghai"),
+    "2026-12-10T15:59:00.000Z",
+  );
+  assert.equal(
+    deadlines.parseCaptureDeadline("2026-12-10T18:00", "Asia/Shanghai"),
+    "2026-12-10T10:00:00.000Z",
+  );
+  assert.equal(
+    deadlines.parseCaptureDeadline("2026-11-01T01:30", "America/New_York"),
+    "2026-11-01T05:30:00.000Z",
+  );
+  assert.throws(() =>
+    deadlines.parseCaptureDeadline("2026-03-08T02:30", "America/New_York"),
+  );
+  assert.throws(() =>
+    deadlines.parseCaptureDeadline("2026-02-30", "Asia/Shanghai"),
+  );
+});
 function fixture() {
   const state = createWorkspace();
   const note = {

@@ -12,6 +12,10 @@ import OpeningPreparation from "../opening/OpeningPreparation.jsx";
 import {
   Archive,
   Check,
+  ChevronDown,
+  ChevronRight,
+  CornerDownRight,
+  Outdent,
   Frame,
   ImagePlus,
   LockKeyhole,
@@ -32,6 +36,7 @@ import {
   id,
   makeBlock,
   objectLabel,
+  taskBlockCopier,
   patchObjects,
 } from "./model.js";
 import { effectivelyLocked } from "./layout.js";
@@ -45,6 +50,7 @@ import {
   deleteChecklistPage,
   renameChecklistPage,
   appendPageObjects,
+  addArrangedTodos,
   editPageBlock,
   discardEmptyPageBlock,
   insertPageBlocks,
@@ -56,11 +62,13 @@ import {
   setArrangedView,
   sortPendingPageTasks,
   movePendingPageTask,
+  moveCompletedChild,
 } from "./arranged-model.js";
 import { deadlineInfo } from "../../shared/deadline.js";
 import {
   TaskDeadlineButton,
   TaskDeadlinePopover,
+  formatDeadlineRange,
   useDeadlineClock,
 } from "./TaskDeadline.jsx";
 import { HoverText } from "./ChecklistParts.jsx";
@@ -78,6 +86,7 @@ import { prepareImageFile } from "./image-import.js";
 import TaskCompletionMotion from "./TaskCompletionMotion.jsx";
 import { captureCompletionSource } from "./taskCompletionMotion.js";
 import useArrangedClipboard from "./useArrangedClipboard.jsx";
+import useTaskDrag from "./useTaskDrag.js";
 import "./arranged.css";
 
 const DeadlineCalendar = lazy(() => import("./DeadlineCalendar.jsx"));
@@ -86,7 +95,7 @@ const sideLabel = (side) => (side === "left" ? "左侧" : "右侧");
 const isEditor = (target) =>
   target.closest("input,textarea,[contenteditable=true]");
 
-function DraftRow({ onCommit, onClose, apiRef, label }) {
+function DraftRow({ onCommit, onClose, apiRef, label, child, depth }) {
   const input = useRef(null),
     composing = useRef(false),
     saved = useRef(false);
@@ -101,7 +110,7 @@ function DraftRow({ onCommit, onClose, apiRef, label }) {
     return true;
   };
   apiRef.current = { save };
-  useLayoutEffect(() => {
+  useEffect(() => {
     input.current.focus();
   }, []);
   useLayoutEffect(() => {
@@ -115,12 +124,17 @@ function DraftRow({ onCommit, onClose, apiRef, label }) {
     [],
   );
   return (
-    <div className="todo-draft">
+    <div
+      className="todo-draft"
+      data-child={child || undefined}
+      style={{ "--task-depth": depth }}
+    >
       <span className="todo-circle" aria-hidden="true" />
       <textarea
         ref={input}
         value={text}
-        aria-label={`${label}新待办内容`}
+        aria-label={child ? "新子待办内容" : `${label}新待办内容`}
+        placeholder={child ? "添加子待办…" : undefined}
         rows={1}
         onChange={(e) => setText(e.target.value)}
         onBlur={save}
@@ -188,13 +202,11 @@ function ChecklistPane({
 }) {
   const { state, update } = workspace;
   const root = useRef(null),
-    draftApi = useRef(null),
-    draggedTask = useRef(null);
-  const [draft, setDraft] = useState(false),
+    draftApi = useRef(null);
+  const [draft, setDraft] = useState(null),
     [revision, setRevision] = useState(0),
     [located, setLocated] = useState(null),
-    [dragging, setDragging] = useState(null),
-    [dropTarget, setDropTarget] = useState(null);
+    [collapsed, setCollapsed] = useState(() => new Set());
   const todoTools = useTodoTools();
   const frozen =
     blocked ||
@@ -204,26 +216,23 @@ function ChecklistPane({
     completed = page?.tasks.filter((t) => t.block.done) || [];
   const attachments = page?.objects.filter((o) => o.type === "image") || [];
   const orderDisabled =
-    frozen || workspace.readOnly || pending.some((task) => task.locked);
-  const finishDrag = () => {
-    const gesture = draggedTask.current;
-    draggedTask.current = null;
-    if (gesture?.element.hasPointerCapture?.(gesture.pointerId))
-      gesture.element.releasePointerCapture(gesture.pointerId);
-    setDragging(null);
-    setDropTarget(null);
-  };
-  const targetAt = (event) => {
-    const target = document
-      .elementFromPoint(event.clientX, event.clientY)
-      ?.closest('[data-reorderable="true"]');
-    if (!target || !root.current?.contains(target)) return null;
-    const rect = target.getBoundingClientRect();
-    return {
-      key: target.dataset.taskId,
-      placement:
-        event.clientY < rect.top + rect.height / 2 ? "before" : "after",
-    };
+    frozen ||
+    workspace.readOnly ||
+    (side === "left" && pending.some((task) => task.locked));
+  const hidden = new Set();
+  if (collapsed.size) {
+    for (const task of page?.tasks || []) {
+      if (collapsed.has(task.rowParent) || hidden.has(task.rowParent))
+        hidden.add(task.key);
+    }
+  }
+  const toggleChildren = (key) => {
+    setCollapsed((previous) => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
   };
   const changeOrder = (action, feedback) => {
     if (orderDisabled) return;
@@ -236,36 +245,66 @@ function ChecklistPane({
       onToast(error.message);
     }
   };
-  useEffect(() => {
-    if (
-      draggedTask.current &&
-      (orderDisabled ||
-        !pending.some((task) => task.key === draggedTask.current.key))
-    )
-      finishDrag();
-  }, [state.objects, orderDisabled]);
-  useEffect(() => {
-    const cancel = (event) => {
-      if (event.key === "Escape" && draggedTask.current) {
-        event.preventDefault();
-        finishDrag();
-      }
-    };
-    window.addEventListener("keydown", cancel);
-    return () => window.removeEventListener("keydown", cancel);
-  }, []);
+  const drag = useTaskDrag({
+    root,
+    tasks: page?.tasks,
+    disabled: orderDisabled,
+    onDrop: (source, target, placement, joinParent) => {
+      changeOrder((s) =>
+        side === "right"
+          ? moveCompletedChild(
+              s,
+              boardId,
+              page.id,
+              source,
+              placement === "inside" ? target : null,
+            )
+          : movePendingPageTask(
+              s,
+              boardId,
+              page.id,
+              source,
+              target,
+              placement,
+              joinParent,
+            ),
+      );
+      if (placement === "inside" && collapsed.has(target))
+        toggleChildren(target);
+    },
+  });
+  const { dragging, dropTarget } = drag;
+  const joinParent =
+    dropTarget?.joinParent &&
+    pending.find((t) => t.key === dropTarget.joinParent);
+  const lifting =
+    dropTarget?.placement === "lift-before" ||
+    dropTarget?.placement === "lift-after";
+  let markerKey = dropTarget?.orderKey || dropTarget?.key;
+  if (
+    dropTarget?.placement === "after" ||
+    dropTarget?.placement === "lift-after"
+  ) {
+    const start = pending.findIndex((t) => t.key === markerKey);
+    const depth = pending[start]?.depth || 0;
+    for (
+      let i = start + 1;
+      i < pending.length && pending[i].depth > depth;
+      i++
+    ) {
+      if (!hidden.has(pending[i].key)) markerKey = pending[i].key;
+    }
+  }
   const label = sideLabel(side);
   const addTodo = (text) => {
     if (workspace.readOnly || !page) return false;
     const content = text.replace(/\r\n?/g, "\n");
     if (!content.trim()) return true;
-    const note = {
-      ...createObject(boardId, "note"),
-      noteKind: "checklist",
-      blocks: [makeBlock(content)],
-    };
-    update((s) => appendPageObjects(s, boardId, page.id, [note]));
-    if (!workspace.current.current.objects.some((o) => o.id === note.id)) {
+    if (
+      !addArrangedTodos(workspace, boardId, page.id, [
+        { title: content, parentTaskId: draft?.parentKey },
+      ])
+    ) {
       onToast("这块灵感板暂时无法编辑，输入内容仍保留在当前栏。");
       return false;
     }
@@ -278,10 +317,11 @@ function ChecklistPane({
     onEdit(task.note.id, task.key);
   };
   const paneApi = {
-    addNote: () => {
+    addNote: (parentKey) => {
       if (!frozen) {
         onExit();
-        setDraft(true);
+        if (parentKey && collapsed.has(parentKey)) toggleChildren(parentKey);
+        setDraft({ parentKey });
       } else if (!page) onCreate(side);
     },
     flushDraft: () => draftApi.current?.save() ?? true,
@@ -291,7 +331,16 @@ function ChecklistPane({
       );
       if (task) edit(task);
     },
-    locate: (objectId) => setLocated(objectId),
+    locate: (...objectIds) => {
+      if (
+        collapsed.size &&
+        page.tasks.some(
+          (t) => hidden.has(t.key) && objectIds.includes(t.note.id),
+        )
+      )
+        setCollapsed(new Set());
+      setLocated(objectIds);
+    },
     element: root.current,
   };
   useLayoutEffect(() => {
@@ -300,11 +349,12 @@ function ChecklistPane({
       if (apiRef.current === paneApi) apiRef.current = null;
     };
   });
-  useEffect(() => {
-    if (!located) return;
+  useLayoutEffect(() => {
+    if (!located?.length) return;
+    const lastId = located.at(-1);
     const node = [
       ...(root.current?.querySelectorAll("[data-object-id]") || []),
-    ].find((el) => el.dataset.objectId === located);
+    ].find((el) => el.dataset.objectId === lastId);
     node?.scrollIntoView?.({
       block: "nearest",
       behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
@@ -315,6 +365,9 @@ function ChecklistPane({
     return () => clearTimeout(timer);
   }, [located]);
   const renderTask = (task) => {
+    const previewLift =
+      dropTarget?.key === task.key &&
+      (lifting || dropTarget.placement === "detach");
     const ownDeadlineEditor =
       deadlineEditor?.pageId === page.id &&
       deadlineEditor.noteId === task.note.id &&
@@ -330,9 +383,23 @@ function ChecklistPane({
       <div
         key={task.key}
         data-task-id={task.key}
+        data-parent-task-id={task.parentKey}
+        data-depth={task.depth || 0}
+        data-lift-preview={previewLift || undefined}
+        data-join-preview={
+          (joinParent && dropTarget.key === task.key) || undefined
+        }
+        data-liftable={
+          (!orderDisabled && !task.locked && !isEditing && !!task.parentKey) ||
+          undefined
+        }
+        data-nest-wait={
+          (dropTarget?.key === task.key && dropTarget.canNest) || undefined
+        }
+        style={{ "--nest-delay": drag.dwellMs + "ms" }}
         data-object-id={task.note.id}
         data-deadline={deadline.status}
-        className={`todo-row ${task.article ? "is-article" : ""} ${task.block.done ? "is-done" : ""} ${selected.includes(task.key) ? "is-selected" : ""} ${located === task.note.id ? "located" : ""} ${dragging === task.key ? "is-reordering" : ""} ${dropTarget?.key === task.key ? `drop-${dropTarget.placement}` : ""}`}
+        className={`todo-row ${task.article ? "is-article" : ""} ${task.block.done ? "is-done" : ""} ${selected.includes(task.key) ? "is-selected" : ""} ${located?.includes(task.note.id) ? "located" : ""} ${dragging === task.key ? "is-reordering" : ""} ${markerKey === task.key && dropTarget?.placement ? `drop-${dropTarget.placement}` : ""}`}
         data-reorderable={!orderDisabled && !task.block.done && !isEditing}
         onKeyDown={(event) => {
           if (
@@ -350,8 +417,11 @@ function ChecklistPane({
           if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
           event.preventDefault();
           const up = event.key === "ArrowUp";
-          const index = pending.findIndex((item) => item.key === task.key);
-          const neighbor = pending[index + (up ? -1 : 1)];
+          const siblings = pending.filter(
+            (item) => item.rowParent === task.rowParent,
+          );
+          const index = siblings.findIndex((item) => item.key === task.key);
+          const neighbor = siblings[index + (up ? -1 : 1)];
           if (neighbor)
             changeOrder(
               (s) =>
@@ -386,63 +456,31 @@ function ChecklistPane({
                 : [task.key],
             );
           }
-          if (
-            e.button !== 0 ||
-            e.pointerType === "touch" ||
-            orderDisabled ||
-            task.block.done ||
-            isEditing ||
-            e.target.closest(
-              "button,input,textarea,[contenteditable=true],a,.task-deadline-popover",
-            )
-          )
-            return;
-          e.preventDefault();
-          draggedTask.current = {
-            key: task.key,
-            x: e.clientX,
-            y: e.clientY,
-            pointerId: e.pointerId,
-            element: e.currentTarget,
-            started: false,
-          };
-          e.currentTarget.setPointerCapture?.(e.pointerId);
+          if (!isEditing) drag.start(e, task);
         }}
-        onPointerMove={(e) => {
-          const gesture = draggedTask.current;
-          if (!gesture || gesture.pointerId !== e.pointerId || orderDisabled)
-            return;
-          if (
-            !gesture.started &&
-            Math.hypot(e.clientX - gesture.x, e.clientY - gesture.y) < 5
-          )
-            return;
-          gesture.started = true;
-          e.preventDefault();
-          setDragging(gesture.key);
-          const target = targetAt(e);
-          setDropTarget(target?.key !== gesture.key ? target : null);
-        }}
-        onPointerUp={(e) => {
-          const gesture = draggedTask.current;
-          if (!gesture || gesture.pointerId !== e.pointerId) return;
-          const target = gesture.started ? targetAt(e) : null;
-          finishDrag();
-          if (!target) return;
-          changeOrder((s) =>
-            movePendingPageTask(
-              s,
-              boardId,
-              page.id,
-              gesture.key,
-              target.key,
-              target.placement,
-            ),
-          );
-        }}
-        onPointerCancel={finishDrag}
-        onLostPointerCapture={finishDrag}
+        onPointerMove={drag.move}
+        onPointerUp={drag.release}
+        onPointerCancel={drag.finish}
+        onLostPointerCapture={drag.finish}
       >
+        {dropTarget?.key === task.key && dropTarget.placement === "inside" && (
+          <span className="todo-nest-hint" role="status">
+            <CornerDownRight size={14} />
+            {dropTarget.transfer ? "松手移入此待办" : "松手设为子待办"}
+          </span>
+        )}
+        {joinParent && dropTarget.key === task.key && (
+          <span className="todo-join-hint" role="status">
+            <CornerDownRight size={14} />
+            松手移入「<span>{blockText(joinParent.block) || "空白待办"}</span>」
+          </span>
+        )}
+        {previewLift && (
+          <span className="todo-lift-hint" role="status">
+            <Outdent size={14} />
+            松手移为独立待办
+          </span>
+        )}
         <span className="todo-deadline-glow" aria-hidden="true" />
         <TaskAuthorAvatar block={task.block} />
         <button
@@ -478,6 +516,12 @@ function ChecklistPane({
           {task.block.done && <Check size={12} />}
         </button>
         <div className="todo-main">
+          {task.parentTitle && (
+            <span className="todo-parent-caption" title={task.parentTitle}>
+              <CornerDownRight size={12} aria-hidden="true" />
+              {task.parentTitle}
+            </span>
+          )}
           <div className="todo-copy" onDoubleClick={() => edit(task)}>
             {task.article &&
             isEditing &&
@@ -594,10 +638,50 @@ function ChecklistPane({
             )}
           </div>
           {formatCreatedAt(task.block.createdAt) && (
-            <div className="todo-created-meta" title="待办创建时间">
-              <time dateTime={task.block.createdAt}>
+            <div className="todo-created-meta">
+              {task.childCount > 0 &&
+                (task.visibleChildren > 0 ? (
+                  <button
+                    type="button"
+                    className="todo-children-toggle"
+                    aria-label={
+                      (collapsed.has(task.key)
+                        ? "展开子待办："
+                        : "收起子待办：") + text
+                    }
+                    aria-expanded={!collapsed.has(task.key)}
+                    onClick={() => {
+                      onSelect(side, []);
+                      toggleChildren(task.key);
+                    }}
+                  >
+                    {collapsed.has(task.key) ? (
+                      <ChevronRight size={12} />
+                    ) : (
+                      <ChevronDown size={12} />
+                    )}
+                    子待办 {task.completedChildren}/{task.childCount}
+                  </button>
+                ) : (
+                  <span className="todo-child-count">
+                    子待办 {task.completedChildren}/{task.childCount}
+                  </span>
+                ))}
+              <time dateTime={task.block.createdAt} title="待办创建时间">
+                {deadline.status !== "none" && !task.block.done && "创建 "}
                 {formatCreatedAt(task.block.createdAt)}
               </time>
+              {task.block.dueAt &&
+                !task.block.done &&
+                deadline.status !== "none" && (
+                  <time className="todo-due-time" dateTime={task.block.dueAt}>
+                    {task.block.dueStartAt ? "时间 " : "截止 "}
+                    {formatDeadlineRange(
+                      task.block.dueAt,
+                      task.block.dueStartAt,
+                    )}
+                  </time>
+                )}
               {deadline.status !== "none" && (
                 <span className="todo-deadline-status">
                   {deadline.relative}
@@ -669,6 +753,69 @@ function ChecklistPane({
         </div>
       </div>
     );
+  };
+  const renderRows = (done) => {
+    const rows = [];
+    const draftRow = (depth) => (
+      <DraftRow
+        key="draft"
+        apiRef={draftApi}
+        label={label}
+        child={!!draft.parentKey}
+        depth={depth}
+        onCommit={addTodo}
+        onClose={() => setDraft(null)}
+      />
+    );
+    let shownDraft = false;
+    for (const task of page.tasks) {
+      if (task.block.done !== done) {
+        const motion = activeMotions.find(
+          (m) => m.itemId === task.key && m.reverse === done,
+        );
+        if (motion)
+          rows.push(
+            <div
+              key={task.key}
+              className="completion-source-placeholder"
+              data-completion-source={task.key}
+              aria-hidden="true"
+              style={{ height: motion.source.fromRect.height }}
+            />,
+          );
+        continue;
+      }
+      if (hidden.has(task.key)) continue;
+      // A marker moving up with a shared key would make React reinsert the
+      // intervening rows, releasing pointer capture on the dragged row.
+      const liftMarker = lifting && markerKey === task.key && (
+        <div
+          key={`lift-${task.key}-${dropTarget.placement}`}
+          className="todo-lift-marker"
+          aria-hidden="true"
+        />
+      );
+      if (liftMarker && dropTarget.placement === "lift-before")
+        rows.push(liftMarker);
+      rows.push(
+        <div
+          className="todo-row-slot"
+          key={task.key}
+          data-child={!!task.rowParent || undefined}
+          style={{ "--task-depth": task.depth || 0 }}
+        >
+          {renderTask(task)}
+        </div>,
+      );
+      if (liftMarker && dropTarget.placement === "lift-after")
+        rows.push(liftMarker);
+      if (draft?.parentKey === task.key) {
+        rows.push(draftRow((task.depth || 0) + 1));
+        shownDraft = true;
+      }
+    }
+    if (draft && !shownDraft) rows.push(draftRow(draft.parentKey ? 1 : 0));
+    return rows;
   };
   return (
     <section
@@ -758,26 +905,7 @@ function ChecklistPane({
                 tabIndex={0}
                 aria-label={`${label}未完成清单`}
               >
-                {page.tasks.map((task) => {
-                  if (!task.block.done)
-                    return (
-                      <div className="todo-row-slot" key={task.key}>
-                        {renderTask(task)}
-                      </div>
-                    );
-                  const motion = activeMotions.find(
-                    (m) => m.itemId === task.key && !m.reverse,
-                  );
-                  return motion ? (
-                    <div
-                      key={task.key}
-                      className="completion-source-placeholder"
-                      data-completion-source={task.key}
-                      aria-hidden="true"
-                      style={{ height: motion.source.fromRect.height }}
-                    />
-                  ) : null;
-                })}
+                {renderRows(false)}
                 {activeMotions
                   .filter((m) => m.reverse)
                   .map((m) => (
@@ -788,21 +916,14 @@ function ChecklistPane({
                       aria-hidden="true"
                     />
                   ))}
-                {draft ? (
-                  <DraftRow
-                    apiRef={draftApi}
-                    label={label}
-                    onCommit={addTodo}
-                    onClose={() => setDraft(false)}
-                  />
-                ) : (
+                {!draft && (
                   <button
                     className="todo-empty-row"
                     aria-label={`${label}添加待办`}
                     disabled={frozen}
                     onClick={() => {
                       onExit();
-                      setDraft(true);
+                      setDraft({});
                     }}
                   >
                     <Plus size={18} />
@@ -939,26 +1060,7 @@ function ChecklistPane({
                 tabIndex={0}
                 aria-label={`${label}已完成清单`}
               >
-                {page.tasks.map((task) => {
-                  if (task.block.done)
-                    return (
-                      <div className="todo-row-slot" key={task.key}>
-                        {renderTask(task)}
-                      </div>
-                    );
-                  const motion = activeMotions.find(
-                    (m) => m.itemId === task.key && m.reverse,
-                  );
-                  return motion ? (
-                    <div
-                      key={task.key}
-                      className="completion-source-placeholder"
-                      data-completion-source={task.key}
-                      aria-hidden="true"
-                      style={{ height: motion.source.fromRect.height }}
-                    />
-                  ) : null;
-                })}
+                {renderRows(true)}
                 {!completed.length &&
                   !activeMotions.some((motion) => motion.reverse) && (
                     <p className="checklist-empty-done">完成的事项会留在这里</p>
@@ -1297,6 +1399,10 @@ export default function ArrangedWorkspace({
     selected,
     blocked: !!(clipboardBlocked || dialog || projectMenu),
     beforeAction: navigate,
+    onAddChild: (task) =>
+      panes.current[task.block.done ? "right" : "left"].current?.addNote(
+        task.key,
+      ),
     onToast,
     pasteText,
   });
@@ -1428,6 +1534,17 @@ export default function ArrangedWorkspace({
   apiRef.current = {
     isBlocked: () => !!dialog || !!projectMenu || clipboard.isOpen || blocked,
     beforeNavigate: navigate,
+    revealAddedTodos: (pageId, noteIds) => {
+      if (
+        resolved.view !== "list" ||
+        resolved.page?.id !== pageId ||
+        blocked ||
+        dialog ||
+        editing
+      )
+        return;
+      panes.current.left.current?.locate(...noteIds);
+    },
     addNote: () => {
       if (resolved.view === "calendar") {
         pendingAdd.current = true;
@@ -1483,7 +1600,11 @@ export default function ArrangedWorkspace({
           selected.keys.includes(t.key) &&
           t.block.done === (resolved.active === "right"),
       );
-      const copyBlock = (block) => ({ ...structuredClone(block), id: id("b") });
+      const copyBlock = taskBlockCopier(
+        tasks.flatMap((task) =>
+          task.article ? task.note.blocks : [task.block],
+        ),
+      );
       const articles = tasks
         .filter((t) => t.article)
         .map((t) => ({

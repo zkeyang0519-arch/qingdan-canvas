@@ -262,6 +262,21 @@ test("right click and Shift quick grouping remain available", (t) => {
   assert.equal(ui.state().objects.filter((o) => o.type === "frame").length, 1);
 });
 
+test("右键框选只改变选区，长按原地松手不会再打开菜单", async (t) => {
+  const ui = fixture(t);
+  const before = structuredClone(ui.state());
+  ui.down(ui.event(60, 60, { button: 2 }));
+  ui.move(ui.event(600, 300, { button: 2 }));
+  ui.up(ui.event(600, 300, { button: 2 }));
+  assert.deepEqual(ui.selected(), ["a", "b"]);
+  assert.equal(ui.context(), null);
+  assert.deepEqual(ui.state(), before);
+  ui.down(ui.event(600, 300, { button: 2 }));
+  await new Promise((resolve) => setTimeout(resolve, 320));
+  ui.up(ui.event(600, 300, { button: 2 }));
+  assert.equal(ui.context(), null);
+});
+
 test("decorative tilt is stable, small, and leaves checklist and shared geometry intact", () => {
   const note = model.createObject("board", "note");
   const before = structuredClone(note);

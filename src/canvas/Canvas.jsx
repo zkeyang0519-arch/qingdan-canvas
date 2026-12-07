@@ -921,6 +921,14 @@ export default function Canvas({
           objectId: event.target.closest("[data-object-id]")?.dataset.objectId,
           pointerId: event.pointerId,
         };
+        const press = gesture.current;
+        longPress.current = setTimeout(() => {
+          if (gesture.current !== press || press.started) return;
+          press.held = true;
+          if (press.objectId && !press.selection.includes(press.objectId))
+            setSelection([press.objectId]);
+          setDragging(true);
+        }, 280);
         viewport.current.setPointerCapture(event.pointerId);
       }
       return;
@@ -991,6 +999,10 @@ export default function Canvas({
     const element = event.target.closest("[data-object-id]"),
       key = element?.dataset.objectId,
       object = objects.get(key);
+    const boardInterior =
+      isInspirationBoard(object) &&
+      !object.collapsed &&
+      !event.target.closest(".frame-heading,.frame-edge");
     if (event.button === 1 || space.current) {
       event.preventDefault();
       onExit();
@@ -1000,12 +1012,14 @@ export default function Canvas({
         view,
         pointerId: event.pointerId,
       };
+      viewport.current.setPointerCapture(event.pointerId);
+      setDragging(true);
       return;
     }
     if (event.button !== 0) return;
-    if (!object) {
+    if (!object || (boardInterior && !event.shiftKey)) {
       onExit();
-      if (!event.shiftKey) setSelection([]);
+      if (!event.shiftKey) setSelection(object ? [key] : []);
       gesture.current = {
         kind: event.shiftKey && !blocked ? "marquee" : "pan",
         start: p,
@@ -1014,6 +1028,10 @@ export default function Canvas({
         snapshot: workspace.current.current,
         pointerId: event.pointerId,
       };
+      if (!object && event.pointerType === "mouse") {
+        viewport.current.setPointerCapture(event.pointerId);
+        setDragging(true);
+      }
     } else {
       if (blocked) return;
       event.preventDefault();
@@ -1734,10 +1752,9 @@ export default function Canvas({
       return;
     }
     if (g.pointerId !== event.pointerId) return;
+    // Some devices coalesce the entire drag into the release event.
+    if (g.started || g.kind === "selection" || g.kind === "pan") move(event);
     if (g.started) {
-      // Re-evaluate the final pointer position and modifiers before committing.
-      if (["move", "resize", "selection", "marquee", "board"].includes(g.kind))
-        move(event);
       suppressClick.current = true;
       setTimeout(() => {
         suppressClick.current = false;
@@ -1887,7 +1904,7 @@ export default function Canvas({
     }
     if (g.kind === "selection") {
       contextMenuUntil.current = Date.now() + 500;
-      if (!g.started) {
+      if (!g.started && !g.held) {
         if (g.objectId && !g.selection.includes(g.objectId))
           setSelection([g.objectId]);
         onContext({
@@ -1935,6 +1952,8 @@ export default function Canvas({
     height: (dimensions.height + 500) / view.scale,
   };
   const movingGesture = gesture.current;
+  const selecting =
+    dragging && ["selection", "marquee", "board"].includes(movingGesture?.kind);
   const floatingIds =
     dragging && movingGesture?.started && movingGesture.kind === "move"
       ? movableIds(movingGesture.snapshot, movingGesture.ids)
@@ -1978,7 +1997,7 @@ export default function Canvas({
   return (
     <main
       ref={viewport}
-      className={`canvas ${arranged ? "arranged" : ""} ${dragging || arrangedCollection.session?.phase === "dragging" ? "is-dragging" : ""} ${!arranged && view.gridVisible ? "has-grid" : ""}`}
+      className={`canvas ${arranged ? "arranged" : ""} ${selecting ? "is-selecting" : dragging || arrangedCollection.session?.phase === "dragging" ? "is-dragging" : ""} ${!arranged && view.gridVisible ? "has-grid" : ""}`}
       aria-label={arranged ? "排列视图" : "自由画布"}
       tabIndex={0}
       style={{
@@ -1996,6 +2015,13 @@ export default function Canvas({
       onPointerMove={move}
       onPointerUp={up}
       onPointerCancel={cancelGesture}
+      onLostPointerCapture={(event) => {
+        if (
+          event.target === viewport.current &&
+          gesture.current?.pointerId === event.pointerId
+        )
+          cancelGesture();
+      }}
       onDoubleClick={(event) => {
         if (
           arranged ||

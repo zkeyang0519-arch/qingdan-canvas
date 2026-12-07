@@ -79,6 +79,42 @@ export function chatModelStatus(env: ChatModelEnv) {
   return { configured, model, format, host: url?.host ?? null };
 }
 
+// Check only the saved provider's model catalog. Never forward the chat or
+// expose the provider's raw error, which can contain credentials.
+export async function checkModelAccess(env: ChatModelEnv, signal: AbortSignal) {
+  const config = modelConfig(env);
+  if (!config.configured || !config.url)
+    throw new ChatModelError("MODEL_NOT_CONFIGURED");
+  const url = config.url;
+  url.pathname = url.pathname.replace(/\/+$/u, "") + "/models";
+  const timeout = AbortSignal.timeout(10000);
+  const requestSignal = AbortSignal.any([signal, timeout]);
+  const result = { model: config.model, host: url.host };
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      headers: {
+        Authorization: "Bearer " + config.key,
+        Accept: "application/json",
+        "Cache-Control": "no-cache",
+      },
+      redirect: "manual",
+      signal: requestSignal,
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      return { ...result, status: response.status, listed: null };
+    }
+    const body = asRecord(await readJson(response, requestSignal));
+    const listed = Array.isArray(body?.data)
+      ? body.data.some(item => asRecord(item)?.id === config.model)
+      : null;
+    return { ...result, status: response.status, listed };
+  } catch {
+    throw new ChatModelError(timeout.aborted ? "MODEL_TIMEOUT" : "MODEL_UNAVAILABLE");
+  }
+}
+
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   if (value && typeof value === "object" && !Array.isArray(value))
     return value as Record<string, unknown>;
@@ -560,6 +596,36 @@ export async function generateChatReply(
   fetcher = fetch,
   options: ChatGenerationOptions = {},
 ): Promise<{ reply: AgentReply; usage?: Usage }> {
+  return generateStructuredReply(
+    env,
+    context,
+    {
+      name: "agent_reply",
+      schema: agentReplyJsonSchema,
+      parser: agentReplySchema,
+      example: '{"text":"我们可以先明确目标。","tasks":[],"memories":[]}',
+    },
+    fetcher,
+    options,
+  );
+}
+
+export async function generateStructuredReply<T>(
+  env: ChatModelEnv,
+  context: ChatContext,
+  format: {
+    name: string;
+    schema: object;
+    example: string;
+    parser: {
+      safeParse(
+        value: unknown,
+      ): { success: true; data: T } | { success: false };
+    };
+  },
+  fetcher = fetch,
+  options: ChatGenerationOptions = {},
+): Promise<{ reply: T; usage?: Usage }> {
   const config = modelConfig(env);
   if (!config.configured || !config.url)
     throw new ChatModelError("MODEL_NOT_CONFIGURED");
@@ -583,9 +649,9 @@ export async function generateChatReply(
         text: {
           format: {
             type: "json_schema",
-            name: "agent_reply",
+            name: format.name,
             strict: true,
-            schema: agentReplyJsonSchema,
+            schema: format.schema,
           },
         },
       }
@@ -599,8 +665,8 @@ export async function generateChatReply(
             content: [
               context.instructions,
               "只返回一个符合以下结构的 JSON 对象，Markdown 仅放在 text 字段，整个对象不加代码围栏。",
-              JSON.stringify(agentReplyJsonSchema),
-              '无建议时的 JSON 示例：\n{"text":"我们可以先明确目标。","tasks":[],"memories":[]}',
+              JSON.stringify(format.schema),
+              "无建议时的 JSON 示例：\n" + format.example,
             ].join("\n\n"),
           },
           ...context.messages,
@@ -664,7 +730,7 @@ export async function generateChatReply(
     );
     if (!body) throw new ChatModelError("MODEL_INVALID_RESPONSE");
     const content = responses ? responsesText(body) : completionsText(body);
-    const reply = agentReplySchema.safeParse(parseJson(content));
+    const reply = format.parser.safeParse(parseJson(content));
     if (!reply.success) throw new ChatModelError("MODEL_INVALID_RESPONSE");
     const usage = responseUsage(body.usage, responses);
     return { reply: reply.data, ...(usage ? { usage } : {}) };

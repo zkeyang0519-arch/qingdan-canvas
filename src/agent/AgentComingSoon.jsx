@@ -2,7 +2,7 @@ import React from "react";
 import { Wrench, ArrowLeft } from "lucide-react";
 import "./coming-soon.css";
 
-export default function AgentComingSoon({ onBack }) {
+export default function AgentComingSoon({ onBack, backLabel = "返回画布" }) {
   return (
     <section
       className="agent-coming-soon"
@@ -17,7 +17,7 @@ export default function AgentComingSoon({ onBack }) {
       <p>你可以继续使用画布、排列和轻岛管理待办。</p>
       <button type="button" onClick={onBack}>
         <ArrowLeft size={16} />
-        返回画布
+        {backLabel}
       </button>
     </section>
   );

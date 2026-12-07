@@ -85,3 +85,30 @@ export function nextDeadlineTick(deadlines, now) {
       if (boundary > now) delay = Math.min(delay, boundary - now);
   return delay;
 }
+
+// Relative DDLs are resolved in the time zone in which the capture began.
+// On a DST overlap choose the earlier instant, like the manual date picker.
+export function parseCaptureDeadline(value, timeZone) {
+  if (!value) return null;
+  const input = value.length === 10 ? value + "T23:59" : value;
+  if (timeZone === Intl.DateTimeFormat().resolvedOptions().timeZone)
+    return parseDeadlineInput(input);
+  const wall = Date.parse(input + ":00.000Z");
+  if (!Number.isFinite(wall) || new Date(wall).toISOString().slice(0, 16) !== input)
+    throw Error("截止日期或时间无效，请重新指定。");
+  const format = new Intl.DateTimeFormat("en-CA", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  });
+  const display = instant => {
+    const p = Object.fromEntries(format.formatToParts(instant).map(v => [v.type, v.value]));
+    return p.year + "-" + p.month + "-" + p.day + "T" + p.hour + ":" + p.minute;
+  };
+  // Sample offsets on both sides of any nearby daylight-saving transition.
+  const candidates = [-day, 0, day].map(delta => {
+    const instant = wall + delta;
+    return wall - (Date.parse(display(instant) + "Z") - instant);
+  }).filter(instant => display(instant) === input);
+  if (!candidates.length) throw Error("该时区不存在这个截止时刻，请重新指定。");
+  return new Date(Math.min(...candidates)).toISOString();
+}

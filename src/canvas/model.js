@@ -375,6 +375,14 @@ export function validateWorkspace(value) {
             (Number.isSafeInteger(b.arrangedOrder) && b.arrangedOrder >= 0),
           "待办排列顺序无效。",
         );
+        requireValue(
+          b.parentTaskId === undefined ||
+            (string(b.parentTaskId) &&
+              b.parentTaskId.length > 0 &&
+              b.parentTaskId.length <= 256 &&
+              b.parentTaskId !== b.id),
+          "父待办标识无效。",
+        );
         unique(b.id);
         identity(b.id, `block:${o.id}`);
         requireValue(
@@ -884,10 +892,22 @@ export function restoreTrash(state, batchId) {
     ),
   );
 }
+export function taskBlockCopier(blocks) {
+  const keys = new Map(blocks.map((block) => [block.id, id("b")]));
+  return (block) => {
+    const copy = { ...structuredClone(block), id: keys.get(block.id) };
+    const parent = keys.get(block.parentTaskId);
+    if (parent) copy.parentTaskId = parent;
+    else delete copy.parentTaskId;
+    return copy;
+  };
+}
+
 export function duplicateObjects(state, selected, offset = { x: 24, y: 24 }) {
   const chosen = descendantIds(state.objects, selected);
   const originals = state.objects.filter((o) => chosen.has(o.id));
   const mapping = new Map(originals.map((o) => [o.id, id()]));
+  const copyBlock = taskBlockCopier(originals.flatMap((o) => o.blocks || []));
   const copies = originals.map((o) => ({
     ...structuredClone(o),
     id: mapping.get(o.id),
@@ -901,8 +921,7 @@ export function duplicateObjects(state, selected, offset = { x: 24, y: 24 }) {
     ...(o.type === "note"
       ? {
           blocks: o.blocks.map((b) => ({
-            ...b,
-            id: id("b"),
+            ...copyBlock(b),
             runs: b.runs.map((r) =>
               r.type === "ref"
                 ? { ...r, targetId: mapping.get(r.targetId) || r.targetId }

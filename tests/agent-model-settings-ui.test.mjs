@@ -106,6 +106,95 @@ test("主模型和默认模型都需要明确应用", async () => {
     await act(async () => root.unmount());
   }
 });
+test("助手 BYOK 可单独选择、检查和新建，保留聊天模型选择", async () => {
+  const root = createRoot(document.getElementById("root"));
+  const calls = [];
+  const target = { canvasId: "canvas", sectionId: "ungrouped" };
+  function App() {
+    const [catalog, setCatalog] = useState({
+      ...initial,
+      assistantId: null,
+      modelsEndpoint: "/api/agent/chat/models",
+      apiFormats: ["responses", "chat_completions"],
+    });
+    return React.createElement(Picker, {
+      inline: true,
+      catalog,
+      selected: "xingchi",
+      assistantTarget: target,
+      onCatalog: setCatalog,
+      onChoose() {
+        assert.fail("unexpected chat model change");
+      },
+      call: async (route, { body }) => {
+        calls.push({ route, body });
+        if (route.endsWith("/arranged-connection"))
+          return {
+            status: 200,
+            listed: true,
+            model: "assistant-test",
+            host: "models.example.com",
+          };
+        if (body.action === "assistant")
+          return { ...catalog, assistantId: body.id };
+        return {
+          ...catalog,
+          added: "new-assistant",
+          assistantId: "new-assistant",
+          profiles: [
+            ...catalog.profiles,
+            {
+              id: "new-assistant",
+              model: body.model,
+              service: body.service,
+              configured: true,
+            },
+          ],
+        };
+      },
+    });
+  }
+  await act(async () => root.render(React.createElement(App)));
+  const field = (label) =>
+    document.querySelector('[aria-label="' + label + '"]');
+  try {
+    assert.equal(field("排列助手模型").value, "");
+    await choose("排列助手模型", "deepseek");
+    assert.equal(calls.length, 0);
+    assert.equal(button("检查助手连接").disabled, true);
+    await act(async () => button("保存排列助手模型").click());
+    assert.deepEqual(calls[0].body, { action: "assistant", id: "deepseek" });
+    await act(async () => button("检查助手连接").click());
+    assert.deepEqual(calls[1], {
+      route: "/api/agent/chat/arranged-connection",
+      body: target,
+    });
+    assert.match(document.body.textContent, /通过连接检查/);
+    await choose("排列助手模型", "");
+    await act(async () => button("保存排列助手模型").click());
+    assert.deepEqual(calls[2].body, { action: "assistant", id: null });
+    await act(async () => button("新建助手连接").click());
+    const form = document.querySelector(".qd-model-form");
+    for (const [key, value] of Object.entries({
+      service: "整理服务",
+      model: "assistant-test",
+      baseUrl: "https://models.example.com/v1",
+      apiFormat: "chat_completions",
+      apiKey: "fake-assistant-only",
+    }))
+      form.querySelector('[name="' + key + '"]').value = value;
+    await act(async () => button("保存并用于助手").click());
+    assert.equal(calls.at(-1).body.useForAssistant, true);
+    assert.equal(calls.at(-1).body.apiFormat, "chat_completions");
+    assert.equal(field("排列助手模型").value, "new-assistant");
+    assert.equal(field("当前对话主模型").value, "xingchi");
+    assert.equal(field("新对话默认模型").value, "xingchi");
+    assert.equal(document.querySelector("[name=apiKey]"), null);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 test("DeepSeek 官方入口预填地址和模型，密钥由用户在界面填写", async () => {
   const root = createRoot(document.getElementById("root"));
   await act(async () =>

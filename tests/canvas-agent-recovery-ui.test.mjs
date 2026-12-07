@@ -60,7 +60,7 @@ const { default: CanvasWorkspace } = await import(
 );
 rmSync(dir, { recursive: true, force: true });
 test.after(() => dom.window.close());
-test("saved Agent preferences retain the module and batch recovery without validation UI", () => {
+test("saved Agent preferences reopen the project dialog over arrangement with batch recovery", () => {
   const state = createWorkspace();
   const boardId = state.boards[0].id;
   state.preferences.views[boardId] = {
@@ -72,6 +72,7 @@ test("saved Agent preferences retain the module and batch recovery without valid
     current: { current: state },
     update() {},
     end() {},
+    assets: new Map(),
     members: [],
     profiles: [],
     status: "saved",
@@ -97,14 +98,15 @@ test("saved Agent preferences retain the module and batch recovery without valid
       "",
     /保存|存储/,
   );
-  assert.ok(document.querySelector(".agent-mode"));
+  assert.ok(document.querySelector(".arranged-mode"));
+  assert.ok(document.querySelector('[role="dialog"][aria-label="项目助手"]'));
   assert.equal(document.querySelector('[aria-label="Agent 验证"]'), null);
   assert.equal(document.querySelector('[aria-label="画布工具"]'), null);
   assert.equal(
     [...document.querySelectorAll(".view-mode-switch button")]
       .find((button) => button.textContent.trim() === "Agent")
       ?.getAttribute("aria-pressed"),
-    "true",
+    undefined,
   );
   rendered.window.close();
 });

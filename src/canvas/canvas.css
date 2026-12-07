@@ -504,8 +504,13 @@ a:focus-visible,
   background-position: var(--grid-x) var(--grid-y);
 }
 .canvas.space-pan,
-.canvas.is-dragging {
+.canvas.is-dragging,
+.canvas.is-dragging:not(.arranged) * {
   cursor: grabbing;
+}
+.canvas.is-selecting,
+.canvas.is-selecting * {
+  cursor: crosshair !important;
 }
 .canvas-world,
 .canvas-drag-layer {
