@@ -73,10 +73,15 @@ import {
 } from "./TaskDeadline.jsx";
 import { HoverText } from "./ChecklistParts.jsx";
 import ProjectTabs from "./ProjectTabs.jsx";
+import ProjectIsland from "./ProjectIsland.jsx";
 import { EditableBlock, RichText, ProseBody } from "./Note.jsx";
 import { TodoActions, ChecklistMenu, useTodoTools } from "./TodoTools.jsx";
 import { TaskAuthorAvatar } from "./TaskAuthors.jsx";
-import { formatCreatedAt } from "./dateFormat.js";
+import {
+  formatCreatedAt,
+  formatTaskDate,
+  formatTaskSchedule,
+} from "./dateFormat.js";
 import QuickTaskLibrary from "./QuickTaskLibrary.jsx";
 import { useQuickTasks } from "./useQuickTasks.js";
 import { Modal } from "./Panels.jsx";
@@ -86,10 +91,54 @@ import { prepareImageFile } from "./image-import.js";
 import TaskCompletionMotion from "./TaskCompletionMotion.jsx";
 import { captureCompletionSource } from "./taskCompletionMotion.js";
 import useArrangedClipboard from "./useArrangedClipboard.jsx";
-import useTaskDrag from "./useTaskDrag.js";
+import useTaskDrag, { taskDragDistance } from "./useTaskDrag.js";
+import { useAssessment } from "../assessment/useAssessment.js";
+import {
+  AssessmentBadge,
+  AssessmentDialog,
+  TaskReview,
+} from "../assessment/AssessmentPanel.jsx";
 import "./arranged.css";
 
 const DeadlineCalendar = lazy(() => import("./DeadlineCalendar.jsx"));
+
+function PendingTaskTime({ block, created, deadline, clock }) {
+  const { createdAt, dueAt, dueStartAt } = block;
+  const scheduled = deadline.status !== "none";
+  const fullSchedule = scheduled
+    ? `${dueStartAt ? "时间" : "截止"} ${formatDeadlineRange(dueAt, dueStartAt)}`
+    : "";
+  return (
+    <>
+      {created && (
+        <time
+          className="todo-creation-time"
+          dateTime={createdAt}
+          title={`创建于 ${created}`}
+          aria-label={`创建于 ${created}`}
+        >
+          创建于 {formatTaskDate(createdAt, clock)}
+        </time>
+      )}
+      {scheduled && (
+        <span
+          className="todo-schedule"
+          title={`${fullSchedule} · ${deadline.relative}`}
+        >
+          <time
+            className="todo-due-time"
+            dateTime={dueAt}
+            aria-label={fullSchedule}
+          >
+            <CalendarDays size={13} aria-hidden="true" />
+            <span>{formatTaskSchedule(dueAt, dueStartAt, clock)}</span>
+          </time>
+          <span className="todo-deadline-status">{deadline.shortRelative}</span>
+        </span>
+      )}
+    </>
+  );
+}
 
 const sideLabel = (side) => (side === "left" ? "左侧" : "右侧");
 const isEditor = (target) =>
@@ -199,6 +248,8 @@ function ChecklistPane({
   onDeadlineSave,
   activeMotions,
   onCompletion,
+  assessment,
+  openAssessment,
 }) {
   const { state, update } = workspace;
   const root = useRef(null),
@@ -208,6 +259,7 @@ function ChecklistPane({
     [located, setLocated] = useState(null),
     [collapsed, setCollapsed] = useState(() => new Set());
   const todoTools = useTodoTools();
+  const deselect = useRef(null);
   const frozen =
     blocked ||
     !page ||
@@ -325,6 +377,15 @@ function ChecklistPane({
       } else if (!page) onCreate(side);
     },
     flushDraft: () => draftApi.current?.save() ?? true,
+    editTask: edit,
+    foldTasks: (keys, fold) =>
+      setCollapsed((previous) => {
+        const next = new Set(previous);
+        for (const key of keys)
+          if (fold) next.add(key);
+          else next.delete(key);
+        return next;
+      }),
     editSelected: () => {
       const task = page?.tasks.find(
         (t) => selected.includes(t.key) && t.block.done === (side === "right"),
@@ -332,13 +393,24 @@ function ChecklistPane({
       if (task) edit(task);
     },
     locate: (...objectIds) => {
-      if (
-        collapsed.size &&
-        page.tasks.some(
-          (t) => hidden.has(t.key) && objectIds.includes(t.note.id),
-        )
-      )
-        setCollapsed(new Set());
+      if (collapsed.size) {
+        // The assistant may have inserted a child in this same render turn.
+        const latest = panePages(workspace.current.current, boardId).pages.find(
+          (p) => p.id === page.id,
+        );
+        const byId = new Map(latest?.tasks.map((t) => [t.key, t]));
+        const next = new Set(collapsed);
+        for (const task of byId.values()) {
+          if (!objectIds.includes(task.note.id)) continue;
+          for (
+            let parent = byId.get(task.rowParent);
+            parent;
+            parent = byId.get(parent.rowParent)
+          )
+            next.delete(parent.key);
+        }
+        if (next.size !== collapsed.size) setCollapsed(next);
+      }
       setLocated(objectIds);
     },
     element: root.current,
@@ -376,6 +448,7 @@ function ChecklistPane({
         : null;
     const text = task.article ? objectLabel(task.note) : blockText(task.block),
       deadline = deadlineInfo(task.block, clock),
+      created = formatCreatedAt(task.block.createdAt),
       isEditing =
         editing?.noteId === task.note.id &&
         (task.article || editing.blockId === task.key);
@@ -438,30 +511,73 @@ function ChecklistPane({
         }}
         onDragStart={(e) => e.preventDefault()}
         onPointerDown={(e) => {
+          deselect.current = null;
           if (
             !e.target.closest(
-              "button,input,textarea,[contenteditable=true],.task-deadline-popover",
+              "button,input,textarea,a,[contenteditable=true],.task-deadline-popover",
             )
           ) {
             if (e.button === 0 && !e.target.closest("a"))
               e.currentTarget
                 .closest(".todo-panel-body")
                 ?.focus({ preventScroll: true });
-            onSelect(
-              side,
-              e.shiftKey
-                ? selected.includes(task.key)
-                  ? selected.filter((k) => k !== task.key)
-                  : [...selected, task.key]
-                : [task.key],
-            );
+            // Wait for release before deselecting: a second press may start a drag.
+            if (
+              e.button === 0 &&
+              !e.shiftKey &&
+              selected.length === 1 &&
+              selected[0] === task.key
+            ) {
+              deselect.current = {
+                id: e.pointerId,
+                key: task.key,
+                x: e.clientX,
+                y: e.clientY,
+              };
+            } else {
+              onSelect(
+                side,
+                e.shiftKey
+                  ? selected.includes(task.key)
+                    ? selected.filter((k) => k !== task.key)
+                    : [...selected, task.key]
+                  : [task.key],
+              );
+            }
           }
           if (!isEditing) drag.start(e, task);
         }}
-        onPointerMove={drag.move}
-        onPointerUp={drag.release}
-        onPointerCancel={drag.finish}
-        onLostPointerCapture={drag.finish}
+        onPointerMove={(e) => {
+          const press = deselect.current;
+          if (
+            press &&
+            Math.hypot(e.clientX - press.x, e.clientY - press.y) >=
+              taskDragDistance
+          )
+            deselect.current = null;
+          drag.move(e);
+        }}
+        onPointerUp={(e) => {
+          const press = deselect.current;
+          deselect.current = null;
+          drag.release(e);
+          if (
+            press &&
+            press.id === e.pointerId &&
+            press.key === task.key &&
+            Math.hypot(e.clientX - press.x, e.clientY - press.y) <
+              taskDragDistance
+          )
+            onSelect(side, []);
+        }}
+        onPointerCancel={() => {
+          deselect.current = null;
+          drag.finish();
+        }}
+        onLostPointerCapture={() => {
+          deselect.current = null;
+          drag.finish();
+        }}
       >
         {dropTarget?.key === task.key && dropTarget.placement === "inside" && (
           <span className="todo-nest-hint" role="status">
@@ -503,6 +619,7 @@ function ChecklistPane({
               e.currentTarget.closest(".todo-row"),
             );
             workspace.toggleBlock(task.note.id, task.key);
+            assessment.completed(task);
             if (source)
               onCompletion({
                 eventId: id("completion"),
@@ -637,7 +754,7 @@ function ChecklistPane({
               </HoverText>
             )}
           </div>
-          {formatCreatedAt(task.block.createdAt) && (
+          {(created || (!task.block.done && deadline.status !== "none")) && (
             <div className="todo-created-meta">
               {task.childCount > 0 &&
                 (task.visibleChildren > 0 ? (
@@ -667,25 +784,30 @@ function ChecklistPane({
                     子待办 {task.completedChildren}/{task.childCount}
                   </span>
                 ))}
-              <time dateTime={task.block.createdAt} title="待办创建时间">
-                {deadline.status !== "none" && !task.block.done && "创建 "}
-                {formatCreatedAt(task.block.createdAt)}
-              </time>
-              {task.block.dueAt &&
-                !task.block.done &&
-                deadline.status !== "none" && (
-                  <time className="todo-due-time" dateTime={task.block.dueAt}>
-                    {task.block.dueStartAt ? "时间 " : "截止 "}
-                    {formatDeadlineRange(
-                      task.block.dueAt,
-                      task.block.dueStartAt,
-                    )}
+              {task.block.done ? (
+                <>
+                  <time dateTime={task.block.createdAt} title="待办创建时间">
+                    {created}
                   </time>
-                )}
-              {deadline.status !== "none" && (
-                <span className="todo-deadline-status">
-                  {deadline.relative}
-                </span>
+                  {deadline.status !== "none" && (
+                    <span className="todo-deadline-status">
+                      {deadline.relative}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <PendingTaskTime
+                  block={task.block}
+                  created={created}
+                  deadline={deadline}
+                  clock={clock}
+                />
+              )}
+              {!isEditing && (
+                <AssessmentBadge
+                  item={assessment.rows.get(task.key)}
+                  onClick={() => openAssessment(task)}
+                />
               )}
             </div>
           )}
@@ -1060,6 +1182,19 @@ function ChecklistPane({
                 tabIndex={0}
                 aria-label={`${label}已完成清单`}
               >
+                {assessment.offer && !blocked && (
+                  <TaskReview
+                    compact
+                    key={
+                      assessment.offer.subject.completedAt +
+                      assessment.offer.subject.id
+                    }
+                    item={assessment.rows.get(assessment.offer.subject.id)}
+                    estimate={assessment.offer.estimate}
+                    assessment={assessment}
+                    onClose={assessment.dismiss}
+                  />
+                )}
                 {renderRows(true)}
                 {!completed.length &&
                   !activeMotions.some((motion) => motion.reverse) && (
@@ -1103,10 +1238,12 @@ export default function ArrangedWorkspace({
   dockedCollectionId,
   hideCollection = false,
   libraryKey,
+  agentAnchorRef,
+  onAskAssistant,
 }) {
   const { state, update } = workspace;
   const clock = useDeadlineClock(state.objects);
-  const resolved = panePages(state, boardId);
+  const resolved = useMemo(() => panePages(state, boardId), [state, boardId]);
   const panelId = useId();
   const [motions, setMotions] = useState([]);
   const activeMotions = motions.filter(
@@ -1133,6 +1270,11 @@ export default function ArrangedWorkspace({
     pendingLocate = useRef(null),
     pendingAdd = useRef(false);
   const [selected, setSelected] = useState({ side: "left", keys: [] });
+  const [foldedPage, setFoldedPage] = useState(null);
+  const folded =
+    resolved.view === "list" &&
+    !!resolved.page &&
+    foldedPage === resolved.page.id;
   const [projectMenu, setProjectMenu] = useState(null);
   const [dialog, setDialog] = useState(null),
     [title, setTitle] = useState(""),
@@ -1159,6 +1301,42 @@ export default function ArrangedWorkspace({
   const [quickTaskLibraryOpen, setQuickTaskLibraryOpen] = useState(false);
   const quickTaskLibrary = useQuickTasks(libraryKey, quickTaskLibraryOpen);
   const modalDialog = dialog && dialog.type !== "deadline";
+  const assessment = useAssessment({
+    account: libraryKey,
+    room: boardId,
+    page: resolved.page,
+    workspace,
+    blocked: !!(
+      blocked ||
+      dialog ||
+      quickTaskLibraryOpen ||
+      folded ||
+      resolved.view !== "list"
+    ),
+    moving: activeMotions.length > 0,
+    onToast,
+  });
+  const openAssessment = (task, review = false) => {
+    const trigger = document.activeElement?.closest?.(".qd-task-assessment");
+    navigate(() =>
+      setDialog({
+        type: "assessment",
+        taskId: task.key,
+        pageId: resolved.page?.id,
+        review,
+        trigger,
+      }),
+    );
+  };
+  useEffect(() => {
+    if (
+      dialog?.type === "assessment" &&
+      (dialog.pageId !== resolved.page?.id ||
+        !assessment.rows.has(dialog.taskId) ||
+        blocked)
+    )
+      setDialog(null);
+  }, [dialog, resolved.page?.id, assessment.rows, blocked]);
   const objectMap = useMemo(
     () => new Map(state.objects.map((o) => [o.id, o])),
     [state.objects],
@@ -1207,8 +1385,16 @@ export default function ArrangedWorkspace({
     clipboard.close();
     action();
   };
+  const toggleProject = () =>
+    navigate(() => {
+      setDialog(null);
+      setMotions([]);
+      setSelected({ side: "left", keys: [] });
+      setFoldedPage(folded ? null : resolved.page?.id);
+    });
   const choose = (side, pageId) =>
     navigate(() => {
+      setFoldedPage(null);
       update((s) => choosePanePage(s, boardId, side, pageId), {
         record: false,
         navigation: true,
@@ -1218,6 +1404,7 @@ export default function ArrangedWorkspace({
     });
   const changeView = (view) =>
     navigate(() => {
+      setFoldedPage(null);
       setDialog(null);
       setSelected({ side: "left", keys: [] });
       update((s) => setArrangedView(s, boardId, view), {
@@ -1397,8 +1584,17 @@ export default function ArrangedWorkspace({
     boardId,
     libraryKey,
     selected,
-    blocked: !!(clipboardBlocked || dialog || projectMenu),
+    blocked: !!(clipboardBlocked || folded || dialog || projectMenu),
     beforeAction: navigate,
+    onAssess: libraryKey ? openAssessment : undefined,
+    allowReview: assessment.enabled,
+    onAskAssistant: onAskAssistant
+      ? (task, follow = false) => {
+          const side = task.block.done ? "right" : "left";
+          setSelected({ side, keys: [task.key] });
+          onAskAssistant({ pageId: resolved.page.id, id: task.key, follow });
+        }
+      : undefined,
     onAddChild: (task) =>
       panes.current[task.block.done ? "right" : "left"].current?.addNote(
         task.key,
@@ -1407,6 +1603,7 @@ export default function ArrangedWorkspace({
     pasteText,
   });
   const addImages = async (files, pageId = currentPage()?.id) => {
+    if (!files.length) return;
     if (
       workspace.readOnly ||
       !pageId ||
@@ -1533,9 +1730,129 @@ export default function ArrangedWorkspace({
   });
   apiRef.current = {
     isBlocked: () => !!dialog || !!projectMenu || clipboard.isOpen || blocked,
+    selectedTasks: () => selected.keys,
+    revealChanges: (pageId, effects) => {
+      if (folded || resolved.view !== "list" || pageId !== resolved.page?.id)
+        return;
+      const current = currentPage();
+      // Match the manual transition for individual checks without animating
+      // hundreds of rows or opening the user's private review prompt.
+      if (effects.length === 1) {
+        const key = effects[0].id;
+        const before = resolved.page.tasks.find((t) => t.key === key);
+        const after = current?.tasks.find((t) => t.key === key);
+        if (before && after && before.block.done !== after.block.done) {
+          const node = [
+            ...(main.current?.querySelectorAll("[data-task-id]") || []),
+          ].find((n) => n.dataset.taskId === key);
+          const source = captureCompletionSource(node);
+          if (source)
+            setMotions((list) => [
+              ...list,
+              {
+                pageId,
+                eventId: id("completion"),
+                itemId: key,
+                reverse: before.block.done,
+                source,
+                manual: false,
+              },
+            ]);
+        }
+      }
+      for (const side of ["left", "right"]) {
+        const ids = effects
+          .filter((effect) =>
+            current?.tasks.some(
+              (t) => t.key === effect.id && t.block.done === (side === "right"),
+            ),
+          )
+          .map((effect) => effect.noteId);
+        if (ids.length) panes.current[side].current?.locate(...ids);
+      }
+    },
+    canApplyAssistant: () =>
+      !blocked && !dialog && !editing && !projectMenu && !quickTaskLibraryOpen,
+    runTaskUI: ({ op, items, value }, pageId) => {
+      if (folded) setFoldedPage(null);
+      if (
+        blocked ||
+        dialog ||
+        editing ||
+        quickTaskLibraryOpen ||
+        resolved.page?.id !== pageId
+      )
+        throw Error("请回到原项目并结束正在进行的编辑。");
+      const task = items[0];
+      const side = task?.block.done ? "right" : "left";
+      const pane = panes.current[side].current;
+      if (op === "calendar" || op === "list") {
+        changeView(op);
+        return;
+      }
+      if (op === "quick") {
+        setQuickTaskLibraryOpen(true);
+        return;
+      }
+      if (op === "attach") {
+        imagePage.current = pageId;
+        input.current.click();
+        return;
+      }
+      if (op === "paste") {
+        pasteText(value, "", pageId);
+        return;
+      }
+      if (op === "useQuick") {
+        useQuickTask({ text: value });
+        return;
+      }
+      if (op === "assessment" || op === "review") {
+        if (op === "review" && (!assessment.enabled || !task.block.done))
+          throw Error("请先开启本机经验库，再为已完成待办复盘。");
+        openAssessment(task, op === "review");
+        return;
+      }
+      if (!pane || resolved.view !== "list")
+        throw Error("请切回排列的清单视图后重试。");
+      if (op === "deselect") {
+        setSelected({ side, keys: [] });
+        return;
+      }
+      if (op === "select") {
+        if (items.some((t) => t.block.done !== task.block.done))
+          throw Error("请在同一栏选择待办。");
+        activate(side);
+        setSelected({ side, keys: items.map((t) => t.key) });
+        pane.locate(...items.map((t) => t.note.id));
+        return;
+      }
+      if (op === "expand" || op === "collapse") {
+        if (!items.some((t) => t.visibleChildren))
+          throw Error("指定待办没有可折叠的同栏子项。");
+        for (const name of ["left", "right"]) {
+          panes.current[name].current?.foldTasks(
+            items
+              .filter((t) => t.block.done === (name === "right"))
+              .map((t) => t.key),
+            op === "collapse",
+          );
+        }
+        return;
+      }
+      if (op === "edit" || op === "editTime") {
+        if (task.locked) throw Error("待办已锁定。");
+        pane.locate(task.note.id);
+        if (op === "edit") pane.editTask(task);
+        else openDeadline(pageId, task);
+        return;
+      }
+      throw Error("当前界面不支持此操作。");
+    },
     beforeNavigate: navigate,
     revealAddedTodos: (pageId, noteIds) => {
       if (
+        folded ||
         resolved.view !== "list" ||
         resolved.page?.id !== pageId ||
         blocked ||
@@ -1546,7 +1863,7 @@ export default function ArrangedWorkspace({
       panes.current.left.current?.locate(...noteIds);
     },
     addNote: () => {
-      if (resolved.view === "calendar") {
+      if (folded || resolved.view === "calendar") {
         pendingAdd.current = true;
         changeView("list");
         return;
@@ -1633,7 +1950,7 @@ export default function ArrangedWorkspace({
     },
     clearSelection: () => setSelected({ side: resolved.active, keys: [] }),
     selectAll: () => {
-      if (resolved.view === "calendar") return;
+      if (folded || resolved.view === "calendar") return;
       const page = currentPage();
       if (page)
         setSelected({
@@ -1721,6 +2038,8 @@ export default function ArrangedWorkspace({
       <ProjectTabs
         pages={resolved.pages}
         page={resolved.page}
+        folded={folded}
+        onToggle={resolved.view === "list" ? toggleProject : undefined}
         onChoose={(pageId) => choose("left", pageId)}
         onCreate={() => create("left")}
         onRename={(page) => rename("left", page)}
@@ -1735,8 +2054,39 @@ export default function ArrangedWorkspace({
       />
       <div className="arranged-toolbar">
         <div className="arranged-project-heading">
-          <Frame size={15} aria-hidden="true" />
-          <span title={pageTitle}>{pageTitle}</span>
+          <button
+            type="button"
+            className="project-fold-trigger"
+            aria-controls={panelId}
+            aria-expanded={resolved.view === "list" ? !folded : undefined}
+            aria-label={
+              (resolved.view === "calendar"
+                ? "返回项目清单："
+                : folded
+                  ? "展开项目清单："
+                  : "收起项目清单：") + pageTitle
+            }
+            title={
+              resolved.view === "calendar"
+                ? "返回项目清单"
+                : folded
+                  ? "展开项目清单"
+                  : "收起清单，查看最近截止的待办"
+            }
+            onClick={
+              resolved.view === "calendar"
+                ? () => changeView("list")
+                : toggleProject
+            }
+          >
+            <Frame size={15} aria-hidden="true" />
+            <span title={pageTitle}>{pageTitle}</span>
+            <ChevronDown
+              size={15}
+              className="project-fold-chevron"
+              aria-hidden="true"
+            />
+          </button>
           {resolved.page?.group && (
             <>
               <button
@@ -1768,6 +2118,9 @@ export default function ArrangedWorkspace({
             </>
           )}
         </div>
+        {agentAnchorRef && (
+          <div className="agent-top-slot" ref={agentAnchorRef} />
+        )}
         <div>
           <button
             type="button"
@@ -1775,7 +2128,10 @@ export default function ArrangedWorkspace({
             aria-label="打开常用清单"
             title="打开常用清单库"
             disabled={blocked || workspace.readOnly}
-            onClick={() => setQuickTaskLibraryOpen(true)}
+            onClick={() => {
+              setFoldedPage(null);
+              setQuickTaskLibraryOpen(true);
+            }}
           >
             <BookmarkPlus size={15} />
             常用
@@ -1788,7 +2144,7 @@ export default function ArrangedWorkspace({
             <button
               type="button"
               aria-label="切换到清单"
-              aria-pressed={resolved.view === "list"}
+              aria-pressed={resolved.view === "list" && !folded}
               onClick={() => changeView("list")}
             >
               <ListTodo size={14} />
@@ -1908,60 +2264,94 @@ export default function ArrangedWorkspace({
           </Suspense>
         </div>
       ) : (
-        <div
-          className="arranged-columns"
-          role="tabpanel"
-          id={panelId}
-          aria-label={resolved.page?.title || "项目清单"}
-        >
-          {["left", "right"].map((side) => (
-            <ChecklistPane
-              key={`${side}:${resolved[side]?.id || "empty"}`}
-              side={side}
-              page={resolved[side]}
-              active={resolved.active === side}
-              workspace={workspace}
-              boardId={boardId}
-              blocked={blocked || !!modalDialog}
-              editing={editing}
-              onEdit={onEdit}
-              onExit={onExit}
-              selected={selected.side === side ? selected.keys : []}
-              onSelect={(side, keys) => {
-                activate(side);
-                setSelected({ side, keys });
-              }}
-              onCreate={create}
-              onCollect={collect}
-              onClearCompleted={clearCompleted}
-              onPickImages={(pageId) => {
-                imagePage.current = pageId;
-                input.current.click();
-              }}
-              onReference={onReference}
-              onReferencePicker={onReferencePicker}
-              onImagePreview={onImagePreview}
-              onCollection={onCollection}
-              onActivate={activate}
-              assetUrls={assetUrls}
-              objectMap={objectMap}
-              apiRef={panes.current[side]}
-              onToast={onToast}
+        <>
+          {folded && (
+            <ProjectIsland
+              page={resolved.page}
+              id={panelId}
               clock={clock}
-              activeMotions={activeMotions}
-              onCompletion={(motion) =>
-                setMotions((list) => [
-                  ...list,
-                  { ...motion, pageId: resolved.page.id },
-                ])
-              }
-              onDeadline={openDeadline}
-              deadlineEditor={dialog?.type === "deadline" ? dialog : null}
-              onDeadlineClose={closeDeadline}
-              onDeadlineSave={saveDeadline}
+              onExpand={toggleProject}
+              blocked={blocked || !!dialog || workspace.readOnly}
+              onComplete={(task) => {
+                const live = writablePage(
+                  workspace.current.current,
+                  boardId,
+                  resolved.page.id,
+                )?.tasks.find(
+                  (item) =>
+                    item.key === task.key && item.note.id === task.note.id,
+                );
+                if (
+                  !live ||
+                  live.block.done ||
+                  live.locked ||
+                  blocked ||
+                  workspace.readOnly
+                )
+                  return;
+                workspace.toggleBlock(live.note.id, live.key);
+                assessment.completed(live);
+              }}
             />
-          ))}
-        </div>
+          )}
+          <div
+            className="arranged-columns"
+            hidden={folded}
+            role="tabpanel"
+            id={folded ? undefined : panelId}
+            aria-label={resolved.page?.title || "项目清单"}
+          >
+            {["left", "right"].map((side) => (
+              <ChecklistPane
+                key={`${side}:${resolved[side]?.id || "empty"}`}
+                side={side}
+                page={resolved[side]}
+                active={resolved.active === side}
+                workspace={workspace}
+                boardId={boardId}
+                blocked={blocked || !!modalDialog}
+                editing={editing}
+                onEdit={onEdit}
+                onExit={onExit}
+                selected={selected.side === side ? selected.keys : []}
+                onSelect={(side, keys) => {
+                  activate(side);
+                  setSelected({ side, keys });
+                }}
+                onCreate={create}
+                onCollect={collect}
+                onClearCompleted={clearCompleted}
+                onPickImages={(pageId) => {
+                  imagePage.current = pageId;
+                  input.current.click();
+                }}
+                onReference={onReference}
+                onReferencePicker={onReferencePicker}
+                onImagePreview={onImagePreview}
+                onCollection={onCollection}
+                onActivate={activate}
+                assetUrls={assetUrls}
+                objectMap={objectMap}
+                apiRef={panes.current[side]}
+                onToast={onToast}
+                clock={clock}
+                activeMotions={activeMotions}
+                assessment={assessment}
+                openAssessment={openAssessment}
+                onCompletion={(motion) =>
+                  setMotions((list) => [
+                    ...list,
+                    { ...motion, pageId: resolved.page.id },
+                  ])
+                }
+                onDeadline={openDeadline}
+                deadlineEditor={dialog?.type === "deadline" ? dialog : null}
+                onDeadlineClose={closeDeadline}
+                onDeadlineSave={saveDeadline}
+              />
+            ))}
+          </div>
+        </>
       )}
       {activeMotions.map((entry) => (
         <TaskCompletionMotion
@@ -1975,6 +2365,27 @@ export default function ArrangedWorkspace({
           }
         />
       ))}
+      {dialog?.type === "assessment" && dialog.pageId === resolved.page?.id && (
+        <AssessmentDialog
+          assessment={assessment}
+          taskId={dialog.taskId}
+          review={dialog.review}
+          onClose={() => {
+            if (dialog.review && assessment.offer?.subject.id === dialog.taskId)
+              assessment.dismiss();
+            setDialog(null);
+            // navigate() blurs the checklist before opening any dialog.
+            if (dialog.trigger)
+              requestAnimationFrame(() => {
+                if (
+                  dialog.trigger.isConnected &&
+                  document.activeElement === document.body
+                )
+                  dialog.trigger.focus({ preventScroll: true });
+              });
+          }}
+        />
+      )}
       {quickTaskLibraryOpen && (
         <QuickTaskLibrary
           items={quickTaskLibrary.items}

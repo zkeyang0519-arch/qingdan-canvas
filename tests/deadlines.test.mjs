@@ -14,6 +14,7 @@ import { resolveCaptureTimes } from "../shared/agent/capture-time.ts";
 import * as arranged from "../src/canvas/arranged-model.js";
 import { todoPages } from "../src/canvas/todoPages.js";
 import * as selection from "../src/canvas/deadlineInput.js";
+import { formatTaskDate, formatTaskSchedule } from "../src/canvas/dateFormat.js";
 
 const dueAt = "2026-10-22T02:00:00.000Z";
 const dueStartAt = "2026-10-19T16:00:00.000Z";
@@ -379,6 +380,46 @@ test("时间按天小时分钟显示，不会把未到一分钟错误显示为�
     "已超时 1 天 1 小时 1 分钟",
   );
   assert.equal(deadlines.deadlineInfo(block, end - 172800000).compact, "2天");
+});
+
+test("未完成待办简写倒计时，悬停仍可精确到分钟", () => {
+  const end = Date.parse(dueAt);
+  const before = deadlines.deadlineInfo({ dueAt }, end - 90_060_000);
+  assert.equal(before.shortRelative, "剩余 1天1小时");
+  assert.equal(before.relative, "剩余 1 天 1 小时 1 分钟");
+  assert.equal(
+    deadlines.deadlineInfo({ dueAt }, end + 8_160_000).shortRelative,
+    "已超时 2小时16分",
+  );
+  assert.equal(
+    deadlines.deadlineInfo({ dueAt }, end - 1).shortRelative,
+    "剩余不足1分钟",
+  );
+  assert.equal(
+    deadlines.deadlineInfo({ dueAt }, end - 360_000).shortRelative,
+    "剩余 6分钟",
+  );
+});
+
+test("未完成待办按本地日历简写日期，同一天的区间仅显示一次日期", () => {
+  const now = new Date(2026, 11, 7, 18, 46).getTime();
+  const at = (day, hour, minute) =>
+    new Date(2026, 11, day, hour, minute).toISOString();
+  assert.equal(formatTaskDate(at(7, 9, 5), now), "12/07 09:05");
+  assert.equal(formatTaskSchedule(at(7, 20, 0), null, now), "今天 20:00 截止");
+  assert.equal(formatTaskSchedule(at(11, 23, 59), null, now), "12/11 23:59 截止");
+  assert.equal(
+    formatTaskSchedule(at(8, 11, 30), at(8, 10, 0), now),
+    "明天 10:00–11:30",
+  );
+  assert.equal(
+    formatTaskSchedule(at(8, 0, 15), at(7, 23, 45), now),
+    "今天 23:45 – 明天 00:15",
+  );
+  assert.equal(
+    formatTaskSchedule(at(32, 9, 0), at(31, 17, 0), now),
+    "12/31 17:00 – 2027/01/01 09:00",
+  );
 });
 
 test("日期输入按本机时区转换，重开时还原且拒绝不存在的日期", () => {

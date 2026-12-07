@@ -234,7 +234,17 @@ export function useRoomWorkspace(room, user, { draftIdentity } = {}) {
         if (event.data === "pong") return;
         try {
           const message = JSON.parse(event.data);
-          if (message.type === "presence") {
+          if (message.type === "assistant-review") {
+            window.dispatchEvent(
+              new CustomEvent("qingdan-assistant-review", {
+                detail: {
+                  account: user.id,
+                  room: room.id,
+                  revision: message.revision,
+                },
+              }),
+            );
+          } else if (message.type === "presence") {
             setMembers(message.members);
             if (Array.isArray(message.profiles)) {
               profileDirectory.current = message.profiles;

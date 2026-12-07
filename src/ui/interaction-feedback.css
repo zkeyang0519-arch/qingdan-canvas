@@ -9,7 +9,7 @@
   ):not(.island-resize-handle):active {
   filter: brightness(0.9);
 }
-:where(.agent-actions, .qd-memory-editor, .ops-toolbar, .ops-map-toolbar)
+:where(.agent-actions, .qd-memory-editor)
   [aria-busy="true"] {
   cursor: progress;
 }

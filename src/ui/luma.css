@@ -118,7 +118,7 @@ select {
   background: var(--luma-soft);
   color: var(--luma-ink);
 }
-.cloud-canvas .nav-end :is(.help-button, .ops-nav-entry, .share-button) {
+.cloud-canvas .nav-end :is(.help-button, .share-button) {
   border-radius: 18px;
   padding: 0 11px;
   height: 33px;
@@ -340,7 +340,7 @@ select {
   gap: 10px;
   color: var(--luma-ink);
 }
-.cloud-canvas .arranged-project-heading > svg {
+.cloud-canvas .project-fold-trigger > svg:first-child {
   width: 32px;
   height: 32px;
   padding: 8px;
@@ -348,7 +348,7 @@ select {
   background: #e9dfcc;
   color: #968463;
 }
-.cloud-canvas .arranged-project-heading > span {
+.cloud-canvas .project-fold-trigger > span {
   max-width: 390px;
   font-size: 20px;
   font-weight: 500;
@@ -357,7 +357,7 @@ select {
   color: #7e8177;
   border-radius: 10px;
 }
-.cloud-canvas .arranged-toolbar button:hover:not(:disabled) {
+.cloud-canvas .arranged-toolbar button:hover:not(:disabled):not(.workspace-agent-handle) {
   background: #eaece6;
 }
 .cloud-canvas .arranged-view-switch {
@@ -515,11 +515,101 @@ select {
   color: #a5a69e;
   font-size: 9px;
 }
-.cloud-canvas .checklist-list .todo-created-meta .todo-due-time {
-  color: #52674e;
-  font-size: 11px;
+/* The metadata can use the space below the title's action buttons. */
+@supports (grid-template-columns: subgrid) {
+  .pending-panel .todo-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto 40px;
+  }
+  .pending-panel .todo-row:has(> .task-author-avatar) {
+    grid-template-columns: auto auto minmax(0, 1fr) auto 40px;
+  }
+  .pending-panel .todo-main {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: -4 / -2;
+    grid-row: 1;
+  }
+  .pending-panel .todo-main > :is(.todo-parent-caption, .todo-copy) {
+    grid-column: 1;
+  }
+  .pending-panel .todo-created-meta {
+    grid-column: 1 / -1;
+  }
+  .checklist-list .pending-panel .todo-row-tools {
+    grid-column: -3;
+    grid-row: 1;
+    align-self: start;
+  }
+  @media (max-width: 370px) {
+    .pending-panel .todo-main {
+      grid-column-end: -1;
+    }
+    .pending-panel .todo-deadline-control {
+      grid-column: -2;
+      grid-row: 1;
+    }
+    .pending-panel .todo-copy {
+      min-height: 36px;
+    }
+  }
+}
+.cloud-canvas .checklist-list .pending-panel .todo-created-meta {
+  align-items: center;
+  gap: 4px 12px;
+  color: #7d847c;
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.todo-schedule {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 15px;
+  order: -2;
+  max-width: 100%;
+  overflow: clip;
+  color: #45664f;
+}
+[data-deadline="urgent"] .todo-schedule {
+  color: #90631e;
+}
+[data-deadline="late"] .todo-schedule {
+  color: #985040;
+}
+.todo-schedule .todo-due-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-weight: 500;
   white-space: normal;
+  word-break: keep-all;
+  text-wrap: balance;
+}
+.todo-due-time svg {
+  flex: none;
+}
+.todo-schedule .todo-deadline-status {
+  position: relative;
+  white-space: nowrap;
+}
+/* The separator falls outside the group when the countdown wraps. */
+.todo-schedule .todo-deadline-status::before {
+  content: "";
+  position: absolute;
+  left: -9px;
+  top: calc(50% - 1.5px);
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.55;
+}
+.cloud-canvas .pending-panel .todo-creation-time {
+  order: -1;
+  white-space: normal;
+  word-break: keep-all;
 }
 .cloud-canvas .checklist-list .todo-circle {
   width: 17px;
@@ -586,10 +676,10 @@ select {
   .cloud-canvas .nav-end {
     gap: 4px;
   }
-  .cloud-canvas .nav-end :is(.help-button, .ops-nav-entry, .share-button) {
+  .cloud-canvas .nav-end :is(.help-button, .share-button) {
     padding: 0 8px;
   }
-  .cloud-canvas .arranged-project-heading > span {
+  .cloud-canvas .project-fold-trigger > span {
     max-width: 280px;
   }
   .cloud-canvas .checklist-created-at {
@@ -611,7 +701,7 @@ select {
   .cloud-canvas .arranged-toolbar {
     min-height: 74px;
   }
-  .cloud-canvas .arranged-project-heading > span {
+  .cloud-canvas .project-fold-trigger > span {
     font-size: 17px;
     max-width: 200px;
   }
@@ -676,11 +766,11 @@ select {
   .cloud-canvas .arranged-project-heading {
     flex: 1 0 100%;
   }
-  .cloud-canvas .arranged-project-heading > span {
+  .cloud-canvas .project-fold-trigger > span {
     max-width: calc(100vw - 150px);
     font-size: 18px;
   }
-  .cloud-canvas .arranged-project-heading > svg {
+  .cloud-canvas .project-fold-trigger > svg:first-child {
     width: 29px;
     height: 29px;
     padding: 7px;
@@ -706,6 +796,13 @@ select {
   .cloud-canvas .checklist-list .todo-row {
     min-height: 60px;
     padding: 13px 5px;
+  }
+  .cloud-canvas .checklist-list .pending-panel .todo-row {
+    column-gap: 6px;
+  }
+  .cloud-canvas .checklist-list .pending-panel .todo-created-meta {
+    font-size: 11px;
+    column-gap: 10px;
   }
   .cloud-canvas .checklist-list .todo-copy {
     font-size: 13px;

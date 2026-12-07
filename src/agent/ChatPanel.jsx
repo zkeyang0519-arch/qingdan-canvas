@@ -24,6 +24,8 @@ import { ProjectSummary } from "./ProjectSummaryPanel.jsx";
 import WorkspaceDrawer from "./WorkspaceDrawer.jsx";
 import { HistoryScopePicker, HistorySources } from "./ChatHistory.jsx";
 import WorkspaceSettings from "./WorkspaceSettings.jsx";
+import ExperiencePreferences from "../assessment/ExperiencePreferences.jsx";
+import ReviewSettings from "./ReviewSettings.jsx";
 import ProjectResources from "./ProjectResources.jsx";
 import RetentionPanel from "./RetentionPanel.jsx";
 import { Button } from "./ui/button.jsx";
@@ -2666,6 +2668,8 @@ function ChatWorkspace({
           onOpenDevices={onOpenSettings}
           preferences={
             <>
+              <ReviewSettings/>
+              <ExperiencePreferences key={accountScope[0]} account={accountScope[0]}/>
               {memoryError && (
                 <p role="alert" className="agent-error">
                   {memoryError}

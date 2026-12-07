@@ -41,6 +41,14 @@ export function deadlineInfo(block, now = Date.now()) {
   ]
     .filter(Boolean)
     .join(" ");
+  const shortDuration = [
+    days && `${days}天`,
+    hours && `${hours}小时`,
+    !days && minutes && `${minutes}${hours ? "分" : "分钟"}`,
+  ]
+    .filter(Boolean)
+    .join("");
+  const prefix = late ? "已超时" : "剩余";
   return {
     status: late ? "late" : remaining <= day ? "urgent" : "normal",
     ratio: Math.max(0, Math.min(1, remaining / day)),
@@ -53,7 +61,8 @@ export function deadlineInfo(block, now = Date.now()) {
           : minutes
             ? `${minutes}m`
             : "<1m",
-    relative: `${late ? "已超时" : "剩余"}${duration ? " " + duration : "不足 1 分钟"}`,
+    relative: prefix + (duration ? " " + duration : "不足 1 分钟"),
+    shortRelative: prefix + (shortDuration ? " " + shortDuration : "不足1分钟"),
   };
 }
 

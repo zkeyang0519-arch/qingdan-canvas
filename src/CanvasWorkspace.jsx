@@ -17,8 +17,6 @@ import {
   Redo2,
   Maximize,
   Share2,
-  Download,
-  LoaderCircle,
   Check,
   Search,
   X,
@@ -35,10 +33,10 @@ import {
   ArrowDownToLine,
   Columns2,
   Pencil,
-  Server,
 } from "lucide-react";
 import DesktopLaunchButton from "./desktop/DesktopLaunchButton.jsx";
 import WorkspaceAgentDock from "./agent/WorkspaceAgentDock.jsx";
+import { AppearanceButton, AppearanceSurface } from "./ui/Appearance.jsx";
 import Canvas from "./canvas/Canvas.jsx";
 import ArrangedWorkspace from "./canvas/ArrangedWorkspace.jsx";
 import {
@@ -50,10 +48,7 @@ import {
 } from "./canvas/arranged-model.js";
 import ContextMenu from "./canvas/ContextMenu.jsx";
 import { TodoToolsProvider } from "./canvas/TodoTools.jsx";
-import {
-  TaskAuthorsProvider,
-  AuthorAvatarToggle,
-} from "./canvas/TaskAuthors.jsx";
+import { TaskAuthorsProvider } from "./canvas/TaskAuthors.jsx";
 import UserAvatar from "./UserAvatar.jsx";
 import RoomNameDialog from "./RoomNameDialog.jsx";
 import OpeningPreparation from "./opening/OpeningPreparation.jsx";
@@ -92,7 +87,7 @@ import { fitView, screenToWorld } from "./canvas/geometry.js";
 import { exportArchive, downloadBlob } from "./canvas/backup.js";
 import { useRoomWorkspace } from "./sync/useRoomWorkspace.js";
 import { api, inviteLink } from "./api.js";
-import OperationsCatalog from "./ops/OperationsCatalog.jsx";
+import WorkspaceMore from "./ui/WorkspaceMore.jsx";
 import { todoPages } from "./canvas/todoPages.js";
 import PendingBatchNotice, {
   useObservedBatchTarget,
@@ -139,6 +134,8 @@ export default function CanvasWorkspace({
     useObservedBatchTarget(user.id, room.id);
   const [agentStartAtBatch, setAgentStartAtBatch] = useState(false);
   const [agentPanel, setAgentPanel] = useState(null);
+  const [agentAnchor, setAgentAnchor] = useState(null);
+  const [assistantTarget, setAssistantTarget] = useState(null);
   const [selection, setSelection] = useState([]),
     [editing, setEditing] = useState(null);
   const [context, setContext] = useState(null),
@@ -162,7 +159,6 @@ export default function CanvasWorkspace({
   const inviteRequest = useRef(0);
   const inviteBusy = useRef(false);
   const [reference, setReference] = useState(null);
-  const [operationsOpen, setOperationsOpen] = useState(false);
   const [menuDialog, setMenuDialog] = useState(null),
     [nameDraft, setNameDraft] = useState("");
   const canvas = useRef(null),
@@ -201,10 +197,12 @@ export default function CanvasWorkspace({
   const agentMode = visibleAgent === "workspace" || visibleAgent === "settings";
   const dockPages = useMemo(() => {
     if (!agentEnabled || !visibleAgent || !state) return null;
-    return arranged ? panePages(state, room.id) : { pages: todoPages(state, room.id) };
-  }, [agentEnabled, visibleAgent, state, arranged, room.id]);
+    // Both entry points share the current project's draft, history and task targets.
+    return panePages(state, room.id);
+  }, [agentEnabled, visibleAgent, state, room.id]);
   const closeAgent = useCallback(() => {
     setAgentPanel(null);
+    setAssistantTarget(null);
     if (legacyAgent)
       update((s) => setSurface(s, room.id, "arranged"), {
         record: false,
@@ -224,7 +222,6 @@ export default function CanvasWorkspace({
       setContext(null);
       setCollection(null);
       setMenuDialog(null);
-      setOperationsOpen(false);
       setAgentStartAtBatch(surface === "agent" && showBatch);
       if (surface === "agent") {
         setAgentPanel("workspace");
@@ -607,8 +604,7 @@ export default function CanvasWorkspace({
         event.target.closest?.(
           'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"],[role="menu"]',
         ) ||
-        imagePreview ||
-        operationsOpen
+        imagePreview
       )
         return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
@@ -790,7 +786,10 @@ export default function CanvasWorkspace({
         beforeAction={exitEdit}
         onToast={showToast}
       >
-        <div
+        <AppearanceSurface
+          account={user.id}
+          open={panel === "appearance"}
+          onClose={() => setPanel(null)}
           className={`app-shell cloud-canvas${arranged ? " arranged-mode" : " canvas-mode"}`}
           onCompositionStartCapture={() => {
             composing.current = true;
@@ -808,79 +807,89 @@ export default function CanvasWorkspace({
           }}
         >
           <nav className="topbar" aria-label="画布导航">
-            <div className="nav-start">
-              <button
-                className="icon-button"
-                title="所有画布"
-                aria-label="返回画布列表"
-                onClick={onLeave}
-              >
-                <ArrowLeft size={19} />
-              </button>
-              <a
-                className="brand"
-                href={APP_PATH}
-                onClick={(e) => {
-                  e.preventDefault();
-                  onLeave();
-                }}
-              >
-                <span className="brand-mark" />
-                <span>轻单</span>
-              </a>
-              <span className="nav-divider" />
-              <span className="board-title">{room.name}</span>
-              {room.role === "owner" && (
+            <div className="ar-leading">
+              <div className="nav-start">
                 <button
-                  className="icon-button project-rename-button"
-                  aria-label={`修改项目名称：${room.name}`}
-                  title="修改项目名称"
-                  aria-haspopup="dialog"
-                  onClick={() => {
-                    exitEdit();
-                    setPanel("rename-project");
+                  className="icon-button"
+                  title="所有画布"
+                  aria-label="返回画布列表"
+                  onClick={onLeave}
+                >
+                  <ArrowLeft size={19} />
+                </button>
+                <a
+                  className="brand"
+                  href={APP_PATH}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onLeave();
                   }}
                 >
-                  <Pencil size={15} />
+                  <span className="brand-mark" />
+                  <span>轻单</span>
+                </a>
+                <span className="nav-divider" />
+                <span className="board-title">{room.name}</span>
+                {room.role === "owner" && (
+                  <button
+                    className="icon-button project-rename-button"
+                    aria-label={`修改项目名称：${room.name}`}
+                    title="修改项目名称"
+                    aria-haspopup="dialog"
+                    onClick={() => {
+                      exitEdit();
+                      setPanel("rename-project");
+                    }}
+                  >
+                    <Pencil size={15} />
+                  </button>
+                )}
+                <span
+                  className={`sync-indicator ${workspace.status}`}
+                  role="status"
+                  aria-atomic="true"
+                  title={
+                    workspace.status === "offline"
+                      ? "当前修改保留在本机，重新连接后继续同步"
+                      : label
+                  }
+                >
+                  <span className="status-dot" />
+                  {label}
+                </span>
+              </div>
+              <div
+                className="view-mode-switch"
+                role="group"
+                aria-label="工作区视图"
+              >
+                <button
+                  aria-pressed={!arranged}
+                  onClick={() => switchSurface("canvas")}
+                >
+                  <Frame size={14} />
+                  画布
                 </button>
-              )}
-              <span
-                className={`sync-indicator ${workspace.status}`}
-                role="status"
-                aria-atomic="true"
-                title={
-                  workspace.status === "offline"
-                    ? "当前修改保留在本机，重新连接后继续同步"
-                    : label
-                }
-              >
-                <span className="status-dot" />
-                {label}
-              </span>
+                <button
+                  aria-pressed={arranged}
+                  onClick={() => switchSurface("arranged")}
+                >
+                  <Columns2 size={14} />
+                  排列
+                </button>
+              </div>
             </div>
-            <div
-              className="view-mode-switch"
-              role="group"
-              aria-label="工作区视图"
-            >
-              <button
-                aria-pressed={!arranged}
-                onClick={() => switchSurface("canvas")}
-              >
-                <Frame size={14} />
-                画布
-              </button>
-              <button
-                aria-pressed={arranged}
-                onClick={() => switchSurface("arranged")}
-              >
-                <Columns2 size={14} />
-                排列
-              </button>
-            </div>
+            {!arranged && (
+              <div ref={setAgentAnchor} className="agent-top-slot" />
+            )}
             <div className="nav-end">
+              <AppearanceButton
+                onClick={() => {
+                  exitEdit();
+                  setPanel("appearance");
+                }}
+              />
               <DesktopLaunchButton user={user} room={room} />
-              {!agentMode && <AuthorAvatarToggle />}
               <div
                 className="presence"
                 aria-label={`${members.length} 位成员在线`}
@@ -900,65 +909,22 @@ export default function CanvasWorkspace({
                 <span>{members.length} 人在线</span>
               </div>
               <button
-                className="icon-button hide-small"
+                className="icon-button"
                 aria-label="搜索画布"
                 title="搜索 · Ctrl K"
                 onClick={() => setPanel("search")}
               >
                 <Search size={18} />
               </button>
-              <button
-                className="icon-button"
-                aria-label={exporting ? "正在打包备份" : "导出备份"}
-                aria-busy={exporting}
-                disabled={exporting}
-                title={exporting ? "正在打包图片与画布…" : "导出含图片的备份"}
-                onClick={backup}
-              >
-                {exporting ? (
-                  <LoaderCircle size={18} className="spin" />
-                ) : (
-                  <Download size={18} />
-                )}
-              </button>
-              <button
-                className="icon-button hide-small"
-                aria-label="回收站"
-                title="此浏览器的回收站"
-                onClick={() => setPanel("trash")}
-              >
-                <Trash2 size={17} />
-              </button>
-              <button
-                className="help-button"
-                aria-label="帮助"
-                aria-haspopup="dialog"
-                title="轻单使用 tips"
-                onClick={() => {
+              <WorkspaceMore
+                showAuthors={!agentMode}
+                exporting={exporting}
+                onBackup={backup}
+                onPanel={(kind) => {
                   exitEdit();
-                  setPanel("help");
+                  setPanel(kind);
                 }}
-              >
-                <HelpCircle size={17} />
-                <span>帮助</span>
-              </button>
-              <button
-                className="ops-nav-entry"
-                aria-label="运维资产"
-                aria-pressed={operationsOpen}
-                title={operationsOpen ? "再次点击返回原界面" : "打开运维资产"}
-                onClick={() => {
-                  exitEdit();
-                  setPanel(null);
-                  setContext(null);
-                  setCollection(null);
-                  setMenuDialog(null);
-                  setOperationsOpen((open) => !open);
-                }}
-              >
-                <Server size={15} />
-                <span>运维资产</span>
-              </button>
+              />
               <button
                 className="primary share-button"
                 aria-label="邀请协作"
@@ -999,14 +965,12 @@ export default function CanvasWorkspace({
               }}
             />
           )}
-          {operationsOpen && (
-            <OperationsCatalog
-              onClose={() => setOperationsOpen(false)}
-              readOnly={readOnly}
-            />
-          )}
           <WorkspaceAgentDock
             key={JSON.stringify([user.id, room.id])}
+            anchor={agentAnchor}
+            pages={dockPages?.pages}
+            onComplete={setAgentTodoDone}
+            onToast={showToast}
             open={agentMode ? "workspace" : visibleAgent}
             onOpen={(mode) => {
               if (legacyAgent && mode === "capture")
@@ -1018,19 +982,23 @@ export default function CanvasWorkspace({
               if (!agentMode) setAgentStartAtBatch(false);
             }}
             onClose={closeAgent}
+            target={assistantTarget}
+            clearTarget={() => {
+              if (assistantTarget) canvas.current?.clearSelection?.();
+              setAssistantTarget(null);
+            }}
+            taskAPI={canvas}
             onLocate={locate}
             onTodosAdded={(pageId, noteIds) =>
               canvas.current?.revealAddedTodos?.(pageId, noteIds)
             }
-            preferCapture={arranged}
+            arranged={arranged}
             enabled={agentEnabled}
             account={user.id}
             canvas={room.id}
             page={dockPages?.page}
             workspace={workspace}
-            blocked={
-              operationsOpen || !!panel || !!menuDialog || !!imagePreview
-            }
+            blocked={!!panel || !!menuDialog || !!imagePreview}
           >
             <Suspense
               fallback={
@@ -1060,6 +1028,7 @@ export default function CanvasWorkspace({
           </WorkspaceAgentDock>
           {arranged ? (
             <ArrangedWorkspace
+              agentAnchorRef={setAgentAnchor}
               onHistory={runHistory}
               workspace={workspace}
               boardId={room.id}
@@ -1076,11 +1045,19 @@ export default function CanvasWorkspace({
               onImagePreview={setImagePreview}
               onToast={showToast}
               apiRef={canvas}
-              blocked={readOnly || operationsOpen || !!panel || !!menuDialog}
-              clipboardBlocked={operationsOpen || !!panel || !!menuDialog}
+              blocked={readOnly || !!panel || !!menuDialog}
+              clipboardBlocked={!!panel || !!menuDialog}
               dockedCollectionId={primaryCollection(state, room.id)?.id}
               hideCollection
               libraryKey={user.id}
+              onAskAssistant={
+                agentEnabled
+                  ? (target) => {
+                      setAssistantTarget(target);
+                      setAgentPanel(target.follow ? "reminders" : "capture");
+                    }
+                  : undefined
+              }
             />
           ) : (
             <Canvas
@@ -1112,9 +1089,8 @@ export default function CanvasWorkspace({
               }
               onPickImages={() => imageInput.current.click()}
               apiRef={canvas}
-              blocked={readOnly || operationsOpen || !!panel || !!menuDialog}
+              blocked={readOnly || !!panel || !!menuDialog}
               dockedCollectionId={primaryCollection(state, room.id)?.id}
-              hideCollection={operationsOpen}
             />
           )}
           {!arranged && !agentMode && (
@@ -1317,7 +1293,7 @@ export default function CanvasWorkspace({
               </div>
             </Modal>
           )}
-          {container && !operationsOpen && (
+          {container && (
             <CollectionPanel
               located={located}
               container={container}
@@ -1503,7 +1479,7 @@ export default function CanvasWorkspace({
               e.target.value = "";
             }}
           />
-        </div>
+        </AppearanceSurface>
       </TodoToolsProvider>
     </TaskAuthorsProvider>
   );

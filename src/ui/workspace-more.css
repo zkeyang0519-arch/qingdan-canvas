@@ -1,0 +1,107 @@
+.workspace-more {
+  z-index: 220000;
+  width: 202px;
+  padding: 6px;
+  border: 1px solid #dfe5df;
+  border-radius: 16px;
+  color: #313d36;
+  background: #fff;
+  box-shadow:
+    0 12px 38px #142f2117,
+    0 2px 6px #142f210a;
+}
+.workspace-more > button {
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 38px;
+  border-radius: 10px;
+  border: 0;
+  padding: 0 12px;
+  background: none;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 400;
+}
+.workspace-more > button.author-avatar-toggle {
+  justify-content: space-between;
+}
+.workspace-more > button:is(:hover, :focus-visible):not(:disabled) {
+  background: #eff4ef;
+  color: #29543c;
+}
+.workspace-more > button svg {
+  width: 16px;
+  height: 16px;
+  color: #67756b;
+}
+.workspace-more > hr {
+  border: 0;
+  height: 1px;
+  background: #e9ede9;
+  margin: 5px 8px;
+}
+.cloud-canvas .topbar .nav-end {
+  gap: 7px;
+}
+.cloud-canvas .topbar .nav-end .icon-button {
+  padding: 0;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.cloud-canvas .topbar .nav-end .workspace-more-trigger[aria-expanded="true"] {
+  background: var(--luma-soft);
+  color: var(--luma-ink);
+}
+.cloud-canvas .topbar .nav-end .presence {
+  margin: 0 4px;
+}
+.cloud-canvas .topbar .nav-end button.share-button {
+  width: auto;
+  min-width: 34px;
+  padding: 0 13px;
+  gap: 6px;
+  margin-left: 2px;
+}
+.cloud-canvas .topbar .nav-end button.share-button > .share-label {
+  display: inline;
+}
+.cloud-canvas .topbar .nav-end button.share-button .share-label-detail {
+  display: none;
+}
+@media (min-width: 901px) {
+  .cloud-canvas.arranged-mode .topbar {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+  .cloud-canvas.arranged-mode .topbar .ar-leading {
+    display: contents;
+  }
+  .cloud-canvas.arranged-mode .topbar .nav-start {
+    justify-self: start;
+    max-width: 100%;
+  }
+}
+@media (max-width: 1150px) {
+  .cloud-canvas .topbar .nav-end button.share-button {
+    padding: 0;
+    width: 34px;
+  }
+  .cloud-canvas .topbar .nav-end button.share-button > .share-label {
+    display: none;
+  }
+}
+@media (max-width: 740px) {
+  .cloud-canvas .topbar .nav-end {
+    justify-content: center;
+    gap: 10px;
+  }
+  .workspace-more > button {
+    height: 44px;
+  }
+}

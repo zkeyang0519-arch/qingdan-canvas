@@ -150,13 +150,13 @@
 .arranged-project-heading {
   min-width: 0;
 }
-.arranged-project-heading > span {
+.project-fold-trigger > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.arranged-project-heading > svg,
+.project-fold-trigger > svg:first-child,
 .arranged-toolbar button {
   flex-shrink: 0;
 }
@@ -776,7 +776,7 @@
   .arranged-toolbar > div {
     gap: 3px;
   }
-  .arranged-project-heading > svg {
+  .project-fold-trigger > svg:first-child {
     display: none;
   }
 }

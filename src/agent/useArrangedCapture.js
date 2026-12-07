@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
 import { addArrangedTodos, captureNoteId } from "../canvas/arranged-model.js";
-import { blockText } from "../canvas/model.js";
-import { parseCaptureDeadline } from "../../shared/deadline.js";
+import { directRequest, modelTargets, snapshotTasks } from "./todo-language.js";
+import { normalizeAnswer, prepareOperations } from "./todo-actions.js";
+import { runTodoUI } from "./todo-ui.js";
 import { checkAssistantConnection } from "./assistant-connection.js";
 
 export function localDay(at = new Date()) {
@@ -46,6 +47,10 @@ export function useArrangedCapture({
   page,
   workspace,
   onTodosAdded,
+  taskAPI,
+  target,
+  onClose,
+  onLocate,
   isPanelOpen,
   enabled = true,
   request = api,
@@ -57,7 +62,9 @@ export function useArrangedCapture({
   );
   const current = useRef(job);
   const live = useRef(null);
-  live.current = { workspace, onTodosAdded };
+  live.current = { workspace, onTodosAdded, taskAPI, page, onClose, onLocate };
+  const applying = useRef(false);
+  const [committing, setCommitting] = useState(false);
   const [notice, setNotice] = useState("");
   const [connection, setConnection] = useState(null);
   const inspection = useRef(null);
@@ -149,8 +156,139 @@ export function useArrangedCapture({
     return () => window.removeEventListener("storage", receive);
   }, [logKey]);
 
+  function receipt(round, text, noteIds = [], operations = false) {
+    record(round.pageId, {
+      id: round.id + ":reply",
+      role: "assistant",
+      text,
+      at: new Date().toISOString(),
+      ...(noteIds.length && { noteIds, timeZone: round.timeZone, operations }),
+    });
+    setNotice(text);
+    saveJob(null);
+    if (noteIds.length) live.current.onTodosAdded?.(round.pageId, noteIds);
+  }
+
+  async function apply(round, plan, latest, approved = false) {
+    const { workspace, taskAPI } = live.current;
+    if (!latest()) return;
+    const commands = plan.commands ?? [];
+    if (!commands.length && !plan.tasks.some((t) => t.parent)) {
+      if (
+        plan.tasks.length &&
+        !addArrangedTodos(workspace, canvas, round.pageId, plan.tasks, round.id)
+      )
+        throw Error("当前项目暂时无法写入，请检查锁定或同步状态后重试。");
+      const ids = plan.tasks.map((_, i) => captureNoteId(round.id, i));
+      receipt(
+        round,
+        ids.length
+          ? "已加入「" +
+              round.pageTitle +
+              "」未完成清单，共 " +
+              ids.length +
+              " 项。"
+          : plan.text,
+        ids,
+      );
+      return;
+    }
+    if (workspace.readOnly) throw Error("清单目前只读，未执行本轮操作。");
+    const before = workspace.current.current;
+    const change = prepareOperations(
+      before,
+      canvas,
+      round,
+      plan,
+      round.answers,
+    );
+    if (!change.ui && change.next === before) {
+      receipt(round, "当前清单已经符合要求，没有重复修改。");
+      return;
+    }
+    if (!approved && change.approve) {
+      saveJob({
+        ...round,
+        plan,
+        review: { lines: change.lines, signature: change.signature },
+        error: null,
+      });
+      return;
+    }
+    if (approved && change.signature !== round.review?.signature)
+      throw Error("清单或操作范围已变化，请重新核对。");
+    if (change.ui) {
+      const text = await runTodoUI(change.ui, {
+        account,
+        pageId: round.pageId,
+        request,
+        live,
+        latest,
+      });
+      if (latest()) receipt(round, text);
+      return;
+    }
+    if (taskAPI?.current?.canApplyAssistant?.() === false)
+      throw Error("请先结束正在进行的编辑，确认后再试。");
+    if (!latest() || workspace.current.current !== before)
+      throw Error("清单已更新，请重试。");
+    // Exactly one shared edit, so no partial application and one undo step.
+    workspace.update((s) => (s === before ? change.next : s));
+    if (workspace.current.current === before)
+      throw Error("未能写入清单，请检查同步状态。");
+    const childCount = plan.tasks.filter((t) => t.parent).length;
+    const text =
+      childCount && !commands.length
+        ? "已创建 " +
+          plan.tasks.length +
+          " 项，其中 " +
+          childCount +
+          " 项为子待办。"
+        : change.lines.length <= 4
+          ? "已处理 · " + change.lines.join("\n")
+          : "已完成这批清单操作。\n" +
+            change.lines.slice(0, 3).join("\n") +
+            "\n…";
+    receipt(round, text, change.created, true);
+    if (!change.created.length && change.effects.length)
+      taskAPI?.current?.revealChanges?.(round.pageId, change.effects);
+  }
+
+  function problem(round, plan, error) {
+    if (error.choice) {
+      saveJob({
+        ...round,
+        plan,
+        review: { choice: error.choice },
+        error: null,
+      });
+      return;
+    }
+    saveJob({
+      ...round,
+      plan,
+      review: null,
+      error: error.message || "处理失败，请重试。",
+    });
+  }
+
+  async function approve() {
+    const round = current.current;
+    if (!enabled || !round?.review?.signature || applying.current) return;
+    applying.current = true;
+    setCommitting(true);
+    const latest = () => current.current === round;
+    try {
+      await apply(round, round.plan, latest, true);
+    } catch (error) {
+      if (latest()) problem(round, round.plan, error);
+    } finally {
+      applying.current = false;
+      setCommitting(false);
+    }
+  }
   useEffect(() => {
-    if (!enabled || !job || job.error) return;
+    if (!enabled || !job || job.error || job.review) return;
     const abort = new AbortController();
     const latest = () => !abort.signal.aborted && current.current === job;
     async function process() {
@@ -158,77 +296,67 @@ export function useArrangedCapture({
       try {
         if (!latest()) return;
         if (!plan) {
-          const answer = await request("/api/agent/chat/arranged-capture", {
-            method: "POST",
-            accountId: account,
-            signal: abort.signal,
-            isCurrentSession: latest,
-            body: {
-              canvasId: canvas,
-              sectionId: job.pageId,
-              title: job.pageTitle,
-              roundId: job.id,
-              timeZone: job.timeZone,
-              entries: job.entries,
-              history: job.history,
-              pending: job.pending,
-            },
-          });
+          const local = directRequest(job);
+          const answer =
+            local ??
+            (await request("/api/agent/chat/arranged-capture", {
+              method: "POST",
+              accountId: account,
+              signal: abort.signal,
+              isCurrentSession: latest,
+              body: {
+                canvasId: canvas,
+                sectionId: job.pageId,
+                title: job.pageTitle,
+                roundId: job.id,
+                timeZone: job.timeZone,
+                entries: job.entries,
+                history: job.history,
+                ...(job.snapshot
+                  ? { targets: modelTargets(job) }
+                  : { pending: job.pending }),
+              },
+            }));
           if (!latest()) return;
-          if (!Array.isArray(answer?.tasks) || typeof answer.text !== "string")
+          if (
+            !Array.isArray(answer?.tasks) ||
+            (!local && typeof answer.text !== "string")
+          )
             throw Error("助手回复不完整，请重试。");
-          const tasks = answer.tasks.map(({ title, detail, dueLocal }) => {
+          plan = { ...normalizeAnswer(answer, job.timeZone), local: !!local };
+          if (
+            !plan.commands.length &&
+            plan.tasks.length &&
+            plan.tasks.every((t) => !t.parent) &&
+            /子待办|子任务/.test(job.entries.at(-1).text) &&
+            !/不要|取消|不用|不需要|独立待办/.test(job.entries.at(-1).text)
+          ) {
+            const matches =
+              job.snapshot?.filter(
+                (t) => t.title && job.entries.at(-1).text.includes(t.title),
+              ) || [];
+            const parent =
+              job.focus || (matches.length === 1 && matches[0].ref);
             if (
-              typeof title !== "string" ||
-              !title.trim() ||
-              typeof detail !== "string"
-            )
-              throw Error("助手返回了不完整的待办，请重试。");
-            return {
-              title: title.trim(),
-              detail,
-              dueAt: parseCaptureDeadline(dueLocal, job.timeZone),
-            };
-          });
-          // Keep retry IDs durable, then edit the canvas in this same completion turn.
-          plan = { text: answer.text, tasks };
+              !parent ||
+              job.snapshot?.some(
+                (t) =>
+                  t.ref === parent &&
+                  plan.tasks.some((n) => n.title === t.title),
+              )
+            ) {
+              plan = null;
+              throw Error(
+                "还没有明确子待办的父项。请右键目标待办，选择「交给助手」后再添加。",
+              );
+            }
+            plan.tasks = plan.tasks.map((t) => ({ ...t, parent }));
+          }
           persistJob({ ...job, plan });
         }
-        if (
-          plan.tasks.length &&
-          !addArrangedTodos(
-            live.current.workspace,
-            canvas,
-            job.pageId,
-            plan.tasks,
-            job.id,
-          )
-        )
-          throw Error("当前项目暂时无法写入，请检查锁定或同步状态后重试。");
-        const noteIds = plan.tasks.map((_, index) =>
-          captureNoteId(job.id, index),
-        );
-        const count = noteIds.length;
-        const text = count
-          ? "已加入「" + job.pageTitle + "」未完成清单，共 " + count + " 项。"
-          : plan.text;
-        record(job.pageId, {
-          id: job.id + ":reply",
-          role: "assistant",
-          text,
-          at: new Date().toISOString(),
-          ...(count && { noteIds, timeZone: job.timeZone }),
-        });
-        setNotice(count ? text : "");
-        saveJob(null);
-        if (count) live.current.onTodosAdded?.(job.pageId, noteIds);
+        await apply(job, plan, latest);
       } catch (error) {
-        if (latest())
-          saveJob({
-            ...job,
-            plan,
-            error: error.message || "处理失败，请重试。",
-          });
+        if (latest()) problem(job, plan, error);
       }
     }
     void process();
@@ -238,7 +366,15 @@ export function useArrangedCapture({
   function submit(input) {
     const text = input.trim();
     const prior = current.current;
-    if (!enabled || !text || (!page && !prior)) return false;
+    if (!enabled || !text || applying.current || (!page && !prior))
+      return false;
+    if (
+      prior &&
+      /^(?:取消|取消操作|算了|停止整理|不要执行)[。！!]*$/.test(text)
+    ) {
+      receipt(prior, "已取消，本轮没有修改清单。");
+      return true;
+    }
     const at = new Date().toISOString();
     const entries = [...(prior?.entries || []), { text, at }];
     if (
@@ -252,6 +388,14 @@ export function useArrangedCapture({
     const key = dayKey(account, canvas, page?.id, today);
     const previous =
       cache.current.get(key) ?? readStored("localStorage", key, []);
+    const focus = target?.pageId === page?.id ? target?.id : null;
+    const snapshot =
+      prior?.snapshot ??
+      (page &&
+        snapshotTasks(
+          page,
+          focus ? [focus] : (taskAPI?.current?.selectedTasks?.() ?? []),
+        ));
     const next = prior || {
       id: crypto.randomUUID(),
       pageId: page.id,
@@ -260,10 +404,8 @@ export function useArrangedCapture({
       history: previous
         .slice(-12)
         .map(({ role, text: value }) => ({ role, text: value.slice(0, 2000) })),
-      pending: page.tasks
-        .filter((task) => !task.block.done)
-        .slice(0, 50)
-        .map((task) => blockText(task.block).slice(0, 500)),
+      snapshot,
+      focus: snapshot?.find((t) => t.id === focus)?.ref,
     };
     setNotice("");
     setDate(today);
@@ -273,7 +415,14 @@ export function useArrangedCapture({
       text,
       at,
     });
-    saveJob({ ...next, entries, error: null, plan: null });
+    saveJob({
+      ...next,
+      entries,
+      error: null,
+      plan: null,
+      review: null,
+      answers: {},
+    });
     return true;
   }
 
@@ -289,6 +438,22 @@ export function useArrangedCapture({
     connection,
     checkConnection,
     submit,
+    committing,
+    approve,
+    choose: (id) => {
+      const round = current.current;
+      const choice = round?.review?.choice;
+      if (choice?.options.some((t) => t.id === id))
+        saveJob({
+          ...round,
+          review: null,
+          answers: { ...round.answers, [choice.slot]: id },
+        });
+    },
+    cancel: () => {
+      if (current.current?.review && !applying.current)
+        receipt(current.current, "已取消，本轮没有修改清单。");
+    },
     retry: () => {
       if (current.current?.error) saveJob({ ...current.current, error: null });
     },

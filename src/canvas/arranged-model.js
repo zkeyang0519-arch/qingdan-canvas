@@ -250,27 +250,38 @@ export function captureNoteId(roundId, index) {
 }
 
 // Manual input and Agent capture share placement, synchronization, authorship and undo.
+export function arrangedNotes(boardId, items, captureId) {
+  return items.map(
+    ({ title, detail, dueAt, dueStartAt, parentTaskId }, index) => {
+      const block = makeBlock(title.replace(/\r\n?/g, "\n"));
+      if (parentTaskId) block.parentTaskId = parentTaskId;
+      if (dueAt != null) {
+        if (!validDeadline(dueAt)) throw Error("截止时间无效，请重新指定。");
+        block.dueAt = dueAt;
+      }
+      if (dueStartAt != null) {
+        if (!validDeadlineRange(dueStartAt, dueAt))
+          throw Error("开始时间必须早于截止时间。");
+        block.dueStartAt = dueStartAt;
+      }
+      if (detail) block.remark = { text: detail, updatedAt: block.createdAt };
+      const note = {
+        ...createObject(boardId, "note"),
+        noteKind: "checklist",
+        blocks: [block],
+      };
+      if (captureId) {
+        note.id = captureNoteId(captureId, index);
+        block.id = "b-" + note.id;
+      }
+      return note;
+    },
+  );
+}
+
 export function addArrangedTodos(workspace, boardId, pageId, items, captureId) {
   if (workspace.readOnly || !pageId || !items.length) return false;
-  const notes = items.map(({ title, detail, dueAt, parentTaskId }, index) => {
-    const block = makeBlock(title.replace(/\r\n?/g, "\n"));
-    if (parentTaskId) block.parentTaskId = parentTaskId;
-    if (dueAt != null) {
-      if (!validDeadline(dueAt)) throw Error("截止时间无效，请重新指定。");
-      block.dueAt = dueAt;
-    }
-    if (detail) block.remark = { text: detail, updatedAt: block.createdAt };
-    const note = {
-      ...createObject(boardId, "note"),
-      noteKind: "checklist",
-      blocks: [block],
-    };
-    if (captureId) {
-      note.id = captureNoteId(captureId, index);
-      block.id = "b-" + note.id;
-    }
-    return note;
-  });
+  const notes = arrangedNotes(boardId, items, captureId);
   if (items.some((item) => !item.title.trim())) return false;
   workspace.update((state) => {
     if (items.some((item) => item.parentTaskId)) {
@@ -480,6 +491,24 @@ function savePendingOrder(state, previous, ordered, reparent) {
         : object,
     ),
   };
+}
+
+// A folded project follows the earliest unfinished deadline, even for a child
+// hidden by its parent. Equal dates and undated work keep the user's order.
+export function firstDeadlineTask(tasks) {
+  let first = null;
+  let earliest = Infinity;
+  for (const task of tasks) {
+    if (task.block.done || !blockText(task.block).trim()) continue;
+    const due = validDeadline(task.block.dueAt)
+      ? Date.parse(task.block.dueAt)
+      : Infinity;
+    if (!first || due < earliest) {
+      first = task;
+      earliest = due;
+    }
+  }
+  return first;
 }
 
 export function sortPendingPageTasks(state, boardId, pageId) {

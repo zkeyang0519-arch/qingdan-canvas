@@ -2,6 +2,13 @@ import { DurableObject } from "cloudflare:workers";
 import type { Asset, CanvasData, Change, Commit, Env, Row } from "./types";
 import { body, check, failure, HttpError, json, validId } from "./http";
 import { membership } from "./auth";
+import { agentEnabled } from "./agent-availability";
+import {
+  initReviews,
+  reviewSource,
+  trackReviewEdits,
+  userReview,
+} from "./assistant-review";
 import { sharedObject } from "../shared/canvas-contract.js";
 import { taskAuthor, withTaskAuthor } from "../shared/task-authors.js";
 import { recoverTaskAuthorsFromReceipts } from "./task-author-recovery.js";
@@ -86,6 +93,7 @@ export class CanvasRoom extends DurableObject<Env> {
       `);
       recoverTaskAuthorsFromReceipts(ctx.storage.sql);
       initializeMcpStorage(ctx.storage.sql);
+      initReviews(ctx.storage.sql);
       initializeAgentChecklist(ctx.storage.sql, () => this.rows());
     });
     ctx.setWebSocketAutoResponse(
@@ -150,6 +158,29 @@ export class CanvasRoom extends DurableObject<Env> {
       const room = request.headers.get("X-QD-Room")!,
         user = request.headers.get("X-QD-User")!;
       check(validId(room) && validId(user), "无效的内部路由。", 403);
+      if (path === "/internal/assistant-review") {
+        check(
+          request.method === "POST" &&
+            this.ctx.id.equals(this.env.ROOMS.idFromName(room)),
+          "画布编号无效。",
+          403,
+        );
+        const input = await body(request, 4096);
+        const sql = this.ctx.storage.sql;
+        const result = this.ctx.storage.transactionSync(() =>
+          userReview(
+            sql,
+            room,
+            user,
+            reviewSource(sql, this.rows()),
+            input,
+            Date.now(),
+          ),
+        );
+        await this.scheduleRoomAlarm();
+        if (result.changed) this.notifyReview(user, result.state.revision);
+        return json(result.state);
+      }
       if (
         request.method === "POST" &&
         request.headers.get("X-QD-Profile-Refresh") === "1"
@@ -279,6 +310,12 @@ export class CanvasRoom extends DurableObject<Env> {
       data: change.data,
     }));
     for (const row of nextRows) {
+      trackReviewEdits(
+        this.ctx.storage.sql,
+        current.get(row.id)?.data ?? null,
+        row.data,
+        Date.now(),
+      );
       trackAgentTaskVersions(
         this.ctx.storage.sql,
         current.get(row.id)?.data ?? null,
@@ -296,6 +333,11 @@ export class CanvasRoom extends DurableObject<Env> {
   }
   async safeBroadcast(rows: Row[], except?: WebSocket) {
     if (!rows.length) return;
+    try {
+      await this.scheduleRoomAlarm();
+    } catch (error) {
+      console.error("Room alarm scheduling failed", error);
+    }
     try {
       await this.broadcast({ type: "changes", rows }, except);
     } catch (error) {
@@ -511,13 +553,7 @@ export class CanvasRoom extends DurableObject<Env> {
     // Neither broadcast nor housekeeping can turn durable success into failure.
     await this.safeBroadcast(rows);
     try {
-      const first = this.ctx.storage.sql
-        .exec<{ expires_at: number | null }>(
-          "SELECT MIN(expires_at) AS expires_at FROM mcp_deleted_blocks",
-        )
-        .toArray()[0];
-      if (first.expires_at !== null)
-        await this.ctx.storage.setAlarm(first.expires_at);
+      await this.scheduleRoomAlarm();
     } catch (error) {
       console.error("MCP recovery alarm scheduling failed", error);
     }
@@ -659,17 +695,65 @@ export class CanvasRoom extends DurableObject<Env> {
     await this.afterMcpCommit(rows);
     return json(value);
   }
+  private notifyReview(user: string, revision: number) {
+    for (const socket of this.ctx.getWebSockets()) {
+      const member = socket.deserializeAttachment() as Attachment;
+      if (member.user === user && member.expires > Date.now())
+        this.send(socket, { type: "assistant-review", revision });
+    }
+  }
+  private async scheduleRoomAlarm() {
+    // A room has a single alarm shared by recovery and personal reminders.
+    const next = this.ctx.storage.sql
+      .exec<{ wake: number | null }>(
+        "SELECT MIN(wake) AS wake FROM (SELECT MIN(expires_at) AS wake FROM mcp_deleted_blocks UNION ALL SELECT MIN(wake) AS wake FROM assistant_reviews)",
+      )
+      .toArray()[0].wake;
+    if (next !== null) await this.ctx.storage.setAlarm(next);
+  }
   async alarm() {
     this.ctx.storage.sql.exec(
       "DELETE FROM mcp_deleted_blocks WHERE expires_at<=?",
       Date.now(),
     );
-    const next = this.ctx.storage.sql
-      .exec<{ expires_at: number | null }>(
-        "SELECT MIN(expires_at) AS expires_at FROM mcp_deleted_blocks",
+    const sql = this.ctx.storage.sql;
+    const room = sql
+      .exec<{ room_id: string }>(
+        "SELECT room_id FROM assistant_reviews WHERE wake<=? LIMIT 1",
+        Date.now(),
       )
-      .toArray()[0].expires_at;
-    if (next !== null) await this.ctx.storage.setAlarm(next);
+      .toArray()[0]?.room_id;
+    if (room && agentEnabled(this.env)) {
+      const members = await this.env.DB.prepare(
+        "SELECT user_id FROM members WHERE room_id=?",
+      )
+        .bind(room)
+        .all<{ user_id: string }>();
+      const allowed = new Set(members.results.map((m) => m.user_id));
+      const now = Date.now();
+      const tasks = reviewSource(sql, this.rows());
+      for (const { user_id: user } of sql
+        .exec<{ user_id: string }>(
+          "SELECT user_id FROM assistant_reviews WHERE wake<=?",
+          now,
+        )
+        .toArray()) {
+        if (!allowed.has(user)) {
+          sql.exec("DELETE FROM assistant_reviews WHERE user_id=?", user);
+          continue;
+        }
+        const result = userReview(
+          sql,
+          room,
+          user,
+          tasks,
+          { action: "alarm" },
+          now,
+        );
+        if (result.changed) this.notifyReview(user, result.state.revision);
+      }
+    } else if (room) sql.exec("UPDATE assistant_reviews SET wake=NULL");
+    await this.scheduleRoomAlarm();
   }
   rememberAuthors(data: CanvasData | null) {
     if (data?.type !== "note") return;

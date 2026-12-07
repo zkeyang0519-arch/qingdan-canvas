@@ -47,7 +47,6 @@
   margin-bottom: 3px;
 }
 @media (max-width: 880px) {
-  .agent-mode .topbar .ops-nav-entry,
   .agent-mode .topbar .presence,
   .agent-mode .topbar .sync-indicator,
   .agent-mode .topbar .help-button,

@@ -13,6 +13,8 @@ export default function ProjectTabs({
   pages: allPages,
   page,
   onChoose,
+  onToggle,
+  folded,
   onCreate,
   onRename,
   onDelete,
@@ -66,10 +68,18 @@ export default function ProjectTabs({
                 aria-selected={project.id === page?.id}
                 aria-controls={panelId}
                 aria-label={project.title}
-                title={`${project.title} · ${pending} 项未完成`}
+                title={
+                  `${project.title} · ${pending} 项未完成` +
+                  (project.id === page?.id && onToggle
+                    ? folded
+                      ? " · 点击展开"
+                      : " · 点击收起"
+                    : "")
+                }
                 tabIndex={project.id === page?.id ? 0 : -1}
                 onClick={(event) => {
-                  onChoose(project.id);
+                  if (project.id === page?.id && onToggle) onToggle();
+                  else onChoose(project.id);
                   event.currentTarget.focus({ preventScroll: true });
                 }}
                 onKeyDown={(event) => {

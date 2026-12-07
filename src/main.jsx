@@ -6,7 +6,6 @@ import { desktopPreviewSelected } from "./desktop/online-launch.js";
 import "./canvas/canvas.css";
 import "./canvas/todoTools.css";
 import "./app.css";
-import "./ops/operations.css";
 import "./ui/luma.css";
 import "./ui/interaction-feedback.css";
 

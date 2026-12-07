@@ -1,6 +1,16 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Copy, ClipboardPaste, Trash2, ListPlus, Outdent } from "lucide-react";
+import {
+  Copy,
+  ClipboardPaste,
+  Trash2,
+  ListPlus,
+  Outdent,
+  BarChart3,
+  NotebookPen,
+  MessageSquarePlus,
+  AlarmClockPlus,
+} from "lucide-react";
 import { blockText, objectText } from "./model.js";
 import { liftPageTask, panePages, writablePage } from "./arranged-model.js";
 import ContextMenu from "./ContextMenu.jsx";
@@ -20,6 +30,9 @@ export default function useArrangedClipboard({
   blocked,
   beforeAction,
   onAddChild,
+  onAssess,
+  allowReview,
+  onAskAssistant,
   onToast,
   pasteText,
 }) {
@@ -162,6 +175,50 @@ export default function useArrangedClipboard({
                   workspace.update((state) =>
                     liftPageTask(state, boardId, menu.pageId, menu.taskId),
                   );
+                },
+              },
+            ]
+          : []),
+        ...(onAskAssistant && task
+          ? [
+              {
+                label: "交给助手",
+                icon: <MessageSquarePlus size={15} />,
+                action: () => {
+                  const current = currentTask(menu);
+                  if (current) onAskAssistant(current);
+                },
+              },
+              ...(!task.block.done ? [{
+                label: "让助手跟进",
+                icon: <AlarmClockPlus size={15} />,
+                action: () => {
+                  const current = currentTask(menu);
+                  if (current && !current.block.done) onAskAssistant(current, true);
+                },
+              }] : []),
+            ]
+          : []),
+        ...(onAssess && task
+          ? [
+              {
+                label: "任务评估",
+                icon: <BarChart3 size={15} />,
+                action: () => {
+                  const current = currentTask(menu);
+                  if (current) onAssess(current);
+                },
+              },
+            ]
+          : []),
+        ...(onAssess && allowReview && task?.block.done
+          ? [
+              {
+                label: "补充复盘",
+                icon: <NotebookPen size={15} />,
+                action: () => {
+                  const current = currentTask(menu);
+                  if (current?.block.done) onAssess(current, true);
                 },
               },
             ]

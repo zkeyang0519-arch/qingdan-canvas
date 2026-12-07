@@ -7,7 +7,9 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import {
+  Bell,
   ArrowUp,
   ArrowUpRight,
   CalendarDays,
@@ -31,9 +33,16 @@ import { setPageDeadline } from "../canvas/arranged-model.js";
 import { blockText } from "../canvas/model.js";
 import AgentComingSoon from "./AgentComingSoon.jsx";
 import AgentNotebook from "./AgentNotebook.jsx";
+import AgentPanelFrame from "./AgentPanelFrame.jsx";
 import { useWorkspaceDraft } from "./workspace-state.js";
 import { localDay, useArrangedCapture } from "./useArrangedCapture.js";
 import "./workspace-agent-dock.css";
+import {
+  AssistantReviewContext,
+  useAssistantReview,
+} from "./useAssistantReview.js";
+import ReviewPanel, { ReviewIcon } from "./ReviewPanel.jsx";
+import "./assistant-review.css";
 
 const timeFormat = new Intl.DateTimeFormat("zh-CN", {
   hour: "2-digit",
@@ -63,7 +72,7 @@ function EmptyJournal({ today, onToday }) {
       <AgentNotebook />
       <h3>{today ? "今天想记点什么？" : "这天还没有随记"}</h3>
       {today ? (
-        <p>写下几件事，我来整理待办和截止时间。</p>
+        <p>写下待办，或让我拆子项、改时间、调整顺序。</p>
       ) : (
         <button type="button" onClick={onToday}>
           回到今天
@@ -143,8 +152,10 @@ function JournalEntry({
             <div className="capture-receipt">
               <div className="capture-saved">
                 <Check size={15} strokeWidth={2.4} />
-                已加入未完成清单<small>{item.noteIds.length} 项</small>
+                {item.operations ? "已更新清单" : "已加入未完成清单"}
+                <small>{item.noteIds.length} 项</small>
               </div>
+              {item.operations && <p className="capture-effect">{item.text}</p>}
               {tasks.map(({ note, block }) => {
                 const due = block.dueAt && new Date(block.dueAt);
                 const missing = missingTimes.get(note.id);
@@ -196,12 +207,19 @@ function JournalEntry({
 }
 
 export default function WorkspaceAgentDock({
+  anchor,
+  pages,
+  onComplete,
+  onToast,
   open,
   onOpen,
   onClose,
   onLocate,
   onTodosAdded,
-  preferCapture,
+  taskAPI,
+  target,
+  clearTarget,
+  arranged,
   enabled,
   account,
   canvas,
@@ -217,6 +235,10 @@ export default function WorkspaceAgentDock({
     page,
     workspace,
     onTodosAdded,
+    taskAPI,
+    target,
+    onClose,
+    onLocate,
     isPanelOpen: open === "capture",
     enabled,
     request,
@@ -240,11 +262,31 @@ export default function WorkspaceAgentDock({
     writer = useRef(null);
   const dateButton = useRef(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const busy = enabled && !!capture.job && !capture.job.error;
+  const [examplesOpen, setExamplesOpen] = useState(false);
+  const review = enabled && capture.job?.review;
+  const busy = enabled && !!capture.job && !capture.job.error && !review;
+  const focusTask =
+    target?.pageId === page?.id && target
+      ? page?.tasks.find((t) => t.key === target.id)
+      : null;
   const error = enabled && capture.job?.error;
   const compact = open === "capture" && enabled;
+  const reminders = open === "reminders" && enabled;
+  const inbox = useAssistantReview({
+    account,
+    canvas,
+    enabled,
+    pages,
+    objects: workspace.state?.objects,
+  });
+  const openedByHover = useRef(false);
+  const unread = inbox.unread.length;
   const today = localDay();
   const viewingToday = capture.date === today;
+  useEffect(() => {
+    if (compact && focusTask && !capture.job)
+      writer.current?.focus({ preventScroll: true });
+  }, [compact, target?.id]);
   const selectedDate = new Date(capture.date + "T12:00");
   const taskIndex = useMemo(() => {
     const index = new Map();
@@ -273,8 +315,7 @@ export default function WorkspaceAgentDock({
       return setPageDeadline(state, canvas, page.id, noteId, blockId, dueAt);
     });
   }
-  const reveal = () =>
-    onOpen(preferCapture && enabled ? "capture" : "workspace");
+  const reveal = () => onOpen(enabled ? "capture" : "workspace");
   const close = useCallback(
     (restoreFocus = false) => {
       clearTimeout(timer.current);
@@ -298,36 +339,58 @@ export default function WorkspaceAgentDock({
 
   useEffect(() => {
     clearTimeout(timer.current);
-    if (!compact || blocked) setCalendarOpen(false);
+    if (!compact || blocked) {
+      setCalendarOpen(false);
+      setExamplesOpen(false);
+    }
     return () => clearTimeout(timer.current);
   }, [compact, blocked, open]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const viewport = window.visualViewport;
     const dock = host.current;
-    if (!open || blocked || !viewport || !dock) return;
+    if (!open || blocked || !dock) return;
     // A phone keyboard can shrink the visual viewport without resizing the page.
     const fit = () => {
+      const height = viewport?.height ?? window.innerHeight;
       const offset = Math.max(
         0,
-        window.innerHeight - viewport.height - viewport.offsetTop,
+        window.innerHeight - height - (viewport?.offsetTop ?? 0),
       );
       dock.style.setProperty("--dock-keyboard", offset + "px");
-      dock.style.setProperty("--dock-height", viewport.height + "px");
+      dock.style.setProperty("--dock-height", height + "px");
+      if (anchor) {
+        const rect = anchor.getBoundingClientRect();
+        const top = Math.max(8, Math.min(rect.bottom + 10, height - 330));
+        dock.style.setProperty("--agent-anchor-top", top + "px");
+        dock.style.setProperty("--agent-anchor-x", rect.left + rect.width / 2 + "px");
+      }
     };
     fit();
-    viewport.addEventListener("resize", fit);
-    viewport.addEventListener("scroll", fit);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
+    if (anchor) observer?.observe(anchor);
+    window.addEventListener("resize", fit);
+    viewport?.addEventListener("resize", fit);
+    viewport?.addEventListener("scroll", fit);
     return () => {
-      viewport.removeEventListener("resize", fit);
-      viewport.removeEventListener("scroll", fit);
+      observer?.disconnect();
+      window.removeEventListener("resize", fit);
+      viewport?.removeEventListener("resize", fit);
+      viewport?.removeEventListener("scroll", fit);
+      dock.style.removeProperty("--agent-anchor-top");
+      dock.style.removeProperty("--agent-anchor-x");
       dock.style.removeProperty("--dock-keyboard");
       dock.style.removeProperty("--dock-height");
     };
-  }, [open, blocked]);
+  }, [open, blocked, anchor]);
   useEffect(() => {
     if (!open || blocked) return;
     function outside(event) {
-      if (compact && !host.current?.contains(event.target)) close();
+      if (
+        (compact || reminders) &&
+        !host.current?.contains(event.target) &&
+        !handle.current?.contains(event.target)
+      )
+        close();
     }
     function escape(event) {
       if (
@@ -340,7 +403,8 @@ export default function WorkspaceAgentDock({
       const dialog = event.target.closest?.('[role="dialog"]');
       if (dialog && dialog.id !== panelId) return;
       event.preventDefault();
-      if (calendarOpen) {
+      if (examplesOpen) setExamplesOpen(false);
+      else if (calendarOpen) {
         setCalendarOpen(false);
         dateButton.current?.focus();
       } else close(true);
@@ -351,17 +415,49 @@ export default function WorkspaceAgentDock({
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", escape);
     };
-  }, [open, compact, blocked, close, panelId, calendarOpen]);
+  }, [
+    open,
+    compact,
+    reminders,
+    blocked,
+    close,
+    panelId,
+    calendarOpen,
+    examplesOpen,
+  ]);
 
   useLayoutEffect(() => {
     const field = writer.current;
     if (!field) return;
-    field.style.height = "auto";
-    field.style.height = field.scrollHeight + "px";
+    const fit = () => {
+      field.style.height = "auto";
+      field.style.height = field.scrollHeight + "px";
+    };
+    fit();
+    if (typeof ResizeObserver === "undefined") return;
+    let width = field.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (width === field.clientWidth) return;
+      width = field.clientWidth;
+      fit();
+    });
+    observer.observe(field);
+    return () => observer.disconnect();
   }, [draft, compact, calendarOpen]);
   useLayoutEffect(() => {
-    if (compact && log.current)
-      log.current.scrollTop = log.current.scrollHeight;
+    if (compact && log.current) {
+      const menu = log.current.querySelector(".capture-examples");
+      const end = log.current.scrollHeight - log.current.clientHeight;
+      log.current.scrollTop = menu
+        ? Math.min(
+            end,
+            log.current.scrollTop +
+              menu.getBoundingClientRect().top -
+              log.current.getBoundingClientRect().top -
+              12,
+          )
+        : end;
+    }
   }, [
     compact,
     calendarOpen,
@@ -369,303 +465,502 @@ export default function WorkspaceAgentDock({
     capture.date,
     capture.targetId,
     busy,
+    review,
+    examplesOpen,
   ]);
 
   function send() {
     if (capture.submit(draft)) {
       setDraft("");
+      setExamplesOpen(false);
+      clearTarget?.();
       writer.current?.focus({ preventScroll: true });
     }
   }
   const sendLabel = busy || error ? "引导本轮" : "发送";
-  return (
-    <div className="workspace-agent-dock" ref={host} hidden={blocked}>
+  const showReminders = () => onOpen("reminders");
+  const attention = busy || review || error;
+  const entry = (
+    <div className="workspace-agent-dock agent-top-entry">
       <button
         type="button"
         className="workspace-agent-handle"
+        disabled={blocked}
         ref={handle}
-        aria-label={busy ? "Agent 正在整理，可继续引导" : "Agent"}
+        aria-label={
+          busy
+            ? "Agent 正在整理，可继续引导"
+            : unread
+              ? "轻单助手，" + unread + " 条未读提醒"
+              : "Agent"
+        }
+        title={unread ? undefined : "轻单助手"}
         aria-haspopup="dialog"
         aria-expanded={!!open}
         aria-controls={open ? panelId : undefined}
         data-busy={busy || undefined}
-        data-attention={error ? "true" : undefined}
+        data-unread={unread || undefined}
+        data-attention={error || review ? "true" : undefined}
         onPointerEnter={(event) => {
-          if (open || blocked || event.buttons || event.pointerType === "touch")
+          if (
+            open ||
+            unread ||
+            blocked ||
+            event.buttons ||
+            event.pointerType === "touch"
+          )
             return;
           clearTimeout(timer.current);
-          timer.current = setTimeout(reveal, 360);
+          timer.current = setTimeout(() => {
+            openedByHover.current = true;
+            reveal();
+          }, 360);
         }}
         onPointerLeave={() => clearTimeout(timer.current)}
         onPointerDown={() => clearTimeout(timer.current)}
         onClick={() => {
           clearTimeout(timer.current);
-          if (compact) writer.current?.focus();
+          if (compact && openedByHover.current) writer.current?.focus();
           else if (open) close(true);
+          else if (unread && !attention) showReminders();
           else {
             reveal();
             requestAnimationFrame(() =>
               writer.current?.focus({ preventScroll: true }),
             );
           }
+          openedByHover.current = false;
         }}
       >
         <PaperMark busy={busy} />
-        <span>{busy ? "整理中" : error ? "待处理" : "Agent"}</span>
+        <span className="ar-brand">
+          {busy ? "整理中" : review ? "待确认" : error ? "待处理" : "轻单助手"}
+        </span>
+        {!!unread && (
+          <span className="ar-unread">
+            <i />
+            {unread}
+            <span>条新提醒</span>
+          </span>
+        )}
+        <ChevronDown className="ar-down" size={14} />
       </button>
-      {compact && (
-        <button
-          type="button"
-          className="capture-backdrop"
-          aria-label="返回清单"
-          onClick={() => close()}
-        />
-      )}
-      {open && (
-        <section
-          id={panelId}
-          role="dialog"
-          aria-label="项目助手"
-          className="workspace-agent-panel"
-          data-expanded={open === "workspace" && enabled ? "true" : undefined}
-          data-capture={compact || undefined}
-        >
-          <header className="workspace-agent-heading">
-            <div className="capture-identity">
-              <PaperMark busy={busy} />
-              <strong>轻单助手</strong>
-            </div>
-            <div className="workspace-agent-actions">
-              {compact && (
-                <button
-                  className="capture-day"
-                  type="button"
-                  ref={dateButton}
-                  title="查看其他日期的随记"
-                  aria-label={"查看哪天的随记，当前为 " + capture.date}
-                  aria-expanded={calendarOpen}
-                  onClick={() => setCalendarOpen((value) => !value)}
-                >
-                  <CalendarDays size={15} />
-                  {viewingToday ? "今天" : dateFormat.format(selectedDate)}
-                  <ChevronDown size={13} />
-                </button>
-              )}
-              {compact && children && (
-                <button
-                  type="button"
-                  aria-label="助手模型设置"
-                  title="排列助手模型与 BYOK"
-                  onClick={() => onOpen("settings")}
-                >
-                  <Settings2 size={16} />
-                </button>
-              )}
-              {enabled && preferCapture && children && (
-                <button
-                  type="button"
-                  className="capture-expand"
-                  aria-label={compact ? "完整对话" : "写待办"}
-                  title={compact ? "打开完整对话" : "返回排列助手"}
-                  onClick={() => onOpen(compact ? "workspace" : "capture")}
-                >
-                  {compact ? (
-                    <Maximize2 size={16} />
-                  ) : (
-                    <ChevronLeft size={16} />
-                  )}
-                  <span
-                    className={compact ? "capture-screen-reader" : undefined}
-                  >
-                    {compact ? "完整对话" : "写待办"}
-                  </span>
-                </button>
-              )}
-              <button
-                type="button"
-                aria-label="收起助手"
-                title="收起助手 (Esc)"
-                onClick={() => close(true)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-          </header>
-          {!enabled ? (
-            <AgentComingSoon
-              onBack={() => close(true)}
-              backLabel={preferCapture ? "返回排列" : "返回画布"}
-            />
-          ) : open === "workspace" ? (
-            children
-          ) : calendarOpen ? (
-            <div className="capture-calendar">
-              <Calendar
-                mode="single"
-                autoFocus
-                required
-                selected={selectedDate}
-                defaultMonth={selectedDate}
-                endMonth={new Date()}
-                disabled={{ after: new Date() }}
-                onSelect={showDate}
-              />
-              <button type="button" onClick={() => showDate(new Date())}>
-                回到今天
-              </button>
-            </div>
-          ) : (
-            <>
-              <div
-                className="capture-log"
-                ref={log}
-                role="log"
-                aria-label="随记与回复"
-                aria-live="polite"
-              >
-                {!capture.history.length && !busy && !error && (
-                  <EmptyJournal
-                    today={viewingToday}
-                    onToday={() => showDate(new Date())}
-                  />
-                )}
-                {capture.history.map((item, i, items) => (
-                  <JournalEntry
-                    key={item.id}
-                    item={item}
-                    showTime={
-                      !i ||
-                      Date.parse(item.at) - Date.parse(items[i - 1].at) >=
-                        300000
-                    }
-                    taskIndex={taskIndex}
-                    onLocate={onLocate}
-                    missingTimes={missingTimes}
-                    onRestore={restoreDeadline}
-                  />
-                ))}
-                {busy && (
-                  <div className="capture-thinking" role="status">
-                    <span aria-hidden="true">
-                      <i />
-                      <i />
-                      <i />
-                    </span>
-                    正在整理，可以继续补充
-                  </div>
-                )}
-                {error && (
-                  <div className="capture-error" role="alert">
-                    <CircleAlert size={16} />
-                    <div>
-                      <p>
-                        {capture.connection?.message ||
-                          "上次整理失败。" + error}
-                      </p>
-                      <div className="capture-recovery">
-                        <button type="button" onClick={capture.retry}>
-                          <RotateCcw size={13} />
-                          重试
-                        </button>
-                        {!capture.job.plan && (
-                          <button
-                            type="button"
-                            onClick={capture.checkConnection}
-                            disabled={capture.connection?.checking}
-                            title="只查询当前服务的模型列表"
-                          >
-                            {capture.connection?.checking
-                              ? "检查中…"
-                              : "检查连接"}
-                          </button>
-                        )}
-                        <button type="button" onClick={capture.finish}>
-                          仅保留原话
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-                {capture.notice &&
-                  !error &&
-                  !capture.history.some(
-                    (item) => item.text === capture.notice,
-                  ) && (
-                    <p className="capture-status" role="status">
-                      {capture.notice}
-                    </p>
-                  )}
-              </div>
-              <form
-                className="capture-composer"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  send();
-                }}
-              >
-                <textarea
-                  ref={writer}
-                  aria-label={busy ? "补充本轮要求" : "今天的事或问题"}
-                  rows={2}
-                  maxLength={12000}
-                  value={draft}
-                  disabled={!capture.targetId}
-                  placeholder={
-                    busy || error
-                      ? "继续补充，或改一下截止时间…"
-                      : "记一件事，或问个问题…"
-                  }
-                  onChange={(event) => setDraft(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (
-                      event.key === "Enter" &&
-                      !event.shiftKey &&
-                      !event.nativeEvent.isComposing &&
-                      event.keyCode !== 229
-                    ) {
-                      event.preventDefault();
-                      send();
-                    }
-                  }}
-                />
-                <div className="capture-compose-actions">
-                  <div
-                    className="capture-destination"
-                    title={
-                      "待办将加入「" + capture.targetTitle + "」的未完成清单"
-                    }
-                  >
-                    <ListChecks size={16} />
-                    <span>{capture.targetTitle}</span>
-                    <span aria-hidden="true">/</span>
-                    未完成
-                  </div>
-                  <button
-                    type="submit"
-                    className="capture-send"
-                    aria-label={sendLabel}
-                    title={sendLabel}
-                    disabled={!draft.trim() || !capture.targetId}
-                  >
-                    {(busy || error) && <span>补充</span>}
-                    <ArrowUp size={18} strokeWidth={2.2} />
-                  </button>
-                </div>
-              </form>
-              <footer className="capture-foot">
-                <span>
-                  <LockKeyhole size={12} />
-                  随记仅自己可见
-                </span>
-                <span className="capture-keys">
-                  <CornerDownLeft size={12} />
-                  发送<span>Shift + Enter 换行</span>
-                </span>
-              </footer>
-            </>
-          )}
-        </section>
+      {!open && !blocked && !!unread && (
+        <div className="ar-peek" role="status">
+          <span>
+            {inbox.unread[0].page.title} · {unread} 条新提醒
+          </span>
+          <strong>{inbox.unread[0].title}</strong>
+        </div>
       )}
     </div>
+  );
+  return (
+    <AssistantReviewContext.Provider value={inbox}>
+      <div className="workspace-agent-dock" ref={host} hidden={blocked}>
+        {anchor ? createPortal(entry, anchor) : entry}
+        {(compact || reminders) && (
+          <button
+            type="button"
+            className="capture-backdrop"
+            aria-label="返回清单"
+            onClick={() => close()}
+          />
+        )}
+        {reminders ? (
+          <ReviewPanel
+            panelId={panelId}
+            canvas={canvas}
+            workspace={workspace}
+            taskAPI={taskAPI}
+            focusTask={target?.follow ? focusTask : null}
+            clearTarget={clearTarget}
+            onClose={close}
+            onLocate={onLocate}
+            onChat={reveal}
+            onTodosAdded={onTodosAdded}
+            onComplete={onComplete}
+            onToast={onToast}
+          />
+        ) : (
+          open && (
+            <AgentPanelFrame
+              id={panelId}
+              account={account}
+              compact={compact}
+              enabled={enabled}
+              blocked={blocked}
+              mark={<PaperMark busy={busy} />}
+              onClose={() => close(true)}
+              actions={
+                <>
+                  {enabled && (
+                    <ReviewIcon
+                      label={
+                        "待办提醒" + (unread ? "，" + unread + " 条未读" : "")
+                      }
+                      onClick={showReminders}
+                    >
+                      <Bell size={16} />
+                      {!!unread && <i className="ar-dot" />}
+                    </ReviewIcon>
+                  )}
+                  {compact && (
+                    <button
+                      className="capture-day"
+                      type="button"
+                      ref={dateButton}
+                      title="查看其他日期的随记"
+                      aria-label={"查看哪天的随记，当前为 " + capture.date}
+                      aria-expanded={calendarOpen}
+                      onClick={() => setCalendarOpen((value) => !value)}
+                    >
+                      <CalendarDays size={15} />
+                      {viewingToday ? "今天" : dateFormat.format(selectedDate)}
+                      <ChevronDown size={13} />
+                    </button>
+                  )}
+                  {compact && children && (
+                    <button
+                      type="button"
+                      aria-label="助手模型设置"
+                      title="轻单助手模型与 BYOK"
+                      onClick={() => onOpen("settings")}
+                    >
+                      <Settings2 size={16} />
+                    </button>
+                  )}
+                  {enabled && children && (
+                    <button
+                      type="button"
+                      className="capture-expand"
+                      aria-label={compact ? "完整对话" : "写待办"}
+                      title={compact ? "打开完整对话" : "返回轻单助手"}
+                      onClick={() => onOpen(compact ? "workspace" : "capture")}
+                    >
+                      {compact ? (
+                        <Maximize2 size={16} />
+                      ) : (
+                        <ChevronLeft size={16} />
+                      )}
+                      <span
+                        className={
+                          compact ? "capture-screen-reader" : undefined
+                        }
+                      >
+                        {compact ? "完整对话" : "写待办"}
+                      </span>
+                    </button>
+                  )}
+                </>
+              }
+            >
+              {!enabled ? (
+                <AgentComingSoon
+                  onBack={() => close(true)}
+                  backLabel={arranged ? "返回排列" : "返回画布"}
+                />
+              ) : open === "workspace" ? (
+                children
+              ) : calendarOpen ? (
+                <div className="capture-calendar">
+                  <Calendar
+                    mode="single"
+                    autoFocus
+                    required
+                    selected={selectedDate}
+                    defaultMonth={selectedDate}
+                    endMonth={new Date()}
+                    disabled={{ after: new Date() }}
+                    onSelect={showDate}
+                  />
+                  <button type="button" onClick={() => showDate(new Date())}>
+                    回到今天
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div
+                    className="capture-log"
+                    ref={log}
+                    role="log"
+                    aria-label="随记与回复"
+                    aria-live="polite"
+                  >
+                    {!capture.history.length &&
+                      !busy &&
+                      !error &&
+                      !review &&
+                      !examplesOpen && (
+                        <EmptyJournal
+                          today={viewingToday}
+                          onToday={() => showDate(new Date())}
+                        />
+                      )}
+                    {capture.history.map((item, i, items) => (
+                      <JournalEntry
+                        key={item.id}
+                        item={item}
+                        showTime={
+                          !i ||
+                          Date.parse(item.at) - Date.parse(items[i - 1].at) >=
+                            300000
+                        }
+                        taskIndex={taskIndex}
+                        onLocate={onLocate}
+                        missingTimes={missingTimes}
+                        onRestore={restoreDeadline}
+                      />
+                    ))}
+                    {examplesOpen && !capture.job && (
+                      <section
+                        className="capture-examples"
+                        aria-label="清单操作示例"
+                      >
+                        <strong>右键待办，选「交给助手」可指定目标</strong>
+                        <small>点一条例子放入输入框，修改后再发送。</small>
+                        {(focusTask
+                          ? [
+                              "添加子待办：确认场地、核对清单",
+                              "截止时间改到周五下午三点",
+                              "追加备注：带两份文件",
+                              "把这条移为独立待办",
+                              "完成",
+                              "打开常用清单",
+                            ]
+                          : [
+                              "新建待办「准备拍摄」，子待办：选场地、写脚本",
+                              "给「准备拍摄」添加子待办：确认服装、核对器材",
+                              "把「写脚本」移到「客户交付」下面",
+                              "把「准备拍摄」的未完成子待办都延期两天",
+                              "按截止时间排序",
+                              "列出已完成待办",
+                              "从回收站恢复「核对器材」",
+                              "帮助",
+                            ]
+                        ).map((text) => (
+                          <button
+                            type="button"
+                            key={text}
+                            onClick={() => {
+                              setDraft(text);
+                              setExamplesOpen(false);
+                              writer.current?.focus();
+                            }}
+                          >
+                            {text}
+                            <ArrowUpRight size={14} />
+                          </button>
+                        ))}
+                      </section>
+                    )}
+                    {busy && (
+                      <div className="capture-thinking" role="status">
+                        <span aria-hidden="true">
+                          <i />
+                          <i />
+                          <i />
+                        </span>
+                        正在整理，可以继续补充
+                      </div>
+                    )}
+                    {review && (
+                      <section
+                        className="capture-review"
+                        aria-label="核对清单操作"
+                      >
+                        <div className="capture-review-head">
+                          <ListChecks size={16} />
+                          <strong>
+                            {review.choice
+                              ? "请选择同名待办"
+                              : "请核对清单变更"}
+                          </strong>
+                        </div>
+                        <small>{capture.targetTitle} · 暂未执行</small>
+                        {review.choice ? (
+                          <>
+                            <p>{review.choice.name}</p>
+                            {review.choice.options.map((t) => (
+                              <button
+                                type="button"
+                                key={t.id}
+                                onClick={() => capture.choose(t.id)}
+                                className="capture-choice"
+                              >
+                                {t.label}
+                              </button>
+                            ))}
+                          </>
+                        ) : (
+                          <ul>
+                            {review.lines.map((line, i) => (
+                              <li key={i}>{line}</li>
+                            ))}
+                          </ul>
+                        )}
+                        <div className="capture-review-actions">
+                          <button
+                            type="button"
+                            disabled={capture.committing}
+                            onClick={capture.cancel}
+                          >
+                            取消
+                          </button>
+                          {!review.choice && (
+                            <button
+                              type="button"
+                              disabled={capture.committing}
+                              onClick={capture.approve}
+                            >
+                              {capture.committing ? "处理中…" : "确认执行"}
+                            </button>
+                          )}
+                        </div>
+                      </section>
+                    )}
+                    {error && (
+                      <div className="capture-error" role="alert">
+                        <CircleAlert size={16} />
+                        <div>
+                          <p>
+                            {capture.connection?.message ||
+                              "上次整理失败。" + error}
+                          </p>
+                          <div className="capture-recovery">
+                            <button type="button" onClick={capture.retry}>
+                              <RotateCcw size={13} />
+                              重试
+                            </button>
+                            {!capture.job.plan && (
+                              <button
+                                type="button"
+                                onClick={capture.checkConnection}
+                                disabled={capture.connection?.checking}
+                                title="只查询当前服务的模型列表"
+                              >
+                                {capture.connection?.checking
+                                  ? "检查中…"
+                                  : "检查连接"}
+                              </button>
+                            )}
+                            <button type="button" onClick={capture.finish}>
+                              仅保留原话
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                    {capture.notice &&
+                      !error &&
+                      !capture.history.some(
+                        (item) => item.text === capture.notice,
+                      ) && (
+                        <p className="capture-status" role="status">
+                          {capture.notice}
+                        </p>
+                      )}
+                  </div>
+                  <form
+                    className="capture-composer"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      send();
+                    }}
+                  >
+                    {focusTask && !capture.job && (
+                      <div className="capture-focus">
+                        <span>已选 · {blockText(focusTask.block)}</span>
+                        <button
+                          type="button"
+                          aria-label="取消引用待办"
+                          onClick={clearTarget}
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    )}
+                    <textarea
+                      ref={writer}
+                      aria-label={busy ? "补充本轮要求" : "今天的事或问题"}
+                      rows={2}
+                      maxLength={12000}
+                      value={draft}
+                      disabled={!capture.targetId || capture.committing}
+                      placeholder={
+                        focusTask && !capture.job
+                          ? "比如：添加子待办：核对附件、发送邮件"
+                          : review
+                            ? "继续补充，或在上方确认…"
+                            : busy || error
+                              ? "继续补充，或改一下截止时间…"
+                              : "记一件事，或问个问题…"
+                      }
+                      onChange={(event) => setDraft(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (
+                          event.key === "Enter" &&
+                          !event.shiftKey &&
+                          !event.nativeEvent.isComposing &&
+                          event.keyCode !== 229
+                        ) {
+                          event.preventDefault();
+                          send();
+                        }
+                      }}
+                    />
+                    <div className="capture-compose-actions">
+                      <div
+                        className="capture-destination"
+                        title={"操作范围为「" + capture.targetTitle + "」"}
+                      >
+                        <ListChecks size={16} />
+                        <span>{capture.targetTitle}</span>
+                        <span aria-hidden="true">/</span>
+                        当前清单
+                      </div>
+                      <button
+                        type="submit"
+                        className="capture-send"
+                        aria-label={sendLabel}
+                        title={sendLabel}
+                        disabled={
+                          !draft.trim() ||
+                          !capture.targetId ||
+                          capture.committing
+                        }
+                      >
+                        {(busy || error) && <span>补充</span>}
+                        <ArrowUp size={18} strokeWidth={2.2} />
+                      </button>
+                    </div>
+                  </form>
+                  <footer className="capture-foot">
+                    <span>
+                      <LockKeyhole size={12} />
+                      随记仅自己可见
+                    </span>
+                    {!capture.job && !draft && (
+                      <button
+                        type="button"
+                        className="capture-show-examples"
+                        aria-expanded={examplesOpen}
+                        onClick={() => setExamplesOpen((v) => !v)}
+                      >
+                        {examplesOpen ? "收起示例" : "操作示例"}
+                      </button>
+                    )}
+                    <span className="capture-keys">
+                      <CornerDownLeft size={12} />
+                      发送<span>Shift + Enter 换行</span>
+                    </span>
+                  </footer>
+                </>
+              )}
+            </AgentPanelFrame>
+          )
+        )}
+      </div>
+    </AssistantReviewContext.Provider>
   );
 }

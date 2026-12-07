@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import UserAvatar from "./UserAvatar.jsx";
+import { AppearanceButton, AppearanceSurface } from "./ui/Appearance.jsx";
 import {
   ArrowRight,
   Plus,
@@ -399,7 +400,13 @@ function AppContent({ desktop, onDesktopMode }) {
       />
     );
   return (
-    <div className="home">
+    <AppearanceSurface
+      key={session.user.id}
+      account={session.user.id}
+      className="home"
+      open={dialog === "appearance"}
+      onClose={() => setDialog(null)}
+    >
       <OpeningPreparation
         status={busy ? "loading" : error ? "error" : "ready"}
         error={error}
@@ -410,6 +417,10 @@ function AppContent({ desktop, onDesktopMode }) {
           <span>轻单</span>
           <small>协作画布</small>
         </a>
+        <AppearanceButton
+          disabled={busy}
+          onClick={() => setDialog("appearance")}
+        />
         <button
           className="profile-button"
           onClick={() => setDialog("profile")}
@@ -551,7 +562,7 @@ function AppContent({ desktop, onDesktopMode }) {
           onClose={() => setRenameTarget(null)}
         />
       )}
-      {dialog && (
+      {dialog && dialog !== "appearance" && (
         <div
           className="dialog-backdrop"
           onClick={(event) =>
@@ -643,6 +654,6 @@ function AppContent({ desktop, onDesktopMode }) {
           </DialogSurface>
         </div>
       )}
-    </div>
+    </AppearanceSurface>
   );
 }

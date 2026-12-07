@@ -60,6 +60,7 @@ import {
   captureInput,
   captureContext,
   captureReplyFormat,
+  operationFormat,
   captureTarget,
   type CaptureInput,
 } from "./arranged-capture";
@@ -1302,13 +1303,11 @@ export class AgentChatRouter extends DurableObject<Env> {
     const controller = new AbortController();
     this.captures.set(key, { revision, controller });
     try {
-      const { reply } = await generateStructuredReply(
-        this.models.configuration(profile),
-        context,
-        captureReplyFormat,
-        fetch,
-        { signal: AbortSignal.any([signal, controller.signal]) },
-      );
+      const config = this.models.configuration(profile);
+      const options = { signal: AbortSignal.any([signal, controller.signal]) };
+      const { reply } = capture.targets
+        ? await generateStructuredReply(config, context, operationFormat, fetch, options)
+        : await generateStructuredReply(config, context, captureReplyFormat, fetch, options);
       await this.identity(identity);
       await membership(this.env, capture.canvasId, identity.accountId);
       if (principal) await authorizeChat(this.env, principal);
@@ -1319,12 +1318,18 @@ export class AgentChatRouter extends DurableObject<Env> {
       );
       check(!controller.signal.aborted, "本轮已收到更新的引导。", 409);
       const deadlines = resolveCaptureTimes(capture.entries, capture.timeZone, reply.tasks);
-      const tasks = reply.tasks.map(({ title, detail }, index) => ({
-        title,
-        detail,
+      const tasks = reply.tasks.map((task, index) => ({
+        title: task.title,
+        detail: task.detail,
         dueLocal: deadlines[index],
+        ...("parent" in task && task.parent ? { parent: task.parent } : {}),
+        ...("startLocal" in task && task.startLocal ? { startLocal: task.startLocal } : {}),
       }));
-      return json({ text: reply.text, tasks });
+      return json({
+        text: reply.text,
+        tasks,
+        ...("commands" in reply ? { commands: reply.commands } : {}),
+      });
     } finally {
       if (this.captures.get(key)?.controller === controller)
         this.captures.delete(key);

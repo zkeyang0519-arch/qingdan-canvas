@@ -92,7 +92,13 @@ test(
             releaseModel = resolve;
           });
         }
-        const content = weekExample
+        const content = body.text?.format?.schema?.properties?.commands
+          ? JSON.stringify({
+              text: "核对变更",
+              tasks: [{title:"核对附件",detail:"",parent:"t1",dueSource:null,dueLocal:null,startLocal:null}],
+              commands:[{op:"complete",target:"t2",value:""}],
+            })
+          : weekExample
           ? JSON.stringify({
               text: "已整理",
               tasks: [
@@ -478,6 +484,35 @@ test(
       "2026-12-11",
     );
     weekExample = false;
+    const ops = await call("arranged-capture", {
+      ...capture,
+      roundId: crypto.randomUUID(),
+      entries: [
+        {
+          text: "给发布加一个核对附件的子项，完成沟通",
+          at: "2026-12-07T02:00:00.000Z",
+        },
+      ],
+      targets: ["发布", "沟通"].map((title, i) => ({
+        ref: "t" + (i + 1),
+        title,
+        parent: null,
+        done: false,
+        locked: false,
+        due: null,
+        start: null,
+        selected: false,
+      })),
+    });
+    assert.equal(ops.status, 200);
+    assert.equal(ops.tasks[0].parent, "t1");
+    assert.deepEqual(ops.commands, [
+      { op: "complete", target: "t2", value: "" },
+    ]);
+    assert.equal(
+      JSON.parse(calls.at(-1).body.input.at(-1).content).targets[1].title,
+      "沟通",
+    );
     const callsAfterCapture = calls.length;
     const target = { canvasId: capture.canvasId, sectionId: capture.sectionId };
     assert.equal(

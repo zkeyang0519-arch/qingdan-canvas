@@ -487,7 +487,7 @@
 .sync-indicator.uploading .status-dot {
   animation: fade-dot 1s infinite;
 }
-.cloud-canvas .nav-end :is(.help-button, .ops-nav-entry, .share-button) {
+.cloud-canvas .nav-end :is(.help-button, .share-button) {
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
@@ -507,7 +507,7 @@
   white-space: nowrap;
   line-height: 1;
 }
-.cloud-canvas .nav-end :is(.help-button, .ops-nav-entry, .share-button) > svg {
+.cloud-canvas .nav-end :is(.help-button, .share-button) > svg {
   width: 16px;
   height: 16px;
   flex-shrink: 0;
@@ -800,14 +800,14 @@
 }
 /* Shared header: let the title shrink before the action buttons. */
 @media (max-width: 1150px) {
-  .cloud-canvas .nav-end :is(.help-button, .ops-nav-entry, .share-button) {
+  .cloud-canvas .nav-end :is(.help-button, .share-button) {
     width: 36px;
     padding: 0;
     gap: 0;
   }
   .cloud-canvas
     .nav-end
-    :is(.help-button, .ops-nav-entry, .share-button)
+    :is(.help-button, .share-button)
     > span {
     display: none;
   }
@@ -866,7 +866,7 @@
   .cloud-canvas .view-mode-switch button {
     padding: 5px;
   }
-  .cloud-canvas .nav-end :is(.help-button, .ops-nav-entry, .share-button) {
+  .cloud-canvas .nav-end :is(.help-button, .share-button) {
     width: 30px;
     height: 30px;
   }

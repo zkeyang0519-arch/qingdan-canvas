@@ -20,6 +20,8 @@ for (const name of [
   "window",
   "document",
   "HTMLElement",
+  "HTMLInputElement",
+  "CustomEvent",
   "Element",
   "Node",
   "NodeFilter",
@@ -350,6 +352,70 @@ test("排列助手关闭后可继续引导，过时回复不会写入，标题�
   assert.equal(composer.value, "下一条还在写");
 });
 
+test("排列助手用本地指令创建真实父子项，模型批量修改先核对，删除可以取消", async (t) => {
+  localStorage.clear();
+  sessionStorage.clear();
+  const requests = apiFixture(t, undefined, (path, options) => {
+    if (path !== "/api/agent/chat/arranged-capture") return;
+    const { targets } = JSON.parse(options.body);
+    const child = targets.find((it) => it.title === "定场地");
+    const parent = targets.find((it) => it.title === "拍摄");
+    assert.equal(child.parent, parent.ref);
+    return response({
+      text: "建议",
+      tasks: [],
+      commands: [
+        { op: "rename", target: child.ref, value: "确认场地" },
+        { op: "deadline", target: child.ref, value: "2026-12-11T15:00" },
+      ],
+    });
+  });
+  const { host } = await mount(t);
+  await click(host.querySelector(".room-card"));
+  await click(button(host, "排列"));
+  await click(button(host, "Agent"));
+  const send = async (text) => {
+    const field = host.querySelector(".capture-composer textarea");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        window.HTMLTextAreaElement.prototype,
+        "value",
+      ).set.call(field, text);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await submit(host);
+  };
+  const pending = () => host.querySelector(".pending-panel");
+  const rows = () => [...pending().querySelectorAll(".todo-row")];
+  await send("新建待办「拍摄」，子待办：定场地、收道具");
+  assert.equal(rows().length, 3);
+  assert.deepEqual(
+    rows().map((r) => r.dataset.depth),
+    ["0", "1", "1"],
+  );
+  assert.equal(
+    requests.filter((r) => r.url.endsWith("/arranged-capture")).length,
+    0,
+  );
+  await send("帮我细化场地的标题和周五下午三点的时间");
+  assert.ok(host.querySelector(".capture-review"));
+  assert.match(pending().textContent, /定场地/);
+  await click(button(host, "确认执行"));
+  assert.match(pending().textContent, /确认场地/);
+  assert.equal(pending().querySelectorAll(".todo-due-time").length, 1);
+  await send("删除确认场地");
+  assert.equal(rows().length, 3);
+  await click(button(host.querySelector(".capture-review"), "取消"));
+  assert.equal(rows().length, 3);
+  assert.equal(host.querySelector(".capture-review"), null);
+  await send("删除确认场地");
+  await click(button(host, "确认执行"));
+  assert.equal(rows().length, 2);
+  await send("撤销");
+  await click(button(host, "确认执行"));
+  assert.equal(rows().length, 3);
+});
+
 test("原回执可以补上这周的截止时间，保留已有时间和手动清空的时间", async (t) => {
   localStorage.clear();
   sessionStorage.clear();
@@ -580,7 +646,7 @@ for (const bound of [false, true]) {
   });
 }
 
-test("Agent 由贴边入口打开，顶部视图只切换画布和排列", async (t) => {
+test("助手入口随视图切换，更多功能保留原有操作", async (t) => {
   apiFixture(t);
   globalThis.projectRenameDraftRead = () => ({
     view: { dynamicIsland: { enabled: true, pinned: true } },
@@ -609,11 +675,17 @@ test("Agent 由贴边入口打开，顶部视图只切换画布和排列", async
     );
     assert.equal(host.querySelector('[aria-label="Agent 验证"]'), null);
     assert.equal(host.querySelector(".topbar .lucide-bot"), null);
-    const help = button(host, "帮助");
-    const operations = button(host, "运维资产");
-    assert.equal(operations.parentElement.className, "nav-end");
-    assert.equal(help.nextElementSibling, operations);
-    assert.equal(operations.nextElementSibling, button(host, "邀请协作"));
+    assert.equal(host.querySelector('[aria-label="运维资产"]'), null);
+    assert.ok(button(host, "邀请协作"));
+    assert.ok(button(host, "搜索画布"));
+    assert.ok(button(host, "外观与壁纸"));
+    const more = button(host, "更多功能");
+    await click(more);
+    const menu = document.querySelector(".workspace-more");
+    assert.ok(menu);
+    for (const label of ["帮助", "导出备份", "回收站", "显示待办作者头像"])
+      assert.ok(button(menu, label));
+    await click(more);
   }
 });
 
@@ -647,7 +719,7 @@ for (const features of [undefined, { agent: false }])
     );
   });
 
-test("官网用户进入 Agent 时可直接使用网页项目对话，无需连接本机服务", async (t) => {
+test("官网用户从轻单助手打开完整对话，无需连接本机服务", async (t) => {
   localStorage.clear();
   sessionStorage.clear();
   const requests = apiFixture(t, undefined, (url) => {
@@ -671,6 +743,9 @@ test("官网用户进入 Agent 时可直接使用网页项目对话，无需连�
   const { host } = await mount(t);
   await click(host.querySelector(".room-card"));
   await click(button(host, "Agent"));
+  assert.ok(host.querySelector(".capture-composer textarea"));
+  assert.equal(host.querySelector(".agent-workspace"), null);
+  await click(button(host, "完整对话"));
   assert.ok(host.querySelector(".agent-workspace"));
   assert.equal(document.querySelector('[aria-label="关闭绑定 agent"]'), null);
   assert.ok(
@@ -698,6 +773,7 @@ test("同账号重新校验后停用 Agent 会立即卸载操作区", async (t) 
   const { host } = await mount(t);
   await click(host.querySelector(".room-card"));
   await click(button(host, "Agent"));
+  await click(button(host, "完整对话"));
   assert.ok(host.querySelector(".agent-workspace"));
   enabled = false;
   await act(async () => window.dispatchEvent(new Event("focus")));
@@ -705,36 +781,121 @@ test("同账号重新校验后停用 Agent 会立即卸载操作区", async (t) 
   assert.match(host.textContent, /Agent 正在开发中/);
 });
 
-test("画布助手浮层保留原对话，排列模式从同一入口整理待办", async (t) => {
+test("助手拖动可取消，松手后记住大小与位置，完整对话和小窗分开保存", async (t) => {
+  localStorage.clear();
   apiFixture(t);
   const { host } = await mount(t);
   await click(host.querySelector(".room-card"));
+  await click(button(host, "排列"));
   await click(button(host, "Agent"));
+  const panel = () => host.querySelector(".workspace-agent-panel");
+  const drag = async (selector, dx, dy, cancel = false) => {
+    const node = panel().querySelector(selector);
+    const send = (type, x, y) =>
+      node.dispatchEvent(
+        new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          clientX: x,
+          clientY: y,
+        }),
+      );
+    await act(async () => {
+      send("pointerdown", 400, 200);
+      send("pointermove", 400 + dx, 200 + dy);
+    });
+    assert.ok(panel()?.hasAttribute("data-adjusting"));
+    await act(async () => {
+      if (cancel)
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Escape",
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      send("pointerup", 400 + dx, 200 + dy);
+    });
+  };
+  const frame = panel();
+  frame.getBoundingClientRect = () => ({
+    width: parseInt(frame.style.width) || 408,
+    height: parseInt(frame.style.height) || 432,
+    top: parseInt(frame.style.top) || 140,
+    right: window.innerWidth - (parseInt(frame.style.right) || 18),
+  });
+  await drag('[data-edge="sw"]', -100, 60, true);
+  assert.equal(panel(), frame);
+  assert.equal(panel().style.width, "");
+  await drag('[data-edge="sw"]', -100, 60);
+  await drag(".workspace-agent-heading", -60, 22);
+  assert.equal(panel().style.right, "78px");
+  assert.equal(panel().style.top, "162px");
+  await click(button(host, "完整对话"));
+  assert.equal(panel().style.width, "");
+  await click(button(host, "写待办"));
+  await click(button(host, "收起助手"));
+  await click(button(host, "Agent"));
+  assert.equal(panel().style.width, "508px");
+  assert.equal(panel().style.height, "492px");
+  assert.equal(panel().style.right, "78px");
+  await click(button(host, "恢复助手默认布局"));
+  assert.equal(panel().style.width, "");
+  assert.equal(panel().style.right, "");
+});
+
+test("画布与排列默认打开同一个轻单助手，完整对话可单独展开和返回", async (t) => {
+  apiFixture(t);
+  const { host } = await mount(t);
+  await click(host.querySelector(".room-card"));
+  assert.ok(host.querySelector(".topbar .workspace-agent-handle"));
+  await click(button(host, "Agent"));
+  assert.ok(host.querySelector(".workspace-agent-panel[data-capture]"));
+  assert.equal(host.querySelector(".agent-workspace"), null);
+  assert.equal(button(host, "画布").getAttribute("aria-pressed"), "true");
+  const input=host.querySelector(".capture-composer textarea");
+  assert.ok(input&&!input.disabled);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,"value").set.call(input,"保留我的画布草稿");
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+  });
+  await click(button(host, "完整对话"));
   const agent = host.querySelector(".agent-workspace");
   assert.ok(agent);
   assert.equal(button(host, "Agent").getAttribute("aria-expanded"), "true");
   assert.equal(host.querySelector('[aria-label="画布工具"]'), null);
   assert.equal(host.querySelector('[aria-label="Agent 验证"]'), null);
   assert.equal(host.querySelector(".topbar .lucide-bot"), null);
-  await click(button(host, "运维资产"));
-  assert.ok(host.querySelector(".operations-overlay"));
-  await click(button(host, "关闭运维资产"));
-  assert.equal(host.querySelector(".operations-overlay"), null);
+  await click(button(host, "外观与壁纸"));
+  assert.ok(host.querySelector(".qd-skin-editor"));
+  await click(button(host, "关闭外观设置"));
+  assert.equal(host.querySelector(".qd-skin-editor"), null);
   assert.equal(host.querySelector(".agent-workspace"), agent);
   assert.equal(button(host, "Agent").getAttribute("aria-expanded"), "true");
+  await click(button(host, "写待办"));
+  assert.equal(button(host, "画布").getAttribute("aria-pressed"), "true");
+  assert.equal(host.querySelector(".capture-composer textarea").value,"保留我的画布草稿");
   await click(button(host, "排列"));
   assert.equal(host.querySelector(".agent-workspace"), null);
   assert.equal(button(host, "排列").getAttribute("aria-pressed"), "true");
+  assert.equal(host.querySelector(".topbar .workspace-agent-handle"), null);
+  assert.equal(host.querySelectorAll(".workspace-agent-handle").length, 1);
+  assert.ok(
+    host.querySelector(
+      ".arranged-project-heading + .agent-top-slot .workspace-agent-handle",
+    ),
+  );
   await click(button(host, "Agent"));
-  assert.ok(host.querySelector('[aria-label="今天的事或问题"]'));
+  assert.equal(host.querySelector('[aria-label="今天的事或问题"]').value,"保留我的画布草稿");
   await click(button(host, "完整对话"));
   assert.ok(host.querySelector(".agent-workspace"));
   await click(button(host, "画布"));
   assert.equal(host.querySelector(".agent-workspace"), null);
+  assert.ok(host.querySelector(".topbar .workspace-agent-handle"));
   assert.ok(host.querySelector('[aria-label="画布工具"]'));
 });
 
-test("从画布或排列进入运维时隐藏收纳入口，关闭后恢复同一个收纳箱", async (t) => {
+test("收纳入口只在画布模式显示，切回后保留原收纳箱", async (t) => {
   apiFixture(t);
   const { host } = await mount(t);
   await click(host.querySelector(".room-card"));
@@ -750,32 +911,11 @@ test("从画布或排列进入运维时隐藏收纳入口，关闭后恢复同�
   const originalDock = host.querySelector(".collection-dock");
   assert.ok(!!originalDock);
   const dockId = originalDock.dataset.objectId;
-  await click(button(host, "运维资产"));
-  assert.equal(host.querySelectorAll(".object-collection").length, 0);
-  await click(button(host, "运维资产"));
-  assert.equal(host.querySelectorAll(".operations-overlay").length, 0);
-  assert.equal(button(host, "画布").getAttribute("aria-pressed"), "true");
-  assert.equal(
-    host.querySelector(".collection-dock")?.dataset.objectId,
-    dockId,
-  );
-  await click(button(host, "运维资产"));
-  await click(button(host, "关闭运维资产"));
-  assert.equal(
-    host.querySelector(".collection-dock")?.dataset.objectId,
-    dockId,
-  );
   await click(button(host, "排列"));
-  assert.equal(
-    host.querySelectorAll(".arranged-collection").length,
-    0,
-    "收纳箱入口只在画布模式显示",
-  );
-  await click(button(host, "运维资产"));
   assert.equal(host.querySelectorAll(".arranged-collection").length, 0);
-  await click(button(host, "运维资产"));
-  assert.equal(host.querySelectorAll(".operations-overlay").length, 0);
-  assert.equal(button(host, "排列").getAttribute("aria-pressed"), "true");
+  assert.equal(host.querySelectorAll(".collection-dock").length, 0);
+  await click(button(host, "画布"));
+  assert.equal(host.querySelector(".collection-dock")?.dataset.objectId, dockId);
 });
 
 test("排列分开展示创建时间与截止时间，保留灵感板、清单和便签创建时间", async (t) => {

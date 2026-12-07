@@ -750,6 +750,79 @@ test(
       "2026-10-22T02:00:00.000Z",
     );
     assert.equal(remote.rows[0].data.fixedHeight, true);
+    await t.test(
+      "提醒归当前画布成员，设置和未读互相隔离，不能伪造后台检查",
+      async () => {
+        const path = "/api/rooms/" + room.id + "/assistant-review";
+        const review = async (cookie, action, args = {}) => {
+          const response = await request(path, cookie, "POST", {
+            action,
+            zone: "Asia/Shanghai",
+            ...args,
+          });
+          assert.equal(response.status, 200);
+          return response.json();
+        };
+        const own = await review(a, "sync");
+        const settings = { ...own.settings, interval: 27, enabled: false };
+        assert.equal(
+          (await review(a, "settings", { settings })).settings.interval,
+          27,
+        );
+        assert.equal(
+          (
+            await request(path, a, "POST", {
+              action: "settings",
+              settings: { ...settings, interval: 0 },
+            })
+          ).status,
+          400,
+        );
+        assert.equal(
+          (await request(path, a, "POST", { action: "alarm" })).status,
+          400,
+        );
+        assert.equal(
+          (await request(path, outsider, "POST", { action: "sync" })).status,
+          403,
+        );
+        const target = {
+          noteId: note.id,
+          taskId: note.blocks[0].id,
+          minutes: 15,
+        };
+        const queued = await review(a, "follow", target);
+        const next = queued.items.find((n) => n.noteId === note.id);
+        assert.ok(next.until > Date.now() + 14 * 60000);
+        assert.equal(queued.next, next.until);
+        const other = await review(b, "sync");
+        assert.equal(other.settings.interval, 120);
+        assert.ok(!other.items.some((n) => n.id === next.id));
+        assert.equal(
+          (
+            await request(path, b, "POST", {
+              action: "read",
+              id: next.id,
+              read: true,
+            })
+          ).status,
+          409,
+        );
+        const ready = await review(a, "wake", { id: next.id });
+        assert.ok(
+          ready.items.some((n) => n.id === next.id && !n.read && !n.until),
+        );
+        await review(a, "readAll");
+        assert.ok((await review(a, "sync")).items.every((n) => n.read));
+        assert.ok(
+          (await review(a, "read", { id: next.id, read: false })).items.some(
+            (n) => !n.read,
+          ),
+        );
+        await review(a, "cancel", { id: next.id });
+        assert.equal((await review(a, "sync")).next, null);
+      },
+    );
     sa.send(op);
     assert.equal(
       (await sa.next((m) => m.type === "ack" && m.opId === op.opId)).rows[0]

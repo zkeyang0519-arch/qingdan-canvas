@@ -156,7 +156,7 @@ export default {
         );
       }
       const match = path.match(
-        /^\/api\/rooms\/([a-zA-Z0-9_-]+)(?:\/(join|invite|socket|snapshot|assets)(?:\/([a-zA-Z0-9_-]+))?)?$/,
+        /^\/api\/rooms\/([a-zA-Z0-9_-]+)(?:\/(join|invite|socket|snapshot|assets|assistant-review)(?:\/([a-zA-Z0-9_-]+))?)?$/,
       );
       check(match, "接口不存在。", 404);
       const [, roomId, action, assetId] = match;
@@ -185,6 +185,24 @@ export default {
         });
       }
       const room = await membership(env, roomId, user.id);
+      if (action === "assistant-review") {
+        if (!agentEnabled(env)) return agentUnavailable();
+        check(!assetId && request.method === "POST", "方法不支持。", 405);
+        const input = await body(request, 4096);
+        check(input.action !== "alarm", "无效操作。");
+        return await env.ROOMS.get(env.ROOMS.idFromName(roomId)).fetch(
+          "https://room/internal/assistant-review",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-QD-Room": roomId,
+              "X-QD-User": user.id,
+            },
+            body: JSON.stringify(input),
+          },
+        );
+      }
       if (action === "invite") {
         check(request.method === "POST", "方法不支持。", 405);
         check(room.role === "owner", "只有创建者可以生成或重置邀请。", 403);

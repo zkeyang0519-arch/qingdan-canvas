@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { canNestTask } from "./task-tree.js";
 
 const dwellMs = 480;
+export const taskDragDistance = 5;
 
 export default function useTaskDrag({ root, tasks, disabled, onDrop }) {
   const gesture = useRef(null);
@@ -164,6 +165,9 @@ export default function useTaskDrag({ root, tasks, disabled, onDrop }) {
     )
       return;
     event.preventDefault();
+    // Keep clicks on the title targeted there, including the second click
+    // of a double click. Pointer moves still bubble up to the task row.
+    const element = event.target.closest(".todo-copy") || event.currentTarget;
     gesture.current = {
       key: task.key,
       parentKey: task.parentKey,
@@ -171,16 +175,17 @@ export default function useTaskDrag({ root, tasks, disabled, onDrop }) {
       x: event.clientX,
       y: event.clientY,
       pointerId: event.pointerId,
-      element: event.currentTarget,
+      element,
     };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    element.setPointerCapture?.(event.pointerId);
   }
 
   function move(event) {
     const drag = gesture.current;
     if (disabled || !drag || event.pointerId !== drag.pointerId) return;
     const { clientX: x, clientY: y } = event;
-    if (!drag.started && Math.hypot(x - drag.x, y - drag.y) < 5) return;
+    if (!drag.started && Math.hypot(x - drag.x, y - drag.y) < taskDragDistance)
+      return;
     drag.started = true;
     event.preventDefault();
     setDragging(drag.key);

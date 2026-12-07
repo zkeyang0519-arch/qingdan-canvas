@@ -16,6 +16,9 @@ for (const name of [
   "document",
   "HTMLElement",
   "HTMLInputElement",
+  "HTMLFormElement",
+  "HTMLSelectElement",
+  "DocumentFragment",
   "Element",
   "Node",
   "NodeFilter",
@@ -89,7 +92,7 @@ after(async () => {
   await rm(output, { recursive: true, force: true });
 });
 
-async function mount(t, { accountId } = {}) {
+async function mount(t, { accountId, personal = false } = {}) {
   const original = createWorkspace(),
     boardId = original.boards[0].id;
   const note = {
@@ -135,6 +138,33 @@ async function mount(t, { accountId } = {}) {
       current,
       update,
       readOnly,
+      ...(personal && {
+        status: "saved",
+        profiles: [{ userId: libraryKey }],
+        toggleBlock(noteId, taskId) {
+          update((s) => ({
+            ...s,
+            objects: s.objects.map((n) =>
+              n.id !== noteId
+                ? n
+                : {
+                    ...n,
+                    blocks: n.blocks.map((b) =>
+                      b.id !== taskId
+                        ? b
+                        : {
+                            ...b,
+                            done: !b.done,
+                            completedAt: b.done
+                              ? null
+                              : new Date().toISOString(),
+                          },
+                    ),
+                  },
+            ),
+          }));
+        },
+      }),
       assets: new Map(),
       assetVersion: 0,
       begin() {},
@@ -1434,6 +1464,64 @@ test("账号库满时保留待迁入的本地模板，删除一项后可以重�
   );
   assert.equal(items.length, 100);
 });
+test("单击已选待办会取消选中，Shift 多选和右键不会误取消", async (t) => {
+  const { host, controls } = await mount(t);
+  const tap = async (id, options = {}) => {
+    const element = row(host, id).querySelector(".todo-copy");
+    for (const type of ["pointerdown", "pointerup"]) {
+      await act(async () =>
+        element.dispatchEvent(
+          new MouseEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            clientX: 30,
+            clientY: 60,
+            button: 0,
+            ...options,
+          }),
+        ),
+      );
+    }
+  };
+  await tap("early");
+  assert.deepEqual(controls.api().selectedTasks(), ["early"]);
+  await tap("early", { button: 2 });
+  assert.deepEqual(controls.api().selectedTasks(), ["early"]);
+  await tap("late", { shiftKey: true });
+  assert.deepEqual(controls.api().selectedTasks(), ["early", "late"]);
+  await tap("late", { shiftKey: true });
+  await tap("early");
+  assert.deepEqual(controls.api().selectedTasks(), []);
+  await tap("done");
+  await tap("done");
+  assert.equal(host.querySelectorAll(".todo-row.is-selected").length, 0);
+});
+
+test("点击项目名只收起视图，优先最早截止，完成后递补和空态可恢复", async (t) => {
+  const { host, controls } = await mount(t, { personal: true });
+  const title = host.querySelector(".project-fold-trigger");
+  const tab = host.querySelector('.project-tab[aria-selected="true"]');
+  const columns = host.querySelector(".arranged-columns");
+  const summary = () => host.querySelector(".project-island");
+  const before = controls.state().objects;
+  await click(title);
+  assert.ok(columns.hidden);
+  assert.equal(title.getAttribute("aria-expanded"), "false");
+  assert.equal(controls.state().objects, before);
+  assert.match(summary().textContent, /早截止/);
+  await click(tab);
+  assert.equal(summary(), null);
+  assert.deepEqual(order(host), ["none", "late", "early"]);
+  await click(tab);
+  for (const next of ["晚截止", "无日期", "全部待办已完成"]) {
+    await click(summary().querySelector('[role="checkbox"]'));
+    assert.ok(summary().textContent.includes(next));
+  }
+  await click(summary().querySelector(".project-island-body"));
+  assert.equal(columns.hidden, false);
+  assert.deepEqual(order(host), []);
+});
+
 async function drag(host, source, target, after = false) {
   const previous = document.elementFromPoint;
   // JSDOM has no layout or hit testing. Only the target lookup is supplied;
@@ -1738,6 +1826,118 @@ test("子待办沿直线或斜向拖到另一父项中间，立即换组，横�
   await send("pointerup", 210, 108);
   assert.equal(row(host, "early").dataset.depth, "0");
   assert.deepEqual(order(host), ["none", "early", "late"]);
+});
+
+test("本机复盘按需开启，保留未提交的调整，跳过后仍可手动补充且不向清单写入私有字段", async (t) => {
+  const { IDBFactory } = await import("fake-indexeddb");
+  const { loadLibrary } = await import("../src/assessment/device.js");
+  const previous = globalThis.indexedDB;
+  globalThis.indexedDB = new IDBFactory();
+  const owner = "local-review-owner";
+  const { host, controls } = await mount(t, {
+    accountId: owner,
+    personal: true,
+  });
+  t.after(() => {
+    globalThis.indexedDB = previous;
+  });
+  const wait = async (predicate) => {
+    for (let i = 0; i < 90; i++) {
+      if (predicate()) return;
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    }
+    assert.fail("本机经验库界面未能切换到预期状态");
+  };
+  await click(row(host, "none").querySelector(".qd-task-assessment"));
+  const modal = host.querySelector(".qd-assess-modal");
+  assert.ok(modal.querySelector(".qd-primary").disabled);
+  await click(labeledButton("评分说明", modal));
+  assert.match(modal.querySelector(".qd-assess-guide").textContent, /专注时间/);
+  await click(labeledButton("收起说明", modal));
+  const method = labeledButton("有现成步骤", modal);
+  await click(method);
+  assert.match(modal.querySelector('[role="tab"]').textContent, /还需选 1 项/);
+  await click(labeledButton("局部取舍", modal));
+  assert.match(modal.querySelector('[role="tab"]').textContent, /低至中/);
+  await click(method);
+  assert.match(modal.querySelector('[role="tab"]').textContent, /待评估/);
+  await click(labeledButton("还原", modal));
+  assert.ok(modal.querySelector(".qd-primary").disabled);
+  const sw = host.querySelector('[role="switch"][aria-label="个人经验库"]');
+  await wait(() => !sw.disabled);
+  assert.equal(sw.getAttribute("aria-checked"), "false");
+  assert.equal(modal.querySelector(".qd-primary").textContent, "提交");
+  const picker = modal.querySelector(
+    '[role="combobox"][aria-label="参考流程"]',
+  );
+  assert.match(picker.textContent, /不套用流程/);
+  await click(picker);
+  const options = [
+    ...document.querySelectorAll('.qd-flow-menu [role="option"]'),
+  ];
+  assert.equal(options.length, 11);
+  assert.equal(
+    document.querySelectorAll(".qd-flow-menu [role=group]").length,
+    4,
+  );
+  assert.equal(options[0].dataset.state, "checked");
+  await click(
+    options.find((o) => o.textContent.includes("网页与桌面联合发布")),
+  );
+  assert.match(picker.textContent, /网页与桌面联合发布/);
+  assert.equal(picker.getAttribute("aria-expanded"), "false");
+  const experience = labeledButton(
+    "经常做",
+    host.querySelector(".qd-assess-factors"),
+  );
+  await click(experience);
+  assert.equal(experience.getAttribute("aria-checked"), "true");
+  const axes = host.querySelectorAll(".qd-score-grid [role=tab]");
+  assert.match(axes[0].getAttribute("aria-label"), /个人难度，低/);
+  assert.match(axes[1].getAttribute("aria-label"), /任务复杂度，高/);
+  await click(axes[1]);
+  assert.ok(
+    labeledButton(
+      "分支或汇合",
+      host.querySelector(".qd-assess-factors[data-state=active]"),
+    ),
+  );
+  await click(axes[0]);
+  await click(sw);
+  await wait(
+    () =>
+      host.querySelector(".qd-assess-footer .qd-primary")?.textContent ===
+      "确认并保存到本机",
+  );
+  assert.match(picker.textContent, /网页与桌面联合发布/);
+  await click(host.querySelector(".qd-assess-footer .qd-primary"));
+  await wait(() =>
+    row(host, "none")
+      .querySelector(".qd-task-assessment")
+      ?.textContent.includes("复杂度 高"),
+  );
+  await click(row(host, "none").querySelector('[role="checkbox"]'));
+  await wait(() => host.querySelector(".qd-review.is-inline"));
+  await click(labeledButton("跳过", host.querySelector(".qd-review")));
+  await click(row(host, "early").querySelector('[role="checkbox"]'));
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 280)));
+  assert.equal(host.querySelector(".qd-review"), null);
+  await clipboardMenu(row(host, "none"));
+  await click(
+    labeledButton("补充复盘", document.querySelector('[role="menu"]')),
+  );
+  await click(labeledButton("差不多", host.querySelector(".qd-review")));
+  await wait(() => host.querySelector(".qd-review-footer"));
+  await pressKey(host.querySelector(".qd-assess-modal"), "Escape");
+  assert.equal(
+    (await loadLibrary(owner, controls.state().boards[0].id, "ungrouped"))
+      .records[0].review.relative,
+    "same",
+  );
+  assert.doesNotMatch(
+    JSON.stringify(controls.state()),
+    /qd-experience|difficulty|correction|joint|relative/,
+  );
 });
 
 test("待办右键提供添加子待办、复制和删除，删除后只移除目标待办", async (t) => {
