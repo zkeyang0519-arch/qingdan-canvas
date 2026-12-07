@@ -1,6 +1,6 @@
 {
   "name": "qingdan-canvas",
-  "version": "0.3.17",
+  "version": "0.3.18",
   "private": true,
   "type": "module",
   "engines": {
@@ -26,6 +26,7 @@
     "dev:ui": "vite --host 127.0.0.1",
     "build": "vite build",
     "check": "tsc --noEmit",
+    "pretest": "node -e \"require('node:fs').mkdirSync('node_modules/.cache', { recursive: true })\"",
     "test": "node --test tests/*.test.mjs",
     "test:agent": "node --test tests/agent-contracts.test.mjs tests/agent-sort.test.mjs",
     "test:runner": "node --test tests/runner-codex.test.mjs tests/runner-transport.test.mjs tests/runner-workspaces.test.mjs",
