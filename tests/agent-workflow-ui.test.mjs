@@ -14,6 +14,11 @@ const dom = new JSDOM('<div id="root"></div>', {
 Object.assign(globalThis, {
   window: dom.window,
   document: dom.window.document,
+  HTMLFormElement: dom.window.HTMLFormElement,
+  HTMLInputElement: dom.window.HTMLInputElement,
+  HTMLElement: dom.window.HTMLElement,
+  Event: dom.window.Event,
+  CustomEvent: dom.window.CustomEvent,
   localStorage: dom.window.localStorage,
   sessionStorage: dom.window.sessionStorage,
   IS_REACT_ACT_ENVIRONMENT: true,
