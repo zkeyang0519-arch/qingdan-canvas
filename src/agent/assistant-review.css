@@ -534,6 +534,40 @@
 .ar-detail textarea {
   resize: vertical;
 }
+.ar-step {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  border-top: 1px solid #e5eae5;
+  padding-top: 12px;
+}
+.ar-step input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  margin: 8px 0 0;
+  accent-color: var(--qd-accent, #214934);
+  cursor: pointer;
+}
+.ar-step > div {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.ar-step textarea {
+  background: transparent;
+  color: #536359;
+  border-color: transparent;
+  font-size: 12px;
+  line-height: 1.6;
+  padding-block: 3px;
+}
+.ar-step textarea:hover {
+  border-color: #dae5dc;
+}
+.ar-step :disabled {
+  opacity: .55;
+}
 .ar-problem,
 .ar-notice {
   padding: 9px 11px;

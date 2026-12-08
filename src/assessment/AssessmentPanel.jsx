@@ -1,6 +1,5 @@
 import React, { useId, useLayoutEffect, useRef, useState } from "react";
 import {
-  ArrowRight,
   ChartNoAxesColumn,
   Check,
   ChevronDown,
@@ -26,7 +25,13 @@ import { DialogSurface } from "../canvas/Panels.jsx";
 import "../agent/ui/theme.css";
 import ExperiencePreferences from "./ExperiencePreferences.jsx";
 import WorkflowPicker from "./WorkflowPicker.jsx";
-import { evaluateTask, factors, personalSummary, version } from "./rules.js";
+import {
+  evaluateTask,
+  factors,
+  personalSummary,
+  splitDecision,
+  version,
+} from "./rules.js";
 import "./assessment.css";
 
 export function AssessmentBadge({ item, onClick }) {
@@ -409,36 +414,11 @@ function FactorChoices({ index, value, onChange }) {
   );
 }
 
-function adviceFor(result, dimension) {
-  const { difficulty, complexity } = result;
-  if (result[dimension.id].missing >= 2)
-    return {
-      text:
-        result[dimension.id].missing === 3
-          ? "选任意两项即可初估，也可以直接套用相似流程。"
-          : "再选一项就能得到初步结果。不确定的可以先留空。",
-    };
-  const other = dimensions.find((d) => d.id !== dimension.id);
-  if (result[other.id].missing >= 2)
-    return {
-      text:
-        other.id === "complexity"
-          ? "再看看工作之间的依赖，判断要不要拆分。"
-          : "再结合你的熟悉程度，判断是否需要专注时间。",
-      next: other,
-    };
-  if (complexity.min >= 4)
-    return {
-      text:
-        difficulty.min >= 4
-          ? "先试最难的一步，再按前后依赖拆成子待办。"
-          : "涉及多个环节，建议先列出前置条件，再拆成子待办。",
-    };
-  if (difficulty.min >= 4)
-    return { text: "先留一段不受打扰的时间，验证最没把握的一步。" };
-  if (difficulty.max >= 4 || complexity.max >= 4)
-    return { text: "还有条件没确定，补齐后再决定是否拆分。" };
-  return { text: "可以保留为一条待办，按实际工作量安排时间。" };
+function adviceFor(result) {
+  if (splitDecision(result) !== "eligible") return null;
+  return result.complexity.label === "高"
+    ? "可以先按前后依赖，拆出能单独验收的步骤。"
+    : "先验证最没把握的一步。只有一个结果时保留一条。";
 }
 
 function RuleGuide() {
@@ -450,10 +430,11 @@ function RuleGuide() {
       </p>
       <p>
         <strong>任务复杂度</strong>
-        看工作种类、依赖和影响范围，帮助你决定要不要拆成子待办。
+        看工作种类、依赖和影响范围，帮助安排步骤的先后顺序。
       </p>
       <p>
-        比如你很熟悉发版流程，个人难度就低。官网、安装包和下载页需要一起更新，任务复杂度仍然高。
+        个人难度达到 4
+        分才考虑智能拆解。「中至高」和「待评估」先保留一条。你直接指定的子待办可以随时添加。
       </p>
       <p>
         每组有三项，从左到右分别计 0、1、2
@@ -586,8 +567,7 @@ function TaskDetails({ item, assessment, review, onClose }) {
     values.some((v, i) => v !== estimate.values[i]) ||
     mine !== item.mine;
   const blank = values.every((v) => v == null);
-  const activeDimension = dimensions.find((d) => d.id === active);
-  const advice = adviceFor(result, activeDimension);
+  const advice = adviceFor(result);
   const status = dirty
     ? "已调整"
     : estimate.confirmed
@@ -761,29 +741,19 @@ function TaskDetails({ item, assessment, review, onClose }) {
                 </TabsContent>
               ))}
             </Tabs>
-            <div className="qd-advice" aria-live="polite">
-              <Lightbulb size={16} aria-hidden="true" />
-              <span>{advice.text}</span>
-              {advice.next && (
-                <Button
-                  size="xs"
-                  variant="link"
-                  type="button"
-                  className="qd:px-0"
-                  onClick={() => setActive(advice.next.id)}
-                >
-                  {advice.next.label}
-                  <ArrowRight />
-                </Button>
-              )}
-            </div>
+            {advice && (
+              <div className="qd-advice" aria-live="polite">
+                <Lightbulb size={16} aria-hidden="true" />
+                <span>{advice}</span>
+              </div>
+            )}
             {stats?.median != null && (
               <p className="qd-assess-stat">
                 同一流程通常投入 <strong>{stats.median} 分钟</strong>
                 ，基于本项目 {stats.count} 条个人记录，等待另计。
               </p>
             )}
-            {stats?.reconsider && (
+            {advice && stats?.reconsider && (
               <p className="qd-assess-stat">
                 最近 5 次有至少 3 次因经验不足比预期难，建议核对熟悉程度。
               </p>

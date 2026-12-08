@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
-import { addArrangedTodos, captureNoteId } from "../canvas/arranged-model.js";
+import {
+  addArrangedTodos,
+  captureNoteId,
+  panePages,
+} from "../canvas/arranged-model.js";
+import { loadLibrary } from "../assessment/device.js";
+import {
+  splitExplanation,
+  splitRequest,
+  taskEstimate,
+} from "./task-breakdown.js";
 import { directRequest, modelTargets, snapshotTasks } from "./todo-language.js";
 import { normalizeAnswer, prepareOperations } from "./todo-actions.js";
 import { runTodoUI } from "./todo-ui.js";
@@ -156,17 +166,31 @@ export function useArrangedCapture({
     return () => window.removeEventListener("storage", receive);
   }, [logKey]);
 
-  function receipt(round, text, noteIds = [], operations = false) {
+  function receipt(
+    round,
+    text,
+    noteIds = [],
+    operations = false,
+    localOnly = false,
+  ) {
     record(round.pageId, {
       id: round.id + ":reply",
       role: "assistant",
       text,
+      ...(localOnly && { localOnly: true }),
       at: new Date().toISOString(),
       ...(noteIds.length && { noteIds, timeZone: round.timeZone, operations }),
     });
     setNotice(text);
     saveJob(null);
     if (noteIds.length) live.current.onTodosAdded?.(round.pageId, noteIds);
+  }
+
+  async function ratingsFor(pageId) {
+    const library = await loadLibrary(account, canvas, pageId).catch(
+      () => null,
+    );
+    return { library, taskAPI: live.current.taskAPI };
   }
 
   async function apply(round, plan, latest, approved = false) {
@@ -194,6 +218,11 @@ export function useArrangedCapture({
       return;
     }
     if (workspace.readOnly) throw Error("清单目前只读，未执行本轮操作。");
+    const ratings =
+      !plan.local && plan.tasks.some((t) => t.parent)
+        ? await ratingsFor(round.pageId)
+        : null;
+    if (!latest()) return;
     const before = workspace.current.current;
     const change = prepareOperations(
       before,
@@ -201,7 +230,27 @@ export function useArrangedCapture({
       round,
       plan,
       round.answers,
+      ratings,
     );
+    if (change.skipped) {
+      const { reason, keepParent } = change.skipped;
+      if (keepParent && !commands.length && !approved) {
+        if (
+          !addArrangedTodos(
+            workspace,
+            canvas,
+            round.pageId,
+            [keepParent],
+            round.id,
+          )
+        )
+          throw Error("当前项目暂时无法写入，请检查锁定或同步状态后重试。");
+        receipt(round, "已加入「" + keepParent.title + "」。", [
+          captureNoteId(round.id, 0),
+        ]);
+      } else receipt(round, reason, [], false, true);
+      return;
+    }
     if (!change.ui && change.next === before) {
       receipt(round, "当前清单已经符合要求，没有重复修改。");
       return;
@@ -297,6 +346,38 @@ export function useArrangedCapture({
         if (!latest()) return;
         if (!plan) {
           const local = directRequest(job);
+          const split = !local && splitRequest(job);
+          if (split?.target) {
+            const { library, taskAPI } = await ratingsFor(job.pageId);
+            if (!latest()) return;
+            const parent = panePages(
+              live.current.workspace.current.current,
+              canvas,
+            )
+              .pages.find((p) => p.id === job.pageId)
+              ?.tasks.find(
+                (t) =>
+                  t.key === split.target.id &&
+                  t.note.id === split.target.noteId,
+              );
+            if (!parent || parent.locked || parent.block.done) {
+              receipt(job, "请指定一条未完成且可编辑的待办。");
+              return;
+            }
+            const reason = splitExplanation(
+              taskEstimate(parent, job.pageId, library, taskAPI),
+            );
+            if (reason) {
+              receipt(
+                job,
+                "「" + split.target.title + "」" + reason,
+                [],
+                false,
+                true,
+              );
+              return;
+            }
+          }
           const answer =
             local ??
             (await request("/api/agent/chat/arranged-capture", {
@@ -325,10 +406,19 @@ export function useArrangedCapture({
             throw Error("助手回复不完整，请重试。");
           plan = { ...normalizeAnswer(answer, job.timeZone), local: !!local };
           if (
+            split &&
+            !split.target &&
+            plan.tasks.length > 1 &&
+            plan.tasks.every((t) => !t.parent)
+          ) {
+            receipt(job, "没有明确的父待办，未添加子项。");
+            return;
+          }
+          if (
             !plan.commands.length &&
             plan.tasks.length &&
             plan.tasks.every((t) => !t.parent) &&
-            /子待办|子任务/.test(job.entries.at(-1).text) &&
+            (split?.target || /子待办|子任务/.test(job.entries.at(-1).text)) &&
             !/不要|取消|不用|不需要|独立待办/.test(job.entries.at(-1).text)
           ) {
             const matches =
@@ -336,7 +426,9 @@ export function useArrangedCapture({
                 (t) => t.title && job.entries.at(-1).text.includes(t.title),
               ) || [];
             const parent =
-              job.focus || (matches.length === 1 && matches[0].ref);
+              split?.target?.ref ||
+              job.focus ||
+              (matches.length === 1 && matches[0].ref);
             if (
               !parent ||
               job.snapshot?.some(
@@ -402,6 +494,7 @@ export function useArrangedCapture({
       pageTitle: page.title,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       history: previous
+        .filter((message) => !message.localOnly)
         .slice(-12)
         .map(({ role, text: value }) => ({ role, text: value.slice(0, 2000) })),
       snapshot,

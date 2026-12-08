@@ -76,15 +76,25 @@ export function suggestTemplate(text) {
   return "";
 }
 
+const highScore = 4;
+
 export function rate(values) {
   const missing = values.filter((v) => v == null).length;
   if (missing >= 2) return { label: "待评估", missing };
   const min = values.reduce((a, v) => a + (v ?? 0), 0);
   const max = min + 2 * missing;
-  const band = (n) => (n < 2 ? "低" : n < 4 ? "中" : "高");
+  const band = (n) => (n < 2 ? "低" : n < highScore ? "中" : "高");
   const label =
     band(min) === band(max) ? band(min) : band(min) + "至" + band(max);
   return { label, min, max, missing };
+}
+
+// An unknown factor can widen a range, but cannot qualify a task by itself.
+// Complexity describes dependencies. Only personal difficulty opens the gate.
+export function splitDecision({ difficulty }) {
+  if (difficulty.min >= highScore) return "eligible";
+  if (difficulty.min == null || difficulty.max >= highScore) return "uncertain";
+  return "keep";
 }
 
 export function describeTask(task) {
@@ -122,10 +132,18 @@ export function evaluateTask(text, correction) {
     [
       /按(?:照)?(?:现有|原有|既定|固定|上次的?)流程|按模板/,
       /改造现有|基于.+调整/,
-      /探索新方案|从零探索/,
+      /探索新方案|从零(?:探索|设计|搭建|开发)|从头探索|没有现成(?:方案|流程|做法)/,
     ],
-    [/完全按规则|按标准执行/, /局部取舍/, /目标冲突|相互冲突|两者取舍/],
-    [/我经常做|我很熟悉/, /我做过类似/, /我(?:是)?第一次(?:做|尝试|接触)/],
+    [
+      /完全按规则|按标准执行/,
+      /局部取舍/,
+      /目标冲突|相互冲突|两者取舍|需要在.{1,24}(?:和|与).{1,24}(?:权衡|取舍)/,
+    ],
+    [
+      /我经常做|我很熟悉/,
+      /我做过类似/,
+      /我(?:是)?第一次(?:做|尝试|接触|负责|开发|设计|搭建)|我(?:以前|之前)?从没做过/,
+    ],
     [/只做一项|只需一种/, /两种工作|三种工作/, /四种以上工作/],
     [
       /没有先后要求|各自独立|互不依赖/,

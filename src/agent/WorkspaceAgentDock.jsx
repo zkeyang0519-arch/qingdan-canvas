@@ -362,11 +362,15 @@ export default function WorkspaceAgentDock({
         const rect = anchor.getBoundingClientRect();
         const top = Math.max(8, Math.min(rect.bottom + 10, height - 330));
         dock.style.setProperty("--agent-anchor-top", top + "px");
-        dock.style.setProperty("--agent-anchor-x", rect.left + rect.width / 2 + "px");
+        dock.style.setProperty(
+          "--agent-anchor-x",
+          rect.left + rect.width / 2 + "px",
+        );
       }
     };
     fit();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
+    const observer =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
     if (anchor) observer?.observe(anchor);
     window.addEventListener("resize", fit);
     viewport?.addEventListener("resize", fit);
@@ -550,7 +554,13 @@ export default function WorkspaceAgentDock({
           <span>
             {inbox.unread[0].page.title} · {unread} 条新提醒
           </span>
-          <strong>{inbox.unread[0].title}</strong>
+          <strong>
+            {inbox.unread[0].reason === "morning"
+              ? "开工概览"
+              : inbox.unread[0].reason === "evening"
+                ? "收工前回顾"
+                : inbox.unread[0].title}
+          </strong>
         </div>
       )}
     </div>
@@ -570,6 +580,7 @@ export default function WorkspaceAgentDock({
         {reminders ? (
           <ReviewPanel
             panelId={panelId}
+            account={account}
             canvas={canvas}
             workspace={workspace}
             taskAPI={taskAPI}

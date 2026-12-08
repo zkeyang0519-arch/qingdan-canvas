@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useState } from "react";
+import React, { useContext, useEffect, useMemo, useState } from "react";
 import {
   AlarmClockPlus,
   ArrowUp,
@@ -24,6 +24,9 @@ import { blockText } from "../canvas/model.js";
 import { AssistantReviewContext } from "./useAssistantReview.js";
 import ReviewSettings, { clockLabel } from "./ReviewSettings.jsx";
 import { reviewAdvice } from "./review-advice.js";
+import { taskEstimate, stepKey } from "./task-breakdown.js";
+import { useLibrary } from "../assessment/useAssessment.js";
+import { describeTask } from "../assessment/rules.js";
 
 export function ReviewIcon({ label, onClick, children, disabled = false }) {
   return (
@@ -41,6 +44,7 @@ export function ReviewIcon({ label, onClick, children, disabled = false }) {
 }
 export default function ReviewPanel({
   panelId,
+  account,
   canvas,
   workspace,
   taskAPI,
@@ -55,6 +59,13 @@ export default function ReviewPanel({
 }) {
   const review = useContext(AssistantReviewContext);
   const { items, unread, data, error, working, request } = review;
+  const projects = useMemo(
+    () => [...new Set(items.map((item) => item.page.id))],
+    [items],
+  );
+  const library = useLibrary(account, canvas, projects);
+  const estimateFor = (n) => taskEstimate(n.task, n.page.id, library, taskAPI);
+  const ratingsReady = library.ready || !!library.error;
   const [view, setView] = useState(focusTask ? "follow" : "today");
   const [filter, setFilter] = useState("all");
   const [detail, setDetail] = useState(null);
@@ -143,16 +154,35 @@ export default function ReviewPanel({
       !writable(n) ||
       n.title !== detail.item.title ||
       n.page.id !== detail.item.page.id ||
-      reviewAdvice(n, data, now).children
+      !ratingsReady ||
+      describeTask(n.task).revision !== detail.revision ||
+      reviewAdvice(n, data, now, estimateFor(n)).steps.length === 0
     ) {
-      setNotice("待办已变化或无法编辑，请回到清单核对。");
+      setNotice("待办或难度评估有变化，请返回提醒重新核对。");
       return;
     }
     const round = crypto.randomUUID();
-    const entries = detail.steps.map((title) => ({
-      title: title.trim(),
-      parentTaskId: n.taskId,
-    }));
+    const entries = detail.steps
+      .filter((step) => step.selected)
+      .map((step) => ({
+        title: step.title.trim(),
+        detail: step.detail.trim(),
+        parentTaskId: n.taskId,
+      }));
+    const existing = new Set([stepKey(n.title)]);
+    for (const task of n.page.tasks) {
+      if (task.block.parentTaskId === n.taskId)
+        existing.add(stepKey(blockText(task.block)));
+    }
+    const added = entries.map((entry) => stepKey(entry.title));
+    if (
+      !entries.length ||
+      added.some((key) => !key || existing.has(key)) ||
+      new Set(added).size !== added.length
+    ) {
+      setNotice("请检查子待办标题，去掉空白或重复步骤。");
+      return;
+    }
     try {
       if (!addArrangedTodos(workspace, canvas, n.page.id, entries, round))
         throw Error("未能加入子待办");
@@ -169,17 +199,36 @@ export default function ReviewPanel({
     }
   }
   function show(n, kind) {
-    const advice = reviewAdvice(n, data, now);
+    const advice = reviewAdvice(n, data, now, estimateFor(n));
+    if (kind === "split" && (!ratingsReady || !advice.steps.length)) return;
     read(n);
-    setDetail({ item: n, steps: advice.steps, draft: advice.draft });
+    setDetail({
+      item: n,
+      revision: describeTask(n.task).revision,
+      steps: advice.steps.map((step) => ({ ...step, selected: true })),
+      draft: advice.draft,
+    });
     setNotice("");
     setView(kind);
   }
+  function editStep(index, patch) {
+    setNotice("");
+    setDetail((current) => ({
+      ...current,
+      steps: current.steps.map((step, i) =>
+        i === index ? { ...step, ...patch } : step,
+      ),
+    }));
+  }
   function renderItem(n, index) {
-    const d = reviewAdvice(n, data, now);
+    const estimate = ratingsReady ? estimateFor(n) : null;
+    const d = reviewAdvice(n, data, now, estimate);
     const urgent = n.reason === "late" || n.reason === "soon";
     const follow = n.reason === "follow" && !n.until;
-    const canSplit = !d.children && !n.task.article;
+    const canSplit = ratingsReady && d.steps.length > 0;
+    const overview =
+      (n.reason === "morning" || n.reason === "evening") && !d.copy;
+    const showActions = follow || canSplit || d.communication;
     return (
       <article className="ar-item" data-kind={n.reason} key={n.id}>
         <div className="ar-between">
@@ -195,7 +244,11 @@ export default function ReviewPanel({
               <ListTree />
             )}
             {n.until ? clockLabel(n.until, data.zone) + " 再问进度" : d.tag}
-            {!n.until && d.detail && n.reason !== "late" && " · " + d.detail}
+            {!overview &&
+              !n.until &&
+              d.detail &&
+              n.reason !== "late" &&
+              " · " + d.detail}
             {!n.until && n.reason === "late" && d.detail.replace("已超时", "")}
           </span>
           {n.until ? (
@@ -207,81 +260,90 @@ export default function ReviewPanel({
               取消跟进
             </button>
           ) : (
-            <ReviewIcon
-              label={n.read ? "标为未读" : "标为已读"}
-              onClick={() => read(n, !n.read)}
-            >
-              {n.read ? <Mail /> : <MailOpen />}
-            </ReviewIcon>
+            <div className="ar-between">
+              {!overview && !showActions && (
+                <ReviewIcon
+                  label="15 分钟后问我"
+                  disabled={working}
+                  onClick={() => schedule(n.task, 15)}
+                >
+                  <AlarmClockPlus />
+                </ReviewIcon>
+              )}
+              <ReviewIcon
+                label={n.read ? "标为未读" : "标为已读"}
+                onClick={() => read(n, !n.read)}
+              >
+                {n.read ? <Mail /> : <MailOpen />}
+              </ReviewIcon>
+            </div>
           )}
         </div>
-        <button
-          type="button"
-          className="ar-title"
-          title={"定位到「" + n.page.title + "」"}
-          onClick={() => locate(n)}
-        >
-          {n.title}
-          <ArrowUpRight />
-        </button>
+        {!overview && (
+          <button
+            type="button"
+            className="ar-title"
+            title={"定位到「" + n.page.title + "」"}
+            onClick={() => locate(n)}
+          >
+            {n.title}
+            <ArrowUpRight />
+          </button>
+        )}
         {view === "history" && (
           <div className="ar-hint">
-            {n.page.title} · {clockLabel(n.at, data.zone)}
+            {!overview && n.page.title + " · "}
+            {clockLabel(n.at, data.zone)}
           </div>
         )}
         {!n.until && (
           <>
-            <p className="ar-advice">{d.copy}</p>
-            <div className="ar-actions">
-              {follow && (
+            {d.status && <p className="ar-advice">{d.status}</p>}
+            {d.copy && <p className="ar-advice">{d.copy}</p>}
+            {!overview && showActions && (
+              <div className="ar-actions">
+                {follow && (
+                  <button
+                    type="button"
+                    className="ar-primary"
+                    disabled={!writable(n)}
+                    onClick={() => done(n)}
+                  >
+                    <Check />
+                    已完成
+                  </button>
+                )}
+                {d.communication ? (
+                  <button
+                    type="button"
+                    className={index || follow ? "ar-secondary" : "ar-primary"}
+                    onClick={() => show(n, "draft")}
+                  >
+                    <PenLine />
+                    帮我写说明
+                  </button>
+                ) : canSplit ? (
+                  <button
+                    type="button"
+                    className={index || follow ? "ar-secondary" : "ar-primary"}
+                    disabled={!writable(n)}
+                    onClick={() => show(n, "split")}
+                  >
+                    <ListTree />
+                    智能拆解
+                  </button>
+                ) : null}
                 <button
+                  className="ar-text"
                   type="button"
-                  className="ar-primary"
-                  disabled={!writable(n)}
-                  onClick={() => done(n)}
+                  disabled={working}
+                  onClick={() => schedule(n.task, 15)}
                 >
-                  <Check />
-                  已完成
+                  <AlarmClockPlus />
+                  15 分钟后问我
                 </button>
-              )}
-              {d.communication ? (
-                <button
-                  type="button"
-                  className={index || follow ? "ar-secondary" : "ar-primary"}
-                  onClick={() => show(n, "draft")}
-                >
-                  <PenLine />
-                  帮我写说明
-                </button>
-              ) : canSplit ? (
-                <button
-                  type="button"
-                  className={index || follow ? "ar-secondary" : "ar-primary"}
-                  disabled={!writable(n)}
-                  onClick={() => show(n, "split")}
-                >
-                  <ListTree />
-                  拆成 3 步
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="ar-secondary"
-                  onClick={() => locate(n)}
-                >
-                  查看待办
-                </button>
-              )}
-              <button
-                className="ar-text"
-                type="button"
-                disabled={working}
-                onClick={() => schedule(n.task, 15)}
-              >
-                <AlarmClockPlus />
-                15 分钟后问我
-              </button>
-            </div>
+              </div>
+            )}
           </>
         )}
       </article>
@@ -290,7 +352,7 @@ export default function ReviewPanel({
   const titles = {
     settings: "检查与提醒",
     history: "提醒收件箱",
-    split: "拆成子待办",
+    split: "智能拆解",
     draft: "发送说明草稿",
     follow: "约个时间跟进",
   };
@@ -518,27 +580,47 @@ export default function ReviewPanel({
             <strong>{detail.item.title}</strong>
             {view === "split" ? (
               <>
-                {detail.steps.map((text, i) => (
-                  <input
-                    key={i}
-                    aria-label={"子待办 " + (i + 1)}
-                    maxLength={256}
-                    value={text}
-                    onChange={(e) =>
-                      setDetail({
-                        ...detail,
-                        steps: detail.steps.map((v, j) =>
-                          j === i ? e.target.value : v,
-                        ),
-                      })
-                    }
-                  />
+                <p className="ar-hint">
+                  个人难度高 · 勾选要补充的步骤，完成标准会存入备注。
+                </p>
+                {detail.steps.map((step, i) => (
+                  <div key={i} className="ar-step">
+                    <input
+                      type="checkbox"
+                      checked={step.selected}
+                      aria-label={"采用子待办 " + (i + 1)}
+                      onChange={(e) =>
+                        editStep(i, { selected: e.target.checked })
+                      }
+                    />
+                    <div>
+                      <input
+                        aria-label={"子待办 " + (i + 1)}
+                        maxLength={256}
+                        value={step.title}
+                        disabled={!step.selected}
+                        onChange={(e) => editStep(i, { title: e.target.value })}
+                      />
+                      <textarea
+                        rows={2}
+                        aria-label={"完成标准 " + (i + 1)}
+                        maxLength={500}
+                        value={step.detail}
+                        disabled={!step.selected}
+                        onChange={(e) =>
+                          editStep(i, { detail: e.target.value })
+                        }
+                      />
+                    </div>
+                  </div>
                 ))}
-                <p className="ar-hint">可修改后加入，同步到当前待办下面。</p>
                 <button
                   type="button"
                   className="ar-primary"
-                  disabled={detail.steps.some((t) => !t.trim())}
+                  disabled={
+                    !detail.steps.some((t) => t.selected) ||
+                    detail.steps.some((t) => t.selected && !t.title.trim())
+                  }
                   onClick={addChildren}
                 >
                   加入子待办

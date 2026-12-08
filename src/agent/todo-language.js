@@ -1,6 +1,7 @@
 import { blockText } from "../canvas/model.js";
 import { Temporal } from "temporal-polyfill";
 import { resolveCaptureTimes } from "../../shared/agent/capture-time.ts";
+import { splitRequest } from "./task-breakdown.js";
 
 // Only send short, round-local references. Object IDs, the recycle bin,
 // personal reviews, clipboard and full remarks stay on the device.
@@ -41,6 +42,7 @@ export function snapshotTasks(page, selected = []) {
 
 export function modelTargets(job) {
   const text = job.entries.map((e) => e.text).join(" ");
+  const splitParent = splitRequest(job)?.target?.ref;
   const includeDone =
     /已完成|完成的|重开|重新打开|恢复|移回|取消完成|打勾的|勾选的/.test(text);
   const date = (at) =>
@@ -51,7 +53,13 @@ export function modelTargets(job) {
           .toString({ smallestUnit: "minute" })
       : null;
   const rank = (t) =>
-    t.selected ? 2 : t.title && text.includes(t.title) ? 1 : 0;
+    t.selected || t.ref === splitParent
+      ? 3
+      : splitParent && t.parent === splitParent
+        ? 2
+        : t.title && text.includes(t.title)
+          ? 1
+          : 0;
   const picked = job.snapshot
     .filter((t) => !t.done || includeDone || rank(t))
     .sort((a, b) => rank(b) - rank(a))

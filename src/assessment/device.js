@@ -110,9 +110,16 @@ export function subscribe(account, refresh) {
 export function loadLibrary(account, room, project) {
   return transaction(account, "readonly", async (pref, rows) => {
     const count = await read(rows.index("owner").count(account));
+    const projects = Array.isArray(project) ? project : [project];
     const records =
       pref.enabled && room && project
-        ? await read(rows.index("scope").getAll([account, room, project]))
+        ? (
+            await Promise.all(
+              projects.map((id) =>
+                read(rows.index("scope").getAll([account, room, id])),
+              ),
+            )
+          ).flat()
         : [];
     return { ...pref, count, records };
   });

@@ -18,7 +18,7 @@ const switches = [
   ["weekdays", "只在工作日检查"],
   ["deadlines", "截止前 1 小时和超时提醒"],
   ["stalled", "跟进 3 天没有进展的待办"],
-  ["daily", "开工建议与收工前回顾"],
+  ["daily", "开工与收工概览"],
   ["team", "也检查协作者创建的待办"],
 ];
 export default function ReviewSettings({ compact = false, onDone }) {

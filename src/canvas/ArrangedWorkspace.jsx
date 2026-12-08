@@ -1731,6 +1731,11 @@ export default function ArrangedWorkspace({
   apiRef.current = {
     isBlocked: () => !!dialog || !!projectMenu || clipboard.isOpen || blocked,
     selectedTasks: () => selected.keys,
+    sessionAssessment: (pageId, taskId) => {
+      if (assessment.enabled || resolved.page?.id !== pageId) return null;
+      const item = assessment.rows.get(taskId);
+      return item?.estimate.confirmed ? item : null;
+    },
     revealChanges: (pageId, effects) => {
       if (folded || resolved.view !== "list" || pageId !== resolved.page?.id)
         return;

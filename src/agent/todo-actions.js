@@ -34,6 +34,7 @@ import { primaryCollection } from "../canvas/collectionDock.js";
 import { setTaskRemark } from "../canvas/taskRecords.js";
 import { ancestors, effectivelyLocked } from "../canvas/layout.js";
 import { fingerprint, snapshotTasks } from "./todo-language.js";
+import { reviewGeneratedChildren, taskEstimate } from "./task-breakdown.js";
 
 const viewOps = new Set([
   "find",
@@ -265,7 +266,14 @@ function copyTasks(state, boardId, pageId, tasks, jobId, offset) {
 
 // Build the whole change against an immutable snapshot. No workspace side
 // effects happen while resolving ambiguous references or validating a batch.
-export function prepareOperations(state, boardId, job, plan, answers = {}) {
+export function prepareOperations(
+  state,
+  boardId,
+  job,
+  plan,
+  answers = {},
+  ratings,
+) {
   const { pageId, timeZone, snapshot = [] } = job;
   const project = (s) =>
     panePages(s, boardId).pages.find((p) => p.id === pageId);
@@ -425,6 +433,18 @@ export function prepareOperations(state, boardId, job, plan, answers = {}) {
     );
     return { ...item, parentTaskId: parent?.id };
   });
+  if (plan.local === false && entries.some((t) => t.parentTaskId)) {
+    const check = reviewGeneratedChildren({
+      job,
+      entries,
+      newRefs,
+      page,
+      estimateFor: (task) =>
+        taskEstimate(task, pageId, ratings?.library, ratings?.taskAPI),
+    });
+    if (check?.reason) return { next: state, skipped: check };
+    if (check?.confirm) approve = true;
+  }
   if (entries.length) {
     ensureWrite();
     const notes = arrangedNotes(boardId, entries, job.id);
