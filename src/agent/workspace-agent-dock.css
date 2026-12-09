@@ -149,7 +149,7 @@
 }
 .workspace-agent-panel[data-capture] {
   container: capture / size;
-  --panel-width: 496px;
+  --panel-width: 520px;
   --anchor-inset: calc(var(--panel-width) / 2 + 12px);
   top: var(--agent-anchor-top, 74px);
   right: calc(
@@ -157,7 +157,7 @@
   );
   transform: translateX(50%);
   width: min(var(--panel-width), calc(100vw - 24px));
-  height: 520px;
+  height: 560px;
   max-height: calc(
     var(--dock-height, 100dvh) - var(--agent-anchor-top, 74px) - 14px
   );

@@ -853,12 +853,12 @@ test("默认助手切换操作示例、日历和提醒时保持同一尺寸", as
     return { width, height };
   };
   const expected = size();
-  assert.equal(expected.height, "520px");
+  assert.equal(expected.height, "560px");
   assert.match(
     getComputedStyle(
       host.querySelector(".workspace-agent-panel"),
     ).getPropertyValue("--panel-width"),
-    /\b496px\b/,
+    /\b520px\b/,
   );
   await click(button(host, "操作示例"));
   assert.ok(host.querySelector(".capture-examples"));
