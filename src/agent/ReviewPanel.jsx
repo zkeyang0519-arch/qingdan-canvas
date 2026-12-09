@@ -17,11 +17,11 @@ import {
   RefreshCw,
   SlidersHorizontal,
   Sun,
-  X,
 } from "lucide-react";
 import { addArrangedTodos, captureNoteId } from "../canvas/arranged-model.js";
 import { blockText } from "../canvas/model.js";
 import { AssistantReviewContext } from "./useAssistantReview.js";
+import AgentPanelFrame from "./AgentPanelFrame.jsx";
 import ReviewSettings, { clockLabel } from "./ReviewSettings.jsx";
 import { reviewAdvice } from "./review-advice.js";
 import { taskEstimate, stepKey } from "./task-breakdown.js";
@@ -46,6 +46,7 @@ export default function ReviewPanel({
   panelId,
   account,
   canvas,
+  blocked,
   workspace,
   taskAPI,
   focusTask,
@@ -88,7 +89,12 @@ export default function ReviewPanel({
   }, []);
   useEffect(() => {
     const escape = (e) => {
-      if (e.key === "Escape" && !e.isComposing && view !== "today") {
+      if (
+        e.key === "Escape" &&
+        !e.defaultPrevented &&
+        !e.isComposing &&
+        view !== "today"
+      ) {
         e.preventDefault();
         home();
       }
@@ -366,57 +372,64 @@ export default function ReviewPanel({
         ? "下午好"
         : "晚上好";
   return (
-    <section
-      role="dialog"
+    <AgentPanelFrame
       id={panelId}
-      aria-label="轻单助手提醒"
+      account={account}
+      compact
+      enabled
+      blocked={blocked}
+      label="轻单助手提醒"
       className="ar-window"
+      onClose={() => onClose(true)}
+      heading={
+        <>
+          {fresh ? (
+            <span className="ar-sun">
+              <Sun />
+            </span>
+          ) : (
+            <ReviewIcon label="返回提醒" onClick={home}>
+              <ChevronLeft />
+            </ReviewIcon>
+          )}
+          <h3>
+            {fresh
+              ? unread.some((n) => n.reason === "follow")
+                ? "确认一下进度"
+                : greeting +
+                  (unread.length ? "，有 " + unread.length + " 条提醒" : "")
+              : titles[view]}
+          </h3>
+        </>
+      }
+      actions={
+        <>
+          {fresh && (
+            <ReviewIcon
+              label="全部提醒"
+              onClick={() => {
+                setFilter("all");
+                setView("history");
+                setNotice("");
+              }}
+            >
+              <Inbox />
+            </ReviewIcon>
+          )}
+          {listing && (
+            <ReviewIcon
+              label="检查与提醒设置"
+              onClick={() => {
+                setNotice("");
+                setView("settings");
+              }}
+            >
+              <SlidersHorizontal />
+            </ReviewIcon>
+          )}
+        </>
+      }
     >
-      <header className="ar-between ar-head">
-        {fresh ? (
-          <span className="ar-sun">
-            <Sun />
-          </span>
-        ) : (
-          <ReviewIcon label="返回提醒" onClick={home}>
-            <ChevronLeft />
-          </ReviewIcon>
-        )}
-        <h3>
-          {fresh
-            ? unread.some((n) => n.reason === "follow")
-              ? "确认一下进度"
-              : greeting +
-                (unread.length ? "，有 " + unread.length + " 条提醒" : "")
-            : titles[view]}
-        </h3>
-        {fresh && (
-          <ReviewIcon
-            label="全部提醒"
-            onClick={() => {
-              setFilter("all");
-              setView("history");
-              setNotice("");
-            }}
-          >
-            <Inbox />
-          </ReviewIcon>
-        )}
-        {listing && (
-          <ReviewIcon
-            label="检查与提醒设置"
-            onClick={() => {
-              setNotice("");
-              setView("settings");
-            }}
-          >
-            <SlidersHorizontal />
-          </ReviewIcon>
-        )}
-        <ReviewIcon label="收起助手" onClick={() => onClose(true)}>
-          <X />
-        </ReviewIcon>
-      </header>
       {listing && (
         <div className="ar-between ar-meta">
           {fresh ? (
@@ -666,6 +679,6 @@ export default function ReviewPanel({
           </span>
         </button>
       )}
-    </section>
+    </AgentPanelFrame>
   );
 }

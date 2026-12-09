@@ -28,7 +28,9 @@ export default function AgentPanelFrame({
   compact,
   enabled,
   blocked,
-  mark,
+  label = "项目助手",
+  className = "",
+  heading,
   actions,
   onClose,
   children,
@@ -46,20 +48,21 @@ export default function AgentPanelFrame({
   });
   const [preview, setPreview] = useState(null);
   const box = preview ?? (saved && fitPanel(saved, bounds));
-  const [natural, setNatural] = useState(null);
-  const size = box ?? natural;
-  const autoSize = !box;
+  const [measured, setMeasured] = useState(null);
+  const size = box ?? measured;
+  const usingDefaultLayout = !box;
   useLayoutEffect(() => {
-    if (!enabled || blocked || !autoSize) return;
+    if (!enabled || blocked || !usingDefaultLayout) return;
     const node = panel.current;
+    // Report the actual CSS dimensions to the keyboard resize handles.
     const measure = () =>
-      setNatural({ width: node.offsetWidth, height: node.offsetHeight });
+      setMeasured({ width: node.offsetWidth, height: node.offsetHeight });
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [enabled, blocked, autoSize, key]);
+  }, [enabled, blocked, usingDefaultLayout, key]);
   const style = !box
     ? undefined
     : phone
@@ -175,8 +178,8 @@ export default function AgentPanelFrame({
       id={id}
       ref={panel}
       role="dialog"
-      aria-label="项目助手"
-      className="workspace-agent-panel"
+      aria-label={label}
+      className={`workspace-agent-panel ${className}`.trimEnd()}
       data-expanded={!compact && enabled ? "true" : undefined}
       data-capture={compact || undefined}
       data-adjusting={preview ? gesture.current?.edge : undefined}
@@ -209,8 +212,7 @@ export default function AgentPanelFrame({
               : undefined
           }
         >
-          {mark}
-          <strong>轻单助手</strong>
+          {heading}
         </div>
         <div className="workspace-agent-actions">
           {actions}

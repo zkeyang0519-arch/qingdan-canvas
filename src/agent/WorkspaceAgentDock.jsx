@@ -666,6 +666,7 @@ export default function WorkspaceAgentDock({
             panelId={panelId}
             account={account}
             canvas={canvas}
+            blocked={blocked}
             workspace={workspace}
             taskAPI={taskAPI}
             focusTask={target?.follow ? focusTask : null}
@@ -685,7 +686,12 @@ export default function WorkspaceAgentDock({
               compact={compact}
               enabled={enabled}
               blocked={blocked}
-              mark={<PaperMark busy={busy} />}
+              heading={
+                <>
+                  <PaperMark busy={busy} />
+                  <strong>轻单助手</strong>
+                </>
+              }
               onClose={() => close(true)}
               actions={
                 <>

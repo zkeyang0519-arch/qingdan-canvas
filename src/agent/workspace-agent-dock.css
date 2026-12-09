@@ -15,6 +15,9 @@
 .workspace-agent-dock[hidden] {
   display: none;
 }
+.workspace-agent-dock:not([hidden]):has(> .workspace-agent-panel) ~ .canvas {
+  isolation: isolate;
+}
 .workspace-agent-dock .capture-backdrop {
   display: none;
 }
@@ -139,7 +142,18 @@
 }
 .workspace-agent-panel[data-capture] {
   container: capture / size;
-  height: clamp(432px, 56dvh, 505px);
+  --panel-width: min(480px, calc(100vw - 24px));
+  --anchor-inset: calc(var(--panel-width) / 2 + 12px);
+  top: var(--agent-anchor-top, 74px);
+  right: calc(
+    100% - clamp(var(--anchor-inset), var(--agent-anchor-x, 50%), 100% - var(--anchor-inset))
+  );
+  transform: translateX(50%);
+  width: var(--panel-width);
+  height: 520px;
+  max-height: calc(
+    var(--dock-height, 100dvh) - var(--agent-anchor-top, 74px) - 14px
+  );
   background: linear-gradient(164deg, var(--dock-base), var(--dock-paper) 44%);
 }
 .workspace-agent-panel[data-expanded] {
@@ -421,9 +435,6 @@
     margin-right: 6px;
     padding-right: 12px;
   }
-}
-.workspace-agent-panel[data-capture]:has(.capture-review, .capture-examples) {
-  height: min(645px, calc(100dvh - 104px));
 }
 .capture-examples {
   display: grid;
@@ -974,10 +985,6 @@
   .capture-empty h3 {
     font-size: 16px;
   }
-  .workspace-agent-panel[data-capture] {
-    top: 50%;
-    max-height: calc(100dvh - 16px);
-  }
   .workspace-agent-heading {
     min-height: 44px;
     padding-block: 4px;
@@ -1043,9 +1050,6 @@
   }
   .workspace-agent-panel[data-expanded] {
     height: 90dvh;
-  }
-  .workspace-agent-panel[data-capture] {
-    height: min(510px, 65dvh);
   }
   .workspace-agent-heading {
     padding: 10px 9px 8px 15px;

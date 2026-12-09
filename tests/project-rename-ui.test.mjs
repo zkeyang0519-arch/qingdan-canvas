@@ -1,6 +1,6 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { build } from "esbuild";
@@ -831,7 +831,44 @@ test("同账号重新校验后停用 Agent 会立即卸载操作区", async (t) 
   assert.match(host.textContent, /Agent 正在开发中/);
 });
 
-test("助手拖动可取消，松手后记住大小与位置，完整对话和小窗分开保存", async (t) => {
+test("默认助手切换操作示例、日历和提醒时保持同一尺寸", async (t) => {
+  localStorage.clear();
+  apiFixture(t);
+  const style = document.createElement("style");
+  for (const sheet of ["workspace-agent-dock.css", "assistant-review.css"]) {
+    style.textContent += await readFile(
+      new URL("../src/agent/" + sheet, import.meta.url),
+      "utf8",
+    );
+  }
+  document.head.append(style);
+  t.after(() => style.remove());
+  const { host } = await mount(t);
+  await click(host.querySelector(".room-card"));
+  await click(button(host, "Agent"));
+  const size = () => {
+    const { width, height } = getComputedStyle(
+      host.querySelector(".workspace-agent-panel"),
+    );
+    return { width, height };
+  };
+  const expected = size();
+  assert.equal(expected.height, "520px");
+  await click(button(host, "操作示例"));
+  assert.ok(host.querySelector(".capture-examples"));
+  assert.deepEqual(size(), expected);
+  await click(button(host, "收起示例"));
+  await click(host.querySelector(".capture-day"));
+  assert.ok(host.querySelector(".capture-calendar"));
+  assert.deepEqual(size(), expected);
+  await click(button(host, "待办提醒"));
+  assert.ok(host.querySelector(".ar-scroll"));
+  assert.deepEqual(size(), expected);
+  await click(button(host, "检查与提醒设置"));
+  assert.deepEqual(size(), expected);
+});
+
+test("助手拖动可取消，随记和提醒共用手动布局，完整对话单独保存", async (t) => {
   localStorage.clear();
   apiFixture(t);
   const { host } = await mount(t);
@@ -881,6 +918,16 @@ test("助手拖动可取消，松手后记住大小与位置，完整对话和�
   await drag(".workspace-agent-heading", -60, 22);
   assert.equal(panel().style.right, "78px");
   assert.equal(panel().style.top, "162px");
+  const layout = panel().style.cssText;
+  await click(button(host, "待办提醒"));
+  assert.equal(panel().getAttribute("aria-label"), "轻单助手提醒");
+  assert.equal(panel().style.cssText, layout);
+  await click(button(host, "检查与提醒设置"));
+  assert.equal(panel().style.cssText, layout);
+  await click(button(host, "返回提醒"));
+  await click(panel().querySelector(".ar-chat"));
+  assert.equal(panel().getAttribute("aria-label"), "项目助手");
+  assert.equal(panel().style.cssText, layout);
   await click(button(host, "完整对话"));
   assert.equal(panel().style.width, "");
   await click(button(host, "写待办"));

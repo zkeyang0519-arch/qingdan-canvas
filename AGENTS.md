@@ -14,5 +14,5 @@
 - 真实验收需要测试账号时，隔离应用与 Runner 状态，不能占用用户正在使用的设备绑定；结束时核对用户实际登录账号与电脑在线状态。
 - 多人协作使用每画布一个 SQLite DO。对象版本与操作回执不可绕过。
 - 画布手势会从快照计算位置，调用 update 时必须提供 `source`，由同步适配层合并到最新状态。
-- 真实部署由用户手动按 `docs/cloudflare-setup.md` 操作；先应用 D1 迁移再发布代码，APP_ENV 必须为 production。本地和线上均要求账号登录。
+- 生产 Worker 由 Cloudflare Workers Builds 跟踪 `main` 自动部署。合入后核对该提交的构建结果和线上版本。涉及 D1 迁移时按 `docs/cloudflare-setup.md` 先应用迁移，生产 APP_ENV 必须为 production。本地和线上均要求账号登录。
 - 不提交 `.dev.vars`、Cookie、邀请令牌或 API 密钥。
