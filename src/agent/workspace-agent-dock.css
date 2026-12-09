@@ -137,6 +137,7 @@
   max-height: calc(100dvh - 98px);
   min-height: 0;
   overflow: hidden;
+  resize: none;
   background: var(--dock-paper);
   border: 1px solid color-mix(in srgb, var(--dock-shadow) 12%, transparent);
   border-radius: 24px;
@@ -148,14 +149,14 @@
 }
 .workspace-agent-panel[data-capture] {
   container: capture / size;
-  --panel-width: min(480px, calc(100vw - 24px));
+  --panel-width: 496px;
   --anchor-inset: calc(var(--panel-width) / 2 + 12px);
   top: var(--agent-anchor-top, 74px);
   right: calc(
     100% - clamp(var(--anchor-inset), var(--agent-anchor-x, 50%), 100% - var(--anchor-inset))
   );
   transform: translateX(50%);
-  width: var(--panel-width);
+  width: min(var(--panel-width), calc(100vw - 24px));
   height: 520px;
   max-height: calc(
     var(--dock-height, 100dvh) - var(--agent-anchor-top, 74px) - 14px
@@ -251,82 +252,8 @@
   min-height: 50px;
   padding-block: 8px;
 }
-.workspace-agent-panel:is([data-capture], [data-expanded]) > .workspace-agent-heading {
-  cursor: grab;
-  user-select: none;
-  touch-action: none;
-}
-.workspace-agent-panel[data-adjusting="move"] > .workspace-agent-heading {
-  cursor: grabbing;
-}
 .workspace-agent-heading button {
   cursor: pointer;
-}
-.agent-panel-edge {
-  position: absolute;
-  z-index: 10;
-  touch-action: none;
-  user-select: none;
-}
-.agent-panel-edge:is([data-edge="n"], [data-edge="s"]) {
-  inset-inline: 22px;
-  height: 7px;
-  cursor: ns-resize;
-}
-.agent-panel-edge:is([data-edge="w"], [data-edge="e"]) {
-  inset-block: 22px;
-  width: 6px;
-  cursor: ew-resize;
-}
-.agent-panel-edge[data-edge^="n"] { top: 0; }
-.agent-panel-edge[data-edge^="s"] { bottom: 0; }
-.agent-panel-edge[data-edge$="e"] { right: 0; }
-.agent-panel-edge[data-edge$="w"] { left: 0; }
-.agent-panel-edge:is([data-edge="nw"], [data-edge="se"]) {
-  width: 22px;
-  height: 22px;
-  cursor: nwse-resize;
-}
-.agent-panel-edge:is([data-edge="ne"], [data-edge="sw"]) {
-  width: 22px;
-  height: 22px;
-  cursor: nesw-resize;
-}
-.agent-panel-edge[data-edge="sw"]::after {
-  content: "";
-  position: absolute;
-  left: 8px;
-  bottom: 14px;
-  width: 14px;
-  height: 1.5px;
-  border-radius: 2px;
-  transform: rotate(45deg);
-  color: #9fb1a5;
-  background: currentColor;
-  box-shadow: 0 4px currentColor;
-}
-.agent-panel-edge[data-edge="sw"]:is(:hover, :active)::after {
-  color: var(--dock-green);
-}
-.agent-panel-edge:focus-visible {
-  outline: 2px solid var(--dock-green);
-  outline-offset: -2px;
-  border-radius: 6px;
-}
-.agent-panel-measure {
-  pointer-events: none;
-  position: absolute;
-  z-index: 11;
-  left: 50%;
-  bottom: 9px;
-  transform: translateX(-50%);
-  padding: 4px 11px;
-  border-radius: 8px;
-  background: #254637;
-  box-shadow: 0 2px 8px #193b2a1a;
-  color: white;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
 }
 .capture-identity {
   gap: 9px;
@@ -430,17 +357,6 @@
 }
 .capture-log > * {
   flex: none;
-}
-@media (min-width: 641px) {
-  /* Keep the scroll thumb clear of the right resize edge. */
-  .capture-log {
-    margin-right: 6px;
-    padding-right: 14px;
-  }
-  .capture-calendar {
-    margin-right: 6px;
-    padding-right: 12px;
-  }
 }
 .capture-examples {
   display: grid;
@@ -988,31 +904,6 @@
   }
 }
 @media (max-width: 640px) {
-  .workspace-agent-panel:is([data-capture], [data-expanded]) > .workspace-agent-heading {
-    cursor: ns-resize;
-    padding-top: 15px;
-  }
-  .agent-panel-edge[data-edge="n"] {
-    left: 50%;
-    right: auto;
-    transform: translateX(-50%);
-    width: 88px;
-    height: 20px;
-  }
-  .agent-panel-edge[data-edge="n"]::after {
-    content: "";
-    position: absolute;
-    top: 7px;
-    left: 50%;
-    transform: translateX(-50%);
-    width: 38px;
-    height: 4px;
-    border-radius: 4px;
-    background: #c2cec5;
-  }
-  .workspace-agent-panel[data-adjusting] .agent-panel-edge::after {
-    background: var(--dock-green);
-  }
   .workspace-agent-dock .capture-backdrop {
     display: block;
     position: fixed;
@@ -1044,6 +935,11 @@
     border-radius: 23px 23px 0 0;
     max-height: calc(var(--dock-height, 100dvh) - 24px);
     padding-bottom: env(safe-area-inset-bottom);
+  }
+  .workspace-agent-dock .workspace-agent-panel[data-capture] {
+    width: min(var(--panel-width), 100%);
+    inset-inline: 0;
+    margin-inline: auto;
   }
   .workspace-agent-panel[data-expanded] {
     height: 90dvh;
@@ -1088,9 +984,6 @@
   }
 }
 @media (max-width: 375px) {
-  .workspace-agent-heading:has(.agent-layout-reset) .capture-mark {
-    display: none;
-  }
   .workspace-agent-actions button {
     min-width: 36px;
     padding-inline: 5px;

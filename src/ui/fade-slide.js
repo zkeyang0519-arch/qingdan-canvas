@@ -55,7 +55,6 @@ export function fadeSlide(
   animation.finished.then(finish);
   return {
     element,
-    finish,
     stop(preservePose = false) {
       if (!active) return;
       detach();

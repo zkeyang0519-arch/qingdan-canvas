@@ -854,6 +854,12 @@ test("默认助手切换操作示例、日历和提醒时保持同一尺寸", as
   };
   const expected = size();
   assert.equal(expected.height, "520px");
+  assert.match(
+    getComputedStyle(
+      host.querySelector(".workspace-agent-panel"),
+    ).getPropertyValue("--panel-width"),
+    /\b496px\b/,
+  );
   await click(button(host, "操作示例"));
   assert.ok(host.querySelector(".capture-examples"));
   assert.deepEqual(size(), expected);
@@ -868,77 +874,78 @@ test("默认助手切换操作示例、日历和提醒时保持同一尺寸", as
   assert.deepEqual(size(), expected);
 });
 
-test("助手拖动可取消，随记和提醒共用手动布局，完整对话单独保存", async (t) => {
+test("旧的助手布局和拖动、双击、方向键都不能改变固定窗口", async (t) => {
   localStorage.clear();
+  const oldLayout = JSON.stringify({
+    version: 1,
+    value: { width: 805, height: 660, top: 125, right: 24 },
+  });
+  const keys = ["capture", "workspace"].flatMap((mode) =>
+    ["window", "sheet"].map(
+      (device) =>
+        "qingdan.agent-layout:" + JSON.stringify([user.id, mode, device]),
+    ),
+  );
+  for (const key of keys) localStorage.setItem(key, oldLayout);
   apiFixture(t);
   const { host } = await mount(t);
   await click(host.querySelector(".room-card"));
-  await click(button(host, "排列"));
-  await click(button(host, "Agent"));
-  const panel = () => host.querySelector(".workspace-agent-panel");
-  const drag = async (selector, dx, dy, cancel = false) => {
-    const node = panel().querySelector(selector);
-    const send = (type, x, y) =>
-      node.dispatchEvent(
-        new MouseEvent(type, {
-          bubbles: true,
-          cancelable: true,
-          clientX: x,
-          clientY: y,
-        }),
-      );
+  const frame = () => host.querySelector(".workspace-agent-panel");
+  async function checkFixed() {
+    const node = frame();
+    assert.ok(node);
+    assert.equal(
+      node.querySelector(
+        ".agent-panel-edge, .agent-panel-measure, .agent-layout-reset",
+      ),
+      null,
+    );
+    assert.equal(
+      node.querySelector('[role="separator"][aria-controls="' + node.id + '"]'),
+      null,
+    );
+    const heading = node.querySelector(".workspace-agent-heading");
+    assert.equal(heading.querySelector(".capture-identity").title, "");
     await act(async () => {
-      send("pointerdown", 400, 200);
-      send("pointermove", 400 + dx, 200 + dy);
-    });
-    assert.ok(panel()?.hasAttribute("data-adjusting"));
-    await act(async () => {
-      if (cancel)
-        document.dispatchEvent(
-          new KeyboardEvent("keydown", {
-            key: "Escape",
+      for (const [type, x] of [
+        ["pointerdown", 120],
+        ["pointermove", 320],
+        ["pointerup", 320],
+        ["dblclick", 120],
+      ]) {
+        heading.dispatchEvent(
+          new MouseEvent(type, {
             bubbles: true,
             cancelable: true,
+            clientX: x,
+            clientY: x,
           }),
         );
-      send("pointerup", 400 + dx, 200 + dy);
+      }
+      heading.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          bubbles: true,
+          key: "ArrowLeft",
+          shiftKey: true,
+        }),
+      );
     });
-  };
-  const frame = panel();
-  frame.getBoundingClientRect = () => ({
-    width: parseInt(frame.style.width) || 408,
-    height: parseInt(frame.style.height) || 432,
-    top: parseInt(frame.style.top) || 140,
-    right: window.innerWidth - (parseInt(frame.style.right) || 18),
-  });
-  await drag('[data-edge="sw"]', -100, 60, true);
-  assert.equal(panel(), frame);
-  assert.equal(panel().style.width, "");
-  await drag('[data-edge="sw"]', -100, 60);
-  await drag(".workspace-agent-heading", -60, 22);
-  assert.equal(panel().style.right, "78px");
-  assert.equal(panel().style.top, "162px");
-  const layout = panel().style.cssText;
+    for (const property of ["width", "height", "top", "right"])
+      assert.equal(node.style[property], "", property);
+    assert.ok(keys.every((key) => localStorage.getItem(key) === oldLayout));
+  }
+  await click(button(host, "Agent"));
+  await checkFixed();
   await click(button(host, "待办提醒"));
-  assert.equal(panel().getAttribute("aria-label"), "轻单助手提醒");
-  assert.equal(panel().style.cssText, layout);
-  await click(button(host, "检查与提醒设置"));
-  assert.equal(panel().style.cssText, layout);
-  await click(button(host, "返回提醒"));
-  await click(panel().querySelector(".ar-chat"));
-  assert.equal(panel().getAttribute("aria-label"), "项目助手");
-  assert.equal(panel().style.cssText, layout);
+  await checkFixed();
+  await click(frame().querySelector(".ar-chat"));
   await click(button(host, "完整对话"));
-  assert.equal(panel().style.width, "");
+  await checkFixed();
   await click(button(host, "写待办"));
   await click(button(host, "收起助手"));
+  await click(button(host, "排列"));
   await click(button(host, "Agent"));
-  assert.equal(panel().style.width, "508px");
-  assert.equal(panel().style.height, "492px");
-  assert.equal(panel().style.right, "78px");
-  await click(button(host, "恢复助手默认布局"));
-  assert.equal(panel().style.width, "");
-  assert.equal(panel().style.right, "");
+  await checkFixed();
 });
 
 test("画布与排列默认打开同一个轻单助手，完整对话可单独展开和返回", async (t) => {

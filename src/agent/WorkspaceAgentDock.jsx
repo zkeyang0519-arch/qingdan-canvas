@@ -23,7 +23,7 @@ import {
   CornerDownLeft,
   ListChecks,
   LockKeyhole,
-  Maximize2,
+  MessagesSquare,
   RotateCcw,
   Settings2,
   X,
@@ -672,7 +672,6 @@ export default function WorkspaceAgentDock({
             panelId={panelId}
             account={account}
             canvas={canvas}
-            blocked={blocked}
             workspace={workspace}
             taskAPI={taskAPI}
             focusTask={target?.follow ? focusTask : null}
@@ -688,10 +687,8 @@ export default function WorkspaceAgentDock({
           open && (
             <AgentPanelFrame
               id={panelId}
-              account={account}
               compact={compact}
-              enabled={enabled}
-              blocked={blocked}
+              expanded={enabled && !compact}
               heading={
                 <>
                   <PaperMark busy={busy} />
@@ -740,13 +737,12 @@ export default function WorkspaceAgentDock({
                   {enabled && children && (
                     <button
                       type="button"
-                      className="capture-expand"
                       aria-label={compact ? "完整对话" : "写待办"}
                       title={compact ? "打开完整对话" : "返回轻单助手"}
                       onClick={() => onOpen(compact ? "workspace" : "capture")}
                     >
                       {compact ? (
-                        <Maximize2 size={16} />
+                        <MessagesSquare size={16} />
                       ) : (
                         <ChevronLeft size={16} />
                       )}

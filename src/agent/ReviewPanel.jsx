@@ -46,7 +46,6 @@ export default function ReviewPanel({
   panelId,
   account,
   canvas,
-  blocked,
   workspace,
   taskAPI,
   focusTask,
@@ -375,10 +374,7 @@ export default function ReviewPanel({
   return (
     <AgentPanelFrame
       id={panelId}
-      account={account}
       compact
-      enabled
-      blocked={blocked}
       label="轻单助手提醒"
       className="ar-window"
       onClose={() => onClose(true)}

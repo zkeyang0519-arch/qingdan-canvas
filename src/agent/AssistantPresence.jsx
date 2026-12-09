@@ -56,14 +56,6 @@ function Surface({ view, children }) {
       ref={layer}
       inert={!present}
       aria-hidden={!present || undefined}
-      onPointerDownCapture={(event) => {
-        if (event.target.closest(".workspace-agent-heading, .agent-panel-edge"))
-          running.current?.finish();
-      }}
-      onKeyDownCapture={(event) => {
-        if (event.target.closest(".agent-panel-edge"))
-          running.current?.finish();
-      }}
     >
       {children}
     </div>

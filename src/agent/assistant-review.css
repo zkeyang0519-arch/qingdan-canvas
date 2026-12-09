@@ -273,12 +273,6 @@
   scrollbar-width: thin;
   scrollbar-color: #c9d7cc transparent;
 }
-@media (min-width: 641px) {
-  .ar-scroll {
-    margin-right: 6px;
-    padding-right: 15px;
-  }
-}
 .ar-item {
   border-top: 1px solid #e5eae5;
   padding: 12px 0 16px;
