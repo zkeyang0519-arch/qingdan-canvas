@@ -261,21 +261,23 @@ function AppContent({ desktop, onDesktopMode }) {
       }
     }
   };
+  const createRoom = async (name, active = () => true) => {
+    const started = epoch.current;
+    const result = await api("/api/rooms", {
+      method: "POST",
+      body: { name },
+      isCurrentSession: () => started === epoch.current && active(),
+    });
+    if (started !== epoch.current || !active()) return false;
+    setInvite(inviteLink(result.room.id, result.invite));
+    setRoom(result.room);
+    setDialog(null);
+    history.pushState(null, "", appRoomPath(result.room.id));
+    return true;
+  };
   const create = async (event) => {
     event.preventDefault();
-    const started = epoch.current;
-    await act(async () => {
-      const result = await api("/api/rooms", {
-        method: "POST",
-        body: { name: roomName },
-        isCurrentSession: () => started === epoch.current,
-      });
-      if (started !== epoch.current) return;
-      setInvite(inviteLink(result.room.id, result.invite));
-      setRoom(result.room);
-      setDialog(null);
-      history.pushState(null, "", appRoomPath(result.room.id));
-    });
+    await act(() => createRoom(roomName));
   };
   const join = async (event) => {
     event.preventDefault();
@@ -390,6 +392,7 @@ function AppContent({ desktop, onDesktopMode }) {
         webAgent={session.features?.webAgent === true}
         compactOpening={desktopOpening}
         onRoomRenamed={roomRenamed}
+        onCreateRoom={createRoom}
         onLeave={() => {
           setDesktopOpening(false);
           setRoom(null);

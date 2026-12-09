@@ -248,6 +248,7 @@ function ChecklistPane({
   onDeadlineSave,
   activeMotions,
   onCompletion,
+  completedPanelRef,
   assessment,
   openAssessment,
 }) {
@@ -297,10 +298,36 @@ function ChecklistPane({
       onToast(error.message);
     }
   };
+  const toggleTask = (task, row) => {
+    if (frozen || workspace.readOnly) return;
+    onExit();
+    const live = writablePage(
+      workspace.current.current,
+      boardId,
+      page.id,
+    )?.tasks.find((t) => t.key === task.key && t.note.id === task.note.id);
+    // Another device may already have completed, moved or locked this item.
+    // Releasing a drag must never toggle an already completed item back.
+    if (!live || live.locked || live.block.done !== task.block.done) return;
+    const source = captureCompletionSource(row);
+    workspace.toggleBlock(live.note.id, live.key);
+    assessment.completed(live);
+    if (source)
+      onCompletion({
+        eventId: id("completion"),
+        itemId: live.key,
+        source,
+        reverse: live.block.done,
+        manual: true,
+      });
+  };
   const drag = useTaskDrag({
     root,
     tasks: page?.tasks,
-    disabled: orderDisabled,
+    disabled: frozen || workspace.readOnly,
+    orderDisabled,
+    completionPanel: side === "left" ? completedPanelRef : null,
+    onComplete: toggleTask,
     onDrop: (source, target, placement, joinParent) => {
       changeOrder((s) =>
         side === "right"
@@ -605,30 +632,9 @@ function ChecklistPane({
           aria-checked={task.block.done}
           aria-label={`${task.block.done ? "取消完成" : "完成"}：${text || "空白待办"}`}
           disabled={frozen || task.locked}
-          onClick={(e) => {
-            onExit();
-            if (
-              !writablePage(
-                workspace.current.current,
-                boardId,
-                page.id,
-              )?.tasks.some((t) => t.key === task.key && !t.locked)
-            )
-              return;
-            const source = captureCompletionSource(
-              e.currentTarget.closest(".todo-row"),
-            );
-            workspace.toggleBlock(task.note.id, task.key);
-            assessment.completed(task);
-            if (source)
-              onCompletion({
-                eventId: id("completion"),
-                itemId: task.key,
-                source,
-                reverse: task.block.done,
-                manual: true,
-              });
-          }}
+          onClick={(e) =>
+            toggleTask(task, e.currentTarget.closest(".todo-row"))
+          }
         >
           {task.block.done && <Check size={12} />}
         </button>
@@ -944,6 +950,7 @@ function ChecklistPane({
       className={`checklist-pane ${active ? "is-active" : ""}`}
       ref={root}
       data-pane={side}
+      data-completion-hover={dropTarget?.placement === "complete" || undefined}
       aria-label={`${label}清单${page ? `：${page.title}` : ""}`}
       onPointerDownCapture={() => onActivate(side)}
       onFocusCapture={() => onActivate(side)}
@@ -1130,6 +1137,7 @@ function ChecklistPane({
             </section>
           ) : (
             <section
+              ref={completedPanelRef}
               className="todo-panel done-panel"
               aria-label={`${label}已完成事项`}
             >
@@ -1137,6 +1145,10 @@ function ChecklistPane({
                 <h1>
                   已完成 <small>{completed.length}</small>
                 </h1>
+                <span className="todo-complete-drop-hint" role="status">
+                  <Check size={14} aria-hidden="true" />
+                  松手标记完成
+                </span>
                 {page.group?.createdAt && (
                   <time
                     className="checklist-created-at"
@@ -1261,6 +1273,7 @@ export default function ArrangedWorkspace({
     );
   }, [resolved.page?.id, state.objects]);
   const panes = useRef({ left: { current: null }, right: { current: null } });
+  const completedPanelRef = useRef(null);
   const main = useRef(null),
     composing = useRef(false),
     pendingNavigation = useRef(null),
@@ -1294,10 +1307,8 @@ export default function ArrangedWorkspace({
     canDeleteChecklistPage(state, boardId, dialogPage.id);
   const canRenamePage =
     dialogEditable && (!!dialogPage?.group || canDeletePage);
-  const pageTitle =
-    resolved.page?.group || resolved.page?.objects.length
-      ? resolved.page.title
-      : "项目清单";
+  const pageTitle = resolved.page?.title ?? "未分组";
+  const looseDialog = dialog?.pageId === "ungrouped";
   const [quickTaskLibraryOpen, setQuickTaskLibraryOpen] = useState(false);
   const quickTaskLibrary = useQuickTasks(libraryKey, quickTaskLibraryOpen);
   const modalDialog = dialog && dialog.type !== "deadline";
@@ -1474,7 +1485,7 @@ export default function ArrangedWorkspace({
     });
   const rename = (side, page) =>
     navigate(() => {
-      setTitle(page.title);
+      setTitle(page.group?.title ?? "");
       setDialog({ side, type: "rename", pageId: page.id });
     });
   const removePage = () => {
@@ -1731,6 +1742,7 @@ export default function ArrangedWorkspace({
   apiRef.current = {
     isBlocked: () => !!dialog || !!projectMenu || clipboard.isOpen || blocked,
     selectedTasks: () => selected.keys,
+    switchProject: (id) => choose("left", id),
     sessionAssessment: (pageId, taskId) => {
       if (assessment.enabled || resolved.page?.id !== pageId) return null;
       const item = assessment.rows.get(taskId);
@@ -2341,6 +2353,7 @@ export default function ArrangedWorkspace({
                 onToast={onToast}
                 clock={clock}
                 activeMotions={activeMotions}
+                completedPanelRef={completedPanelRef}
                 assessment={assessment}
                 openAssessment={openAssessment}
                 onCompletion={(motion) =>
@@ -2417,11 +2430,20 @@ export default function ArrangedWorkspace({
         }}
       />
       {dialog?.type === "delete" && (
-        <Modal title="删除标签" onClose={() => setDialog(null)}>
-          <p>
-            「{dialogPage?.title || "此标签"}
-            」标签及其中的待办、图片和子分组将一起移入回收站，可在此浏览器的回收站恢复。
-          </p>
+        <Modal
+          title={looseDialog ? "清空未分组" : "删除标签"}
+          onClose={() => setDialog(null)}
+        >
+          {looseDialog ? (
+            <p>
+              未分组中的待办、图片及其他内容将移入回收站。「未分组」标签会保留，其他灵感板不受影响。
+            </p>
+          ) : (
+            <p>
+              「{dialogPage?.title || "此标签"}
+              」标签及其中的待办、图片和子分组将一起移入回收站，可在此浏览器的回收站恢复。
+            </p>
+          )}
           {!dialogEditable && (
             <p role="status">当前标签无法修改，请关闭后重试。</p>
           )}
@@ -2437,14 +2459,20 @@ export default function ArrangedWorkspace({
               disabled={!canDeletePage}
               onClick={removePage}
             >
-              删除标签
+              {looseDialog ? "清空未分组" : "删除标签"}
             </button>
           </div>
         </Modal>
       )}
       {(dialog?.type === "create" || dialog?.type === "rename") && (
         <Modal
-          title={dialog.type === "create" ? "新建灵感板" : "重命名灵感板"}
+          title={
+            dialog.type === "create"
+              ? "新建灵感板"
+              : looseDialog
+                ? "整理为灵感板"
+                : "重命名灵感板"
+          }
           onClose={() => setDialog(null)}
         >
           <form
@@ -2468,7 +2496,9 @@ export default function ArrangedWorkspace({
             }}
           >
             {dialog.type === "rename" && dialog.pageId === "ungrouped" && (
-              <p>重命名会将未分组内容整理为一个灵感板，保留内容和画布位置。</p>
+              <p>
+                将当前未分组的内容整理为一个灵感板。新板会避开已有灵感板，保留卡片之间的相对位置。「未分组」标签会保留。
+              </p>
             )}
             {dialog.type === "rename" && !canRenamePage && (
               <p role="status">
@@ -2495,7 +2525,9 @@ export default function ArrangedWorkspace({
                 }
                 type="submit"
               >
-                {dialog.type === "create" ? "创建灵感板" : "保存名称"}
+                {dialog.type === "create" || looseDialog
+                  ? "创建灵感板"
+                  : "保存名称"}
               </button>
             </div>
           </form>

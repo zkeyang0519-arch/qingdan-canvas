@@ -119,6 +119,161 @@ const item = (title, parent = null) => ({
   dueLocal: "2026-12-11T15:30",
 });
 
+test("一句话创建真正的灵感板，指定的待办只加入新板，未分组固定在末尾", () => {
+  const { state, board, job } = sample();
+  for (const text of [
+    "帮我新建灵感板「春季拍摄」",
+    "创建一个新的灵感板，叫春季拍摄",
+    "新建一个名为春季拍摄的项目",
+    "创建一块「春季拍摄」灵感板",
+  ]) {
+    assert.deepEqual(directRequest(job(state, text)), {
+      tasks: [],
+      commands: [op("createProject", "", "春季拍摄")],
+    });
+  }
+  const round = job(state, "新建灵感板「春季拍摄」，添加待办：选场地、写脚本");
+  const plan = {
+    ...normalizeAnswer(directRequest(round), round.timeZone),
+    local: true,
+  };
+  const result = prepareOperations(state, board, round, plan);
+  assert.equal(result.approve, false);
+  const { pages } = panePages(result.next, board);
+  const dest = pages.find((p) => p.id === result.createdProject.id);
+  assert.ok(dest.group.fixedBounds);
+  assert.equal(dest.title, "春季拍摄");
+  assert.deepEqual(
+    dest.tasks.map((t) => blockText(t.block)),
+    ["选场地", "写脚本"],
+  );
+  assert.ok(dest.tasks.every((t) => t.note.parentId === dest.id));
+  assert.equal(pages.at(-1).id, "ungrouped");
+  assert.equal(pages.at(-1).tasks.length, 0);
+  assert.equal(pages.find((p) => p.id === "page").tasks.length, 3);
+  assert.throws(
+    () => prepareOperations(result.next, board, round, plan),
+    /同名/,
+  );
+  assert.equal(panePages(state, board).pages.length, 3);
+});
+
+test("建板和迁移同轮核对，画布坐标、待办身份、截止时间和归属同步", () => {
+  const { state, board, job } = sample();
+  const original = state.objects.find((o) => o.id === "note-1");
+  original.blocks[0].dueAt = "2026-12-10T09:00:00.000Z";
+  const round = job(state, "新建项目「进度」，把「草稿」放进去");
+  const plan = {
+    ...normalizeAnswer(directRequest(round), round.timeZone),
+    local: true,
+  };
+  const preview = prepareOperations(state, board, round, plan);
+  assert.ok(preview.approve);
+  const result = prepareOperations(state, board, round, plan);
+  assert.equal(result.signature, preview.signature);
+  const page = panePages(result.next, board).pages.find(
+    (p) => p.title === "进度",
+  );
+  const moved = page.tasks[0].note;
+  assert.equal(moved.id, original.id);
+  assert.equal(moved.parentId, page.id);
+  assert.deepEqual(moved.blocks, original.blocks);
+  assert.ok(moved.x >= page.group.x && moved.y >= page.group.y);
+  assert.ok(moved.y + moved.height <= page.group.y + page.group.height);
+  const back = {
+    ...round,
+    id: crypto.randomUUID(),
+    pageId: page.id,
+    snapshot: snapshotTasks(page),
+    entries: [{ text: "把「草稿」移回未分组" }],
+  };
+  const loose = prepareOperations(
+    result.next,
+    board,
+    back,
+    directRequest(back),
+  );
+  assert.ok(loose.approve);
+  const ungrouped = panePages(loose.next, board).pages.at(-1);
+  assert.equal(ungrouped.id, "ungrouped");
+  assert.equal(ungrouped.tasks[0].note.parentId, null);
+  assert.equal(ungrouped.tasks[0].note.id, original.id);
+  assert.deepEqual(ungrouped.tasks[0].note.blocks, original.blocks);
+  assert.equal(
+    directRequest(job(state, "把「草稿」放进灵感板「下一期」里面")).commands[0]
+      .value,
+    "下一期",
+  );
+});
+
+test("模型建板先确认，重复名称、越界父项和不完整命令不会部分写入", () => {
+  const { state, board, job, run } = sample();
+  const round = job(state, "创建灵感板「活动」");
+  assert.throws(
+    () => normalizeAnswer({ tasks: [item("活动")] }, round.timeZone, round),
+    /未修改当前项目/,
+  );
+  assert.equal(
+    directRequest(
+      job(
+        state,
+        "新建灵感板「活动」，添加待办：筹办活动，子待办：检查会场、发邀请函",
+      ),
+    ),
+    null,
+  );
+  const result = run(
+    state,
+    [op("createProject", "", "活动")],
+    [item("寄邀请函")],
+    round,
+  );
+  assert.ok(result.approve);
+  assert.equal(
+    panePages(result.next, board).pages.find((p) => p.title === "活动").tasks[0]
+      .block.dueAt,
+    "2026-12-11T07:30:00.000Z",
+  );
+  for (const title of ["", "工作", "未分组", "长".repeat(81)]) {
+    assert.throws(() => run(state, [op("createProject", "", title)]));
+  }
+  assert.throws(() =>
+    run(state, [op("createProject", "", "新板")], [item("子项", "t1")]),
+  );
+  assert.throws(() =>
+    run(state, [op("createProject", "", "新板"), op("remove", "草稿")]),
+  );
+  for (const text of [
+    "怎么新建灵感板？",
+    "不要创建项目「试验」",
+    "新建灵感板「试验」，添加待办：这周交付",
+  ]) {
+    assert.equal(directRequest(job(state, text)), null);
+  }
+  const ask = directRequest(job(state, "帮我创建一个灵感板"));
+  assert.deepEqual(ask.commands, []);
+  assert.deepEqual(
+    directRequest({
+      ...job(state, "叫春季拍摄"),
+      history: [{ role: "assistant", text: ask.text }],
+    }).commands,
+    [op("createProject", "", "春季拍摄")],
+  );
+  assert.equal(directRequest(job(state, "新建项目计划书")), null);
+  assert.equal(panePages(state, board).pages.length, 3);
+});
+
+test("旧灵感板即使名为未分组，也不会截获移回画布的待办", () => {
+  const { state, board, run } = sample();
+  const old = state.objects.find((o) => o.id === "second");
+  old.title = "未分组";
+  const result = run(state, [op("moveProject", "草稿", "未分组")]);
+  const { pages } = panePages(result.next, board);
+  assert.equal(pages.find((p) => p.id === old.id).title, "未分组（灵感板）");
+  assert.equal(old.title, "未分组");
+  assert.equal(pages.at(-1).tasks[0].note.parentId, null);
+});
+
 test("已有父待办可直接拆分多级子项，同轮也能先创建父项；新项时间备注均保留", () => {
   const { state, run, rows, job } = sample();
   const round = job(state, "请给主任务新增子待办");

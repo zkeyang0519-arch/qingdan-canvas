@@ -222,6 +222,39 @@ test("未分组重命名保持箱子子层级和共享对象身份，拒绝空�
   assert.equal(panePages(next, f.boardId).page.id, "left");
 });
 
+test("未分组整理为灵感板时整板避让，其他项目和收纳内容不变", () => {
+  const f = fixture();
+  const cards = [40, 750].map((x) =>
+    createObject(f.boardId, "note", { x, y: 100 }),
+  );
+  f.state.objects.push(...cards);
+  const next = arranged.renameChecklistPage(
+    f.state,
+    f.boardId,
+    "ungrouped",
+    "素材",
+  );
+  const { pages } = panePages(next, f.boardId);
+  const { group, objects } = pages.find((p) => p.title === "素材");
+  assert.equal(group.fixedBounds, true);
+  assert.ok(group.x >= f.right.x + f.right.width + 24);
+  assert.equal(
+    objects.find((o) => o.id === cards[1].id).x -
+      objects.find((o) => o.id === cards[0].id).x,
+    710,
+  );
+  assert.equal(pages.at(-1).id, "ungrouped");
+  assert.equal(pages.at(-1).tasks.length, 0);
+  assert.deepEqual(
+    next.objects.find((o) => o.id === f.left.id),
+    f.left,
+  );
+  assert.deepEqual(
+    next.objects.find((o) => o.id === f.right.id),
+    f.right,
+  );
+});
+
 test("两栏始终显示同一项目，切换标签只修改本机偏好", () => {
   const f = fixture();
   assert.equal(pages(f).left.id, "left");
@@ -242,7 +275,7 @@ test("服务器返回对象顺序变化时，标签顺序和当前项目保持�
   assert.equal(panePages(next, f.boardId).left.id, "left");
   assert.deepEqual(
     panePages(next, f.boardId).pages.map((p) => p.id),
-    ["left", "right"],
+    ["left", "right", "ungrouped"],
   );
   const saved = setSurface(f.state, f.boardId, "arranged");
   assert.equal(saved.preferences.views[f.boardId].arranged.pageId, "left");

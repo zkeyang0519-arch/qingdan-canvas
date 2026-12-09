@@ -1,7 +1,14 @@
 import { blockText } from "../canvas/model.js";
 import { Temporal } from "temporal-polyfill";
 import { resolveCaptureTimes } from "../../shared/agent/capture-time.ts";
+import {
+  asksAboutBoardRecovery,
+  boardRecoveryHelp,
+  captureRoute,
+  relevantTargets,
+} from "../../shared/agent/capture-routing.js";
 import { splitRequest } from "./task-breakdown.js";
+import { workspaceRequest } from "./workspace-language.js";
 
 // Only send short, round-local references. Object IDs, the recycle bin,
 // personal reviews, clipboard and full remarks stay on the device.
@@ -14,6 +21,15 @@ export function fingerprint(value) {
     b = Math.imul(b, 33) ^ code;
   }
   return (a >>> 0).toString(36) + "." + (b >>> 0).toString(36);
+}
+
+export function taskStamp(t) {
+  return fingerprint([
+    t.note.id,
+    t.note.noteKind,
+    t.article ? t.note.blocks : t.block,
+    t.locked,
+  ]);
 }
 
 export function snapshotTasks(page, selected = []) {
@@ -31,20 +47,18 @@ export function snapshotTasks(page, selected = []) {
     start: t.block.dueStartAt ?? null,
     due: t.block.dueAt ?? null,
     selected: selection.has(t.key),
-    stamp: fingerprint([
-      t.note.id,
-      t.note.noteKind,
-      t.article ? t.note.blocks : t.block,
-      t.locked,
-    ]),
+    stamp: taskStamp(t),
   }));
 }
 
 export function modelTargets(job) {
-  const text = job.entries.map((e) => e.text).join(" ");
-  const splitParent = splitRequest(job)?.target?.ref;
-  const includeDone =
-    /已完成|完成的|重开|重新打开|恢复|移回|取消完成|打勾的|勾选的/.test(text);
+  const route = captureRoute(job.entries);
+  const picked = relevantTargets(
+    job.snapshot,
+    job.entries,
+    route,
+    route.split ? splitRequest(job)?.target?.ref : null,
+  );
   const date = (at) =>
     at
       ? Temporal.Instant.from(at)
@@ -52,31 +66,17 @@ export function modelTargets(job) {
           .toPlainDateTime()
           .toString({ smallestUnit: "minute" })
       : null;
-  const rank = (t) =>
-    t.selected || t.ref === splitParent
-      ? 3
-      : splitParent && t.parent === splitParent
-        ? 2
-        : t.title && text.includes(t.title)
-          ? 1
-          : 0;
-  const picked = job.snapshot
-    .filter((t) => !t.done || includeDone || rank(t))
-    .sort((a, b) => rank(b) - rank(a))
-    .slice(0, 100);
   const visible = new Set(picked.map((t) => t.ref));
-  return job.snapshot
-    .filter((t) => visible.has(t.ref))
-    .map((t) => ({
-      ref: t.ref,
-      title: t.title.slice(0, 200),
-      parent: visible.has(t.parent) ? t.parent : null,
-      done: t.done,
-      locked: t.locked,
-      due: date(t.due),
-      start: date(t.start),
-      selected: t.selected,
-    }));
+  return picked.map((t) => ({
+    ref: t.ref,
+    title: t.title.slice(0, 200),
+    parent: visible.has(t.parent) ? t.parent : null,
+    done: t.done,
+    locked: t.locked,
+    due: date(t.due),
+    start: date(t.start),
+    selected: t.selected,
+  }));
 }
 
 const unquote = (text) =>
@@ -134,6 +134,14 @@ const command = (op, target = "", value = "") => ({
 });
 const helpText = [
   "可以直接说，也可以右键某条待办，选「交给助手」。",
+  "• 新建灵感板「春季拍摄」，添加待办：选场地、写脚本",
+  "• 列出所有项目／切换到项目「春季拍摄」／收纳灵感板「春季拍摄」",
+  "• 全局搜索「合同」／所有项目的未完成待办都延期两天",
+  "• 把未完成待办整理成编号文字／把「拍摄」转成文字便签",
+  "• 「写脚本」半小时后问我一次进度／取消「写脚本」的跟进",
+  "• 每30分钟检查一次待办／全部提醒标为已读",
+  "• 从回收站批量恢复「选场地」、「写脚本」／导出画布备份",
+  "• 把「写脚本」移到灵感板「春季拍摄」，或移回未分组",
   "• 给「品牌拍摄」添加子待办：确认服装、核对脚本",
   "• 把「核对脚本」移到「客户交付」下面",
   "• 把「确认服装」的截止时间改到周五下午三点",
@@ -145,6 +153,93 @@ const helpText = [
 ].join("\n");
 const containsDate =
   /周[一二三四五六日天]|这周|本周|下周|星期|明天|今天|后天|截止|明早|明晚|今晚|点半|\d[:：]\d|\d月|\d号|\d{4}-|下午|早上|晚上|上午|下月|本月|ddl/i;
+
+// Only consume a complete creation instruction. In particular, a board name
+// must not swallow a second instruction, a question, or a task's deadline.
+const boardNameQuestion = "灵感板叫什么名字？可以回复「叫春季拍摄」。";
+const commandText = (text) =>
+  text
+    .trim()
+    .replace(/^(?:请)?(?:帮我|帮忙|麻烦)?(?:把|将)?/u, "")
+    .replace(/[。！!]$/u, "")
+    .trim();
+
+// Keep compound requests out of the single-task parser even when the model
+// is needed for dates, remarks or parent references.
+export function projectCreationInput(job) {
+  if (job.entries?.length !== 1) return null;
+  let text = commandText(job.entries[0].text);
+  const prior = job.history?.at(-1);
+  if (
+    prior?.role === "assistant" &&
+    prior.text === boardNameQuestion &&
+    /^(?:叫|取名|命名为|名字叫|名称为)/u.test(text)
+  )
+    text = "新建灵感板" + text;
+  const start = text.match(
+    /^(?:给我|为我)?(?:创建|新建|建立|新增|添加|建|开)(?:一个|一块|个|块)?(?:新的?)?\s*([\s\S]+)$/u,
+  );
+  if (!start) return null;
+  const body = start[1];
+  const prefix = body.match(
+    /^(?:灵感板|项目(?=$|[，,：:\s「“『"]|名字|名称|叫|名为|取名|命名))(?:[，,]?\s*(?:名字(?:叫|是)|名称(?:为|是)|取名为?|命名为|叫做?|名为))?[：:\s]*(.*)$/su,
+  );
+  const suffix =
+    !prefix &&
+    body.match(
+      /^(?:(?:叫做?|名为|名叫|名字叫)\s*(.+?)|([「“『"].+?[」”』"]))\s*的?(?:灵感板|项目)$/u,
+    );
+  if (!prefix && !suffix) return null;
+  return (prefix?.[1] ?? suffix[1] ?? suffix[2]).trim();
+}
+
+function createProjectRequest(raw, named) {
+  if (!raw) return { tasks: [], commands: [], text: boardNameQuestion };
+  const parts = raw.match(
+    /^([「“『"][^」”』"]+[」”』"]|[^「“『"」”』，,、；;\n]+?)(?:[，,；;\n]\s*|\s*(?=并(?:且)?(?:把|将|添加|新增|新建))|$)([\s\S]*)$/u,
+  );
+  if (!parts) return null;
+  const name = unquote(parts[1]);
+  if (
+    !name ||
+    (!/^[「“『"]/.test(parts[1]) &&
+      /(?:怎么|如何|可以吗|什么|吗$|能否|然后|再把|并且|添加待办|新建待办|放进去|改成|不用|不要)/.test(
+        name,
+      ))
+  )
+    return null;
+  const result = command("createProject", "", name);
+  const follow = parts[2].trim().replace(/^(?:并且?|然后|再)/u, "");
+  if (!follow) return result;
+  const add = follow.match(
+    /^(?:在里面|在其中|在板内)?(?:添加|新增|新建|加入|加上)(?:待办|任务)[：:]\s*([\s\S]+)$/u,
+  );
+  if (
+    add &&
+    !containsDate.test(add[1]) &&
+    !/子任务|子待办|备注|然后|再把|并且/.test(add[1])
+  ) {
+    const titles = add[1]
+      .split(/[、，,；;\n]/)
+      .map(unquote)
+      .filter(Boolean);
+    if (titles.length)
+      return {
+        ...result,
+        tasks: titles.map((title) => ({ title, detail: "" })),
+      };
+  }
+  const move = follow.match(
+    /^(?:把|将)(.+?)(?:放|移|移动|转移)(?:进去|进来|到里面|到新板|到新项目|入新板|入新项目)$/u,
+  );
+  if (!move || !named(move[1])) return null;
+  result.commands.push({
+    op: "moveProject",
+    target: named(move[1]),
+    value: name,
+  });
+  return result;
+}
 function specifiedTime(text, job) {
   const date = text.trim().normalize("NFKC");
   if (/^\d{4}-\d\d-\d\d(?:[ T]\d\d:\d\d)?$/.test(date))
@@ -166,11 +261,9 @@ function specifiedTime(text, job) {
 // planning, dates in prose and multi-turn instructions go through BYOK.
 export function directRequest(job) {
   if (job.entries.length !== 1 || !job.snapshot) return null;
-  const text = job.entries[0].text
-    .trim()
-    .replace(/^(?:请)?(?:帮我|帮忙|麻烦)?(?:把|将)?/u, "")
-    .replace(/[。！!]$/u, "")
-    .trim();
+  const text = commandText(job.entries[0].text);
+  if (asksAboutBoardRecovery(text))
+    return { tasks: [], commands: [], text: boardRecoveryHelp };
   if (
     /^(?:操作示例|帮助|你能做什么|可以做哪些操作|待办操作帮助|\/help)[？?]?$/.test(
       text,
@@ -183,8 +276,11 @@ export function directRequest(job) {
     return null;
   const named = (value) => {
     const title = unquote(value);
-    if (job.focus && /^(这条|这个|当前|它|该)(待办|任务|事项)?$/.test(title))
-      return job.focus;
+    if (/^(这条|这个|当前|它|该)(待办|任务|事项|便签|清单)?$/.test(title)) {
+      const selected = job.snapshot.filter((t) => t.selected);
+      if (job.focus || selected.length === 1)
+        return job.focus || selected[0].ref;
+    }
     if (/^(选中|选中的|所选|所选的)(?:任务|待办|事项)?$/.test(title))
       return "selected";
     if (/^(?:全部|所有)未完成(?:的)?(?:待办|任务|事项)?$/.test(title))
@@ -193,6 +289,15 @@ export function directRequest(job) {
       return "done";
     if (title && job.snapshot.some((t) => t.title === title))
       return "name:" + title;
+    if (
+      title &&
+      /(?:转回|转成|转为|转换为|转换成|改成)(?:待办)?清单$/.test(text)
+    ) {
+      const articles = job.snapshot.filter((t) =>
+        t.title.startsWith(title + "\n"),
+      );
+      if (articles.length === 1) return articles[0].ref;
+    }
     const clean = unquote(
       value.replace(/^(?:给|为)?(?:待办|任务)?(?=[「“『"])/u, ""),
     );
@@ -200,6 +305,22 @@ export function directRequest(job) {
       ? "name:" + clean
       : null;
   };
+  // Only a standalone, explicit old and new title may take this path. Keep
+  // the confirmation preview used when it previously went through BYOK.
+  const rename = text.match(
+    /^(?:给)?([「“『"][^」”』"\n]+[」”』"]|这条(?:待办|任务)?)(?:这(?:条|个)(?:待办|任务)?)?的?(?:标题|名称|名字)(?:换|改|修改|调整)(?:一下|下)?[，,；;\s]*(?:新标题|新名字|新名称)(?:用|叫|定为|写成|换成|是|为|改为)[：:\s]*[「“『"]([^」”』"\n]+)[」”』"]$/u,
+  );
+  if (rename) {
+    const target = named(rename[1]);
+    if (target && /^(?:name:|t\d+$)/.test(target))
+      return { ...command("rename", target, rename[2].trim()), confirm: true };
+  }
+  const workspace = workspaceRequest(text, named, (time) =>
+    specifiedTime(time, job),
+  );
+  if (workspace) return workspace;
+  const project = projectCreationInput(job);
+  if (project !== null) return createProjectRequest(project, named);
   if (job.focus) {
     const op = {
       完成: "complete",
@@ -312,9 +433,10 @@ export function directRequest(job) {
       named(m[1]),
     );
   m = text.match(
-    /^(.+?)(?:移动到|移到|移入|转到|转移到)项目[「“『"](.+)[」”』"]$/u,
+    /^(.+?)(?:移动到|移到|移入|移回|放进|放到|放入|挪到|转到|转移到)\s*(?:(?:项目|灵感板)[：:\s]*([「“『"][^」”』"]+[」”』"]|[^，,、；;\n]+?)|([「“『"][^」”』"]+[」”』"])(?:项目|灵感板)|(未分组))(?:里|里面|中)?$/u,
   );
-  if (m && named(m[1])) return command("moveProject", named(m[1]), m[2]);
+  if (m && named(m[1]))
+    return command("moveProject", named(m[1]), unquote(m[2] ?? m[3] ?? m[4]));
   m = text.match(
     /^(.+?)(?:改成|改为|设为|标记为|标为|设置为)(已完成|未完成|完成)$/u,
   );

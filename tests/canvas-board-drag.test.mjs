@@ -5,6 +5,7 @@ import * as model from "../src/canvas/model.js";
 import * as layout from "../src/canvas/layout.js";
 import * as geometry from "../src/canvas/geometry.js";
 import * as boards from "../src/canvas/inspirationBoards.js";
+import { panePages } from "../src/canvas/arranged-model.js";
 import { collectionTouches } from "../src/canvas/collectionWrap.js";
 
 // Exercise the actual pointer handlers, including pointerup's last move and
@@ -189,6 +190,7 @@ function drag(
     },
     get: (id = "note") =>
       workspace.current.current.objects.find((o) => o.id === id),
+    pages: () => panePages(workspace.current.current, boardId).pages,
     hover: () => hover,
     home,
     neighbor,
@@ -198,10 +200,18 @@ function drag(
 for (const scale of [0.5, 1, 2]) {
   test(`loose notes enter a board immediately at zoom ${scale}`, (t) => {
     const ui = drag(t, { scale, noteProps: { parentId: null, y: 850 } });
+    const key = ui.get().blocks[0].id;
+    assert.equal(ui.pages().at(-1).id, "ungrouped");
+    assert.equal(ui.pages().at(-1).tasks[0].key, key);
     ui.move(0, -500);
     assert.equal(ui.hover()?.ready, true);
+    assert.equal(ui.pages().at(-1).tasks[0].key, key);
     ui.up(0, -500);
     assert.equal(ui.get().parentId, "home");
+    assert.equal(ui.pages().at(-1).id, "ungrouped");
+    assert.equal(ui.pages().at(-1).tasks.length, 0);
+    assert.equal(ui.pages().find((p) => p.id === "home").tasks[0].key, key);
+    assert.equal(ui.pages().flatMap((p) => p.tasks).length, 1);
     assert.deepEqual(
       ui.get("home"),
       ui.home,
@@ -226,6 +236,10 @@ for (const noteProps of [{}, { noteKind: "checklist" }, { type: "image" }]) {
     assert.equal(ui.hover()?.ready, true);
     ui.up(-500, 0);
     assert.equal(ui.get().parentId, null);
+    if (ui.get().type === "note") {
+      assert.equal(ui.pages().at(-1).tasks[0].key, ui.get().blocks[0].id);
+      assert.equal(ui.pages().find((p) => p.id === "home").tasks.length, 0);
+    }
     assert.deepEqual([ui.get().x, ui.get().y], [-240, 300]);
     ui.tick(2000);
     assert.equal(ui.get().parentId, null);
@@ -267,6 +281,12 @@ test("board members transfer directly to another board, but cannot detach on a l
   ui.move(800, 0);
   ui.up(800, 0);
   assert.equal(ui.get().parentId, "neighbor");
+  assert.equal(
+    ui.pages().find((p) => p.id === "neighbor").tasks[0].key,
+    ui.get().blocks[0].id,
+  );
+  assert.equal(ui.pages().find((p) => p.id === "home").tasks.length, 0);
+  assert.equal(ui.pages().at(-1).tasks.length, 0);
   assert.deepEqual(
     [ui.get().x, ui.get().y],
     [1060, 300],

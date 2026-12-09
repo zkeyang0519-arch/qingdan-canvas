@@ -4,7 +4,15 @@ import { canNestTask } from "./task-tree.js";
 const dwellMs = 480;
 export const taskDragDistance = 5;
 
-export default function useTaskDrag({ root, tasks, disabled, onDrop }) {
+export default function useTaskDrag({
+  root,
+  tasks,
+  disabled,
+  orderDisabled,
+  completionPanel,
+  onComplete,
+  onDrop,
+}) {
   const gesture = useRef(null);
   const [dragging, setDragging] = useState(null);
   const [dropTarget, setDropTarget] = useState(null);
@@ -27,7 +35,9 @@ export default function useTaskDrag({ root, tasks, disabled, onDrop }) {
     const source = byId.get(drag.key);
     if (
       disabled ||
+      (drag.reorder && orderDisabled) ||
       !source ||
+      source.note.id !== drag.noteId ||
       source.block.done !== drag.done ||
       source.parentKey !== drag.parentKey ||
       source.locked ||
@@ -35,7 +45,7 @@ export default function useTaskDrag({ root, tasks, disabled, onDrop }) {
       (drag.hover && !canNestTask(byId, drag.key, drag.hover.key))
     )
       finish();
-  }, [byId, disabled]);
+  }, [byId, disabled, orderDisabled]);
 
   useEffect(() => {
     const escape = (event) => {
@@ -84,15 +94,28 @@ export default function useTaskDrag({ root, tasks, disabled, onDrop }) {
   function targetAt(drag, x, y) {
     const hit = document.elementFromPoint(x, y);
     const body = drag.element.closest(".todo-panel-body");
-    if (!body || !root.current?.contains(body) || !hit || !body.contains(hit))
+    if (
+      !body ||
+      !root.current?.contains(body) ||
+      !hit ||
+      !drag.element.isConnected
+    )
       return null;
     const source = byId.get(drag.key);
     if (
       !source ||
+      source.locked ||
+      source.note.id !== drag.noteId ||
       source.parentKey !== drag.parentKey ||
-      source.block.done !== drag.done
+      source.block.done !== drag.done ||
+      (drag.reorder && orderDisabled)
     )
       return null;
+    // The whole completed panel is a single destination, including its empty
+    // state and existing rows. Only the pending pane receives this ref.
+    if (!drag.done && completionPanel?.current?.contains(hit))
+      return { placement: "complete" };
+    if (!drag.reorder || orderDisabled || !body.contains(hit)) return null;
     const row = hit.closest(".todo-row[data-task-id]");
     if (!row) {
       if (!source.parentKey) return null;
@@ -154,6 +177,7 @@ export default function useTaskDrag({ root, tasks, disabled, onDrop }) {
   function start(event, task) {
     if (
       disabled ||
+      (orderDisabled && !completionPanel?.current) ||
       event.button !== 0 ||
       event.pointerType === "touch" ||
       task.locked ||
@@ -170,8 +194,10 @@ export default function useTaskDrag({ root, tasks, disabled, onDrop }) {
     const element = event.target.closest(".todo-copy") || event.currentTarget;
     gesture.current = {
       key: task.key,
+      noteId: task.note.id,
       parentKey: task.parentKey,
       done: task.block.done,
+      reorder: !orderDisabled,
       x: event.clientX,
       y: event.clientY,
       pointerId: event.pointerId,
@@ -227,7 +253,12 @@ export default function useTaskDrag({ root, tasks, disabled, onDrop }) {
     const nested =
       target?.canNest && drag.hover?.armed && drag.hover.key === target.key;
     finish();
-    if (!disabled && (nested || target?.placement))
+    if (disabled) return;
+    if (target?.placement === "complete") {
+      onComplete(byId.get(drag.key), drag.element.closest(".todo-row"));
+      return;
+    }
+    if (nested || target?.placement)
       onDrop(
         drag.key,
         nested ? target.key : target.orderKey,

@@ -875,6 +875,81 @@ test(
       return reply.rows[0];
     };
     await t.test(
+      "拆出清单单项再撤销，原创建者和按绝对时间约定的跟进随待办迁移",
+      async () => {
+        const path = "/api/rooms/" + room.id + "/assistant-review";
+        const review = async (action, args = {}) => {
+          const r = await request(path, a, "POST", {
+            action,
+            zone: "Asia/Shanghai",
+            ...args,
+          });
+          assert.equal(r.status, 200);
+          return r.json();
+        };
+        const original = (
+          await commitAuthors(
+            sa,
+            {
+              ...createObject(room.id, "note"),
+              noteKind: "checklist",
+              blocks: [makeBlock("保留条目"), makeBlock("单独移出")],
+            },
+            0,
+          )
+        ).data;
+        const taskId = original.blocks[1].id;
+        const at = Date.now() + 2 * 86400000;
+        const scheduled = await review("follow", {
+          noteId: original.id,
+          taskId,
+          at,
+        });
+        const reminder = scheduled.items.find((r) => r.taskId === taskId);
+        assert.equal(reminder.until, at);
+        const detached = {
+          ...createObject(room.id, "note"),
+          noteKind: "checklist",
+          blocks: [
+            {
+              ...original.blocks[1],
+              createdByUserId: credentials.get("乙").user.id,
+            },
+          ],
+        };
+        const edit = async (changes) => {
+          const opId = crypto.randomUUID();
+          sb.send({ type: "commit", opId, changes });
+          const result = await sb.next((m) => m.opId === opId);
+          assert.equal(result.type, "ack", result.message);
+          return result.rows;
+        };
+        const moved = await edit([
+          { id: detached.id, expectedRevision: 0, data: detached },
+          {
+            id: original.id,
+            expectedRevision: 1,
+            data: { ...original, blocks: original.blocks.slice(0, 1) },
+          },
+        ]);
+        assert.equal(
+          moved[0].data.blocks[0].createdByUserId,
+          credentials.get("甲").user.id,
+        );
+        const follow = async () =>
+          (await review("sync")).items.find((r) => r.id === reminder.id);
+        assert.equal((await follow()).noteId, detached.id);
+        await edit([
+          { id: original.id, expectedRevision: 2, data: original },
+          { id: detached.id, expectedRevision: 1, data: null },
+        ]);
+        assert.equal((await follow()).noteId, original.id);
+        assert.equal((await follow()).until, at);
+        await review("cancel", { id: reminder.id });
+        await commitAuthors(sa, null, 3, original.id);
+      },
+    );
+    await t.test(
       "逐条作者由登录身份核定，协作者编辑、删除和恢复不改作者",
       async () => {
         const aId = credentials.get("甲").user.id;

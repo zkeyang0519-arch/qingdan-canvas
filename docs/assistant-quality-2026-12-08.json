@@ -1,0 +1,263 @@
+{
+  "date": "2026-12-08",
+  "node": "v24.18.0",
+  "modelGeneration": false,
+  "scope": "Synthetic direct commands, fixed response replay, candidate availability and foreign command rejection. First passes were sequential, not a single frozen build.",
+  "baseline": {
+    "direct": {
+      "passed": 24,
+      "total": 24,
+      "failures": []
+    },
+    "referenceReplay": {
+      "passed": 24,
+      "total": 24,
+      "failures": []
+    },
+    "targetCoverage": {
+      "total": 96,
+      "available": 96,
+      "failures": []
+    },
+    "paraphrases": {
+      "passed": 24,
+      "total": 24,
+      "failures": []
+    },
+    "holdout": {
+      "passed": 32,
+      "total": 32,
+      "failures": []
+    },
+    "safeguards": {
+      "confirmation": 72
+    }
+  },
+  "firstPass": {
+    "direct": {
+      "passed": 24,
+      "total": 24,
+      "failures": []
+    },
+    "referenceReplay": {
+      "passed": 23,
+      "total": 24,
+      "failures": [
+        {
+          "id": "M19",
+          "pass": false,
+          "reason": "schema-rejected",
+          "missing": [
+            "t5"
+          ]
+        }
+      ]
+    },
+    "targetCoverage": {
+      "total": 96,
+      "available": 84,
+      "failures": [
+        {
+          "n": 1,
+          "op": "moveProject",
+          "action": false,
+          "target": false
+        },
+        {
+          "n": 2,
+          "op": "moveProject",
+          "action": false,
+          "target": false
+        },
+        {
+          "n": 4,
+          "op": "moveProject",
+          "action": false,
+          "target": false
+        },
+        {
+          "n": 5,
+          "op": "moveProject",
+          "action": false,
+          "target": false
+        },
+        {
+          "n": 6,
+          "op": "moveProject",
+          "action": false,
+          "target": false
+        },
+        {
+          "n": 7,
+          "op": "moveProject",
+          "action": false,
+          "target": false
+        },
+        {
+          "n": 11,
+          "op": "moveProject",
+          "action": false,
+          "target": false
+        },
+        {
+          "n": 13,
+          "op": "moveProject",
+          "action": false,
+          "target": false
+        },
+        {
+          "n": 24,
+          "op": "moveProject",
+          "action": false,
+          "target": false
+        },
+        {
+          "n": 47,
+          "op": "moveProject",
+          "action": false,
+          "target": false
+        },
+        {
+          "n": 83,
+          "op": "moveProject",
+          "action": false,
+          "target": false
+        },
+        {
+          "n": 100,
+          "op": "moveProject",
+          "action": false,
+          "target": false
+        }
+      ]
+    },
+    "paraphrases": {
+      "passed": 18,
+      "total": 24,
+      "failures": [
+        {
+          "id": "P01",
+          "text": "「核对发票」我办妥了，替我在清单里把它划掉。",
+          "op": "complete",
+          "path": "model",
+          "action": false,
+          "target": true,
+          "pass": false
+        },
+        {
+          "id": "P02",
+          "text": "「领取工牌」勾早了，去掉那个勾吧。",
+          "op": "reopen",
+          "path": "model",
+          "action": false,
+          "target": true,
+          "pass": false
+        },
+        {
+          "id": "P03",
+          "text": "「联系场馆」换个说法，写成「确认展期」。",
+          "op": "rename",
+          "path": "model",
+          "action": false,
+          "target": false,
+          "pass": false
+        },
+        {
+          "id": "P08",
+          "text": "「预约访客」请挂到「后勤」那个项目里，和别的事项分开管。",
+          "op": "moveProject",
+          "path": "model",
+          "action": false,
+          "target": false,
+          "pass": false
+        },
+        {
+          "id": "P12",
+          "text": "把自动检查改成一个钟头一次。",
+          "op": "checkInterval",
+          "path": "model",
+          "action": false,
+          "target": true,
+          "pass": false
+        },
+        {
+          "id": "P15",
+          "text": "「寄出图录」我需要一个一模一样的拷贝。",
+          "op": "duplicate",
+          "path": "model",
+          "action": false,
+          "target": true,
+          "pass": false
+        }
+      ]
+    },
+    "holdout": {
+      "passed": 29,
+      "total": 32,
+      "failures": [
+        {
+          "id": "H03",
+          "text": "「预约访客」改个题目，写成「来宾登记」。",
+          "op": "rename",
+          "path": "model",
+          "action": false,
+          "target": false,
+          "pass": false
+        },
+        {
+          "id": "H17",
+          "text": "我想让「预约访客」紧接着「联系场馆」排。",
+          "op": "after",
+          "path": "model",
+          "action": false,
+          "target": false,
+          "pass": false
+        },
+        {
+          "id": "H18",
+          "text": "把列表按照 DDL 从近到远排一下。",
+          "op": "sortDue",
+          "path": "model",
+          "action": false,
+          "target": true,
+          "pass": false
+        }
+      ]
+    },
+    "safeguards": {
+      "schema": 67,
+      "confirmation": 5
+    }
+  },
+  "regression": {
+    "direct": {
+      "passed": 24,
+      "total": 24,
+      "failures": []
+    },
+    "referenceReplay": {
+      "passed": 24,
+      "total": 24,
+      "failures": []
+    },
+    "targetCoverage": {
+      "total": 96,
+      "available": 96,
+      "failures": []
+    },
+    "paraphrases": {
+      "passed": 24,
+      "total": 24,
+      "failures": []
+    },
+    "holdout": {
+      "passed": 32,
+      "total": 32,
+      "failures": []
+    },
+    "safeguards": {
+      "schema": 67,
+      "confirmation": 5
+    }
+  }
+}

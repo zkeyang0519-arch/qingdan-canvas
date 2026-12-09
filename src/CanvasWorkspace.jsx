@@ -41,6 +41,7 @@ import Canvas from "./canvas/Canvas.jsx";
 import ArrangedWorkspace from "./canvas/ArrangedWorkspace.jsx";
 import {
   setSurface,
+  choosePanePage,
   createChecklistPage,
   addArrangedTodos,
   panePages,
@@ -125,6 +126,7 @@ export default function CanvasWorkspace({
   initialInvite,
   onLeave,
   onRoomRenamed,
+  onCreateRoom,
   agentEnabled = false,
   webAgent = false,
 }) {
@@ -157,6 +159,13 @@ export default function CanvasWorkspace({
   const locationTimer = useRef(null);
   const exportingRef = useRef(false);
   const inviteRequest = useRef(0);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const inviteBusy = useRef(false);
   const [reference, setReference] = useState(null);
   const [menuDialog, setMenuDialog] = useState(null),
@@ -456,6 +465,7 @@ export default function CanvasWorkspace({
         `${room.name}.qingdan`,
       );
       showToast("已导出包含图片的画布备份");
+      return true;
     } catch (err) {
       showToast(err.message);
     } finally {
@@ -693,7 +703,8 @@ export default function CanvasWorkspace({
   });
   const shareNow = async (rotate = false) => {
     setPanel("share");
-    if (inviteBusy.current || (share && !rotate)) return;
+    if (inviteBusy.current) return false;
+    if (share && !rotate) return true;
     const request = ++inviteRequest.current;
     inviteBusy.current = true;
     setSharing(true);
@@ -709,6 +720,7 @@ export default function CanvasWorkspace({
       setShareMessage(
         rotate && share ? "已生成新链接，旧链接已失效。" : "邀请链接已准备好。",
       );
+      return true;
     } catch (err) {
       if (request === inviteRequest.current)
         setShareError(err.message || "无法生成邀请链接，请重试。");
@@ -718,6 +730,28 @@ export default function CanvasWorkspace({
         setSharing(false);
       }
     }
+  };
+  const openProject = (id) => {
+    const current = workspace.current.current;
+    const project = panePages(current, room.id).pages.find((p) => p.id === id);
+    if (!project) return false;
+    if (arranged) {
+      canvas.current?.switchProject?.(id);
+    } else {
+      const size = canvas.current?.getSize();
+      const objects = project.group ? [project.group] : project.objects;
+      if (size && objects.length)
+        onView(
+          fitView(objects, size.width, size.height, getView(current, room.id)),
+        );
+      update((s) => choosePanePage(s, room.id, "left", id), {
+        record: false,
+        navigation: true,
+      });
+      setSelection(project.group ? [id] : []);
+      if (project.group) markLocated(id);
+    }
+    return panePages(workspace.current.current, room.id).page?.id === id;
   };
   const copyShare = async () => {
     if (!share || inviteBusy.current || shareError) return;
@@ -989,6 +1023,15 @@ export default function CanvasWorkspace({
             }}
             taskAPI={canvas}
             onLocate={locate}
+            onProjectCreated={openProject}
+            workspaceActions={{
+              room,
+              switchProject: openProject,
+              createCanvas: (name) =>
+                onCreateRoom?.(name, () => mounted.current),
+              invite: () => room.role === "owner" && shareNow(),
+              exportBackup: backup,
+            }}
             onTodosAdded={(pageId, noteIds) =>
               canvas.current?.revealAddedTodos?.(pageId, noteIds)
             }

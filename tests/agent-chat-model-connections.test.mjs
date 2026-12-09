@@ -509,6 +509,16 @@ test(
     assert.deepEqual(ops.commands, [
       { op: "complete", target: "t2", value: "" },
     ]);
+    const routed =
+      calls.at(-1).body.text.format.schema.properties.commands.items.properties
+        .op.enum;
+    assert.ok(routed.includes("complete"));
+    assert.ok(routed.includes("nest"));
+    assert.ok(!routed.includes("deleteProject") && !routed.includes("invite"));
+    assert.doesNotMatch(
+      calls.at(-1).body.instructions,
+      /deleteProject|exportBackup/,
+    );
     assert.equal(
       JSON.parse(calls.at(-1).body.input.at(-1).content).targets[1].title,
       "沟通",

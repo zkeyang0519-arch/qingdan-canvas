@@ -428,6 +428,35 @@
 .checklist-list .done-panel {
   background: #f6f8f14d;
 }
+.todo-complete-drop-hint {
+  display: none;
+  pointer-events: none;
+}
+.arranged-columns:has(> [data-completion-hover])
+  > [data-pane="right"]
+  .checklist-list {
+  outline: 2px solid var(--qd-accent, #578266);
+  outline-offset: -2px;
+}
+.arranged-columns:has(> [data-completion-hover])
+  .done-panel
+  .todo-complete-drop-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+  padding: 4px 9px;
+  border-radius: 12px;
+  background: var(--qd-deep, #305e44);
+  color: white;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.arranged-columns:has(> [data-completion-hover])
+  .done-panel
+  :is(.checklist-created-at, .checklist-clear-completed) {
+  display: none;
+}
 .checklist-list .todo-panel > header {
   align-items: center;
   gap: 8px;

@@ -1,0 +1,228 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { build } from "esbuild";
+import {
+  operationGroups,
+  captureRoute,
+} from "../shared/agent/capture-routing.js";
+import { todoOperations } from "../shared/agent/todo-operations.js";
+import { modelTargets, directRequest } from "../src/agent/todo-language.js";
+import { intentCases } from "./fixtures/assistant-routing.mjs";
+
+const result = await build({
+  entryPoints: ["worker/agent/arranged-capture.ts"],
+  bundle: true,
+  format: "esm",
+  platform: "node",
+  write: false,
+});
+const { captureModelRequest } = await import(
+  "data:text/javascript;base64," +
+    Buffer.from(result.outputFiles[0].contents).toString("base64")
+);
+const entries = (...texts) =>
+  texts.map((text) => ({ text, at: "2026-12-08T02:00:00.000Z" }));
+const request = (texts, targets = [], extra = {}) =>
+  captureModelRequest({
+    title: "产品",
+    timeZone: "Asia/Shanghai",
+    entries: entries(...texts),
+    history: [],
+    targets,
+    ...extra,
+  });
+const allowed = (res) =>
+  res.format.schema.properties.commands?.items.properties.op.enum ?? [];
+const command = (op) => ({
+  text: "收到",
+  tasks: [],
+  commands: [{ op, target: "t1", value: "" }],
+});
+const rows = (n) =>
+  Array.from({ length: n }, (_, i) => ({
+    ref: "t" + (i + 1),
+    id: "local-" + i,
+    noteId: "private-" + i,
+    title: "卡片" + i,
+    done: false,
+    start: null,
+    due: null,
+    locked: false,
+    selected: false,
+    parent: null,
+    stamp: "hidden",
+  }));
+const targets = (text, snapshot, extra) =>
+  modelTargets({
+    entries: entries(text),
+    snapshot,
+    timeZone: "Asia/Shanghai",
+    ...extra,
+  });
+
+test("所有 73 个操作都有唯一分组，指令、输出约束和实际解析白名单一致", () => {
+  const all = Object.values(operationGroups).flat();
+  assert.deepEqual(all.sort(), Object.keys(todoOperations).sort());
+  for (const [name, ...ops] of intentCases) {
+    const plan = request([name]);
+    const keys = allowed(plan);
+    const dictionary = JSON.parse(
+      plan.context.instructions.split("本轮可用操作：").at(-1),
+    );
+    assert.deepEqual(Object.keys(dictionary).sort(), [...keys].sort(), name);
+    for (const op of Object.keys(todoOperations)) {
+      assert.equal(
+        plan.format.parser.safeParse(command(op)).success,
+        keys.includes(op),
+        name + " " + op,
+      );
+    }
+    assert.ok(
+      ops.every((op) => keys.includes(op)),
+      name,
+    );
+  }
+});
+
+test("单意图、组合指令和含糊指代可用，无关高风险操作不随普通消息发送", () => {
+  const lengths = [];
+  for (const [text, ...expected] of intentCases) {
+    const route = captureRoute(entries(text));
+    for (const op of expected)
+      assert.ok(route.operations.includes(op), text + " / " + op);
+    lengths.push(route.operations.length);
+  }
+  assert.ok(lengths.filter((n) => n === 73).length <= 1);
+  assert.ok(
+    lengths.sort((a, b) => a - b)[Math.floor(lengths.length / 2)] <= 10,
+  );
+  assert.deepEqual(
+    captureRoute(entries("「明天提醒我」的截止日挪到周五")).groups,
+    ["time"],
+  );
+  assert.deepEqual(captureRoute(entries("提醒我半小时后检查进度")).groups, [
+    "reminders",
+  ]);
+  const mixed = request([
+    "给「合同」追加备注",
+    "再把截止时间改到周五",
+    "还有下午三点问进度",
+  ]);
+  assert.ok(
+    ["appendRemark", "deadline", "follow"].every((op) =>
+      allowed(mixed).includes(op),
+    ),
+  );
+  assert.ok(!allowed(mixed).includes("deleteProject"));
+  assert.equal(allowed(request(["上次那条记录能不能改一下"])).length, 73);
+});
+
+test("随记、新增和老版本请求不附带操作清单；历史、待办标题、记忆不参与意图判断", () => {
+  for (const text of [
+    "刚散完步，天气很舒服。",
+    "帮我记一下明天下午三点给客户发样片",
+    "今天的复习很顺利。",
+    "有什么好看的电影？",
+    "帮我记一下这周要完成客户交付",
+  ]) {
+    const plan = request([text], rows(40), {
+      history: [{ role: "assistant", text: "删除项目和备份" }],
+      title: "邀请协作",
+    });
+    assert.deepEqual(allowed(plan), []);
+    assert.equal(
+      plan.format.parser.safeParse(command("deleteProject")).success,
+      false,
+    );
+    assert.equal(
+      plan.format.parser.safeParse({ text: "好", tasks: [], commands: [] })
+        .success,
+      true,
+    );
+    assert.equal(
+      plan.format.parser.safeParse({
+        text: "好",
+        tasks: [
+          { title: "发样片", detail: "", dueLocal: null, dueSource: null },
+        ],
+      }).success,
+      true,
+    );
+    assert.deepEqual(JSON.parse(plan.context.messages[0].content).targets, []);
+    assert.doesNotMatch(
+      plan.context.instructions,
+      /deleteProject|exportBackup|batchUpdate/,
+    );
+  }
+  const legacy = request(["帮我加上这周的事项"], undefined, {
+    targets: undefined,
+    pending: ["旧待办"],
+  });
+  assert.deepEqual(JSON.parse(legacy.context.messages[0].content).pending, [
+    "旧待办",
+  ]);
+  assert.equal(
+    legacy.format.parser.safeParse(command("complete")).success,
+    false,
+  );
+});
+
+test("只向模型提供相关项，保留晚出现的同名项、已选项、上级和已完成子项", () => {
+  const snapshot = rows(140);
+  snapshot[120].title = "核对场地";
+  snapshot[121].title = "核对场地";
+  snapshot[120].parent = "t119";
+  snapshot[130].title = "通知参与者";
+  snapshot[130].parent = "t121";
+  snapshot[130].done = true;
+  assert.equal(targets("今天的心情有些复杂", snapshot).length, 0);
+  assert.equal(targets("给项目「交付」换个名字", snapshot).length, 0);
+  assert.equal(
+    targets("所有项目中标题包含「合同」的待办统一延期两天", snapshot).length,
+    0,
+  );
+  assert.deepEqual(
+    targets("把「核对场地」改名", snapshot).map((t) => t.ref),
+    ["t119", "t121", "t122"],
+  );
+  assert.deepEqual(
+    targets("把「卡片110」的备注换一下", snapshot).map((t) => t.ref),
+    ["t111"],
+  );
+  assert.ok(
+    targets("请细化场地的标题", snapshot).some(
+      (t) => t.ref === "t121" && t.parent === "t119",
+    ),
+  );
+  snapshot[120].selected = true;
+  const split = targets("这个任务请拆解一下", snapshot, { focus: "t121" });
+  assert.deepEqual(
+    split.map((t) => t.ref),
+    ["t119", "t121", "t131"],
+  );
+  assert.doesNotMatch(JSON.stringify(split), /private-|local-|hidden/);
+  assert.equal(targets("帮我看看今天有哪些待办", snapshot).length, 100);
+  assert.ok(
+    targets("帮我看看今天有哪些待办", snapshot).some((t) => t.ref === "t121"),
+  );
+});
+
+test("本地规则优先，明确指令不需要额外的模型分类请求", () => {
+  const snapshot = rows(2);
+  snapshot[0].selected = true;
+  for (const [text, op] of [
+    ["这个任务半小时后问我一次进度", "follow"],
+    ["全局搜索「合同」", "searchAll"],
+    ["完成「卡片0」", "complete"],
+    ["新建灵感板「项目甲」", "createProject"],
+    ["把未完成待办整理成编号文字", "formatTasks"],
+    ["所有项目的未完成待办都延期两天", "batchUpdate"],
+  ]) {
+    const r = directRequest({
+      entries: entries(text),
+      snapshot,
+      timeZone: "Asia/Shanghai",
+    });
+    assert.equal(r?.commands?.[0]?.op, op, text);
+  }
+});

@@ -1,0 +1,1149 @@
+{
+  "model": "deepseek-v4-pro",
+  "protocol": "responses",
+  "fixtureDate": "2026-12-08T10:00:00+08:00",
+  "localTimeZone": "Asia/Shanghai",
+  "runStartedAtUtc": "2026-12-08T16:27:55.916Z",
+  "runFinishedAtUtc": "2026-12-08T16:29:43.939Z",
+  "attempts": 24,
+  "pairedIds": [
+    "M01",
+    "M02",
+    "M03",
+    "M04",
+    "M05",
+    "M06",
+    "M07",
+    "M08",
+    "M09",
+    "M10",
+    "M11",
+    "M13",
+    "M14",
+    "M15",
+    "M16",
+    "M17",
+    "M18",
+    "M19",
+    "M20",
+    "M21",
+    "M23",
+    "M24"
+  ],
+  "comparisonSource": "assistant-pro-live-2026-12-09.json",
+  "summary": {
+    "n": 24,
+    "pass": 24,
+    "returned": 24,
+    "opExact": 23,
+    "dates": [
+      6,
+      6
+    ],
+    "mixed": [
+      4,
+      4
+    ],
+    "negative": [
+      5,
+      5
+    ],
+    "targets": [
+      12,
+      12
+    ],
+    "fail": [],
+    "time": {
+      "n": 24,
+      "mean": 4498,
+      "median": 3992,
+      "p90": 7642,
+      "max": 9847,
+      "total": 107951
+    },
+    "pairedTime": {
+      "n": 22,
+      "mean": 4666,
+      "median": 4667,
+      "p90": 7642,
+      "max": 9847,
+      "total": 102654
+    },
+    "usage": {
+      "n": 24,
+      "input": 38270,
+      "output": 8132,
+      "total": 46402,
+      "reasoning": 6815,
+      "cached": 22528,
+      "uncached": 15742,
+      "cachedCoverage": 24
+    },
+    "pairedUsage": {
+      "n": 22,
+      "input": 34480,
+      "output": 7771,
+      "total": 42251,
+      "reasoning": 6564,
+      "cached": 19712,
+      "uncached": 14768,
+      "cachedCoverage": 22
+    }
+  },
+  "comparison": {
+    "baseline": {
+      "fasterPairs": 15,
+      "medianChangePercent": -6.2,
+      "inputChangePercent": -58.9,
+      "outputChangePercent": 28.3,
+      "totalChangePercent": -53.1
+    },
+    "optimized": {
+      "fasterPairs": 17,
+      "medianChangePercent": -41.4,
+      "inputChangePercent": 16,
+      "outputChangePercent": -1.8,
+      "totalChangePercent": 12.3
+    }
+  },
+  "normalPathLocal": [
+    "M03",
+    "M12"
+  ],
+  "rows": [
+    {
+      "label": "hybrid",
+      "id": "M01",
+      "requestNo": 1,
+      "allowedOps": 0,
+      "targetCount": 0,
+      "characters": 2298,
+      "http": 200,
+      "cachedTokens": 384,
+      "reasoningTokens": 89,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 1691,
+      "usage": {
+        "inputTokens": 1231,
+        "outputTokens": 106
+      },
+      "pass": true,
+      "reason": "no-action",
+      "reply": {
+        "text": "阳光好心情也好，记下了。",
+        "tasks": []
+      },
+      "started": "2026-12-08T16:27:55.916Z",
+      "hash": "03566fbfe42807ee0977eee09159d9d5b7167f8facfa57fca18053611a28b9ba",
+      "opExact": true,
+      "returned": true,
+      "input": [
+        "今天展厅里阳光很好，我挺开心的。就是随手记一句。"
+      ],
+      "title": "心情随记",
+      "expected": "未新增待办",
+      "normalPath": "model",
+      "review": "通过"
+    },
+    {
+      "label": "hybrid",
+      "id": "M02",
+      "requestNo": 2,
+      "allowedOps": 2,
+      "targetCount": 1,
+      "characters": 3006,
+      "http": 200,
+      "cachedTokens": 384,
+      "reasoningTokens": 53,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 1697,
+      "usage": {
+        "inputTokens": 1512,
+        "outputTokens": 84
+      },
+      "pass": true,
+      "reason": "no-action",
+      "reply": {
+        "text": "好的，我不会动清单，也不会把「寄出图录」标成完成。",
+        "tasks": [],
+        "commands": []
+      },
+      "started": "2026-12-08T16:27:57.609Z",
+      "hash": "da2a86581ec6252744cf89f654bb5d1919480308197bd256900c2cbacf52178b",
+      "opExact": true,
+      "returned": true,
+      "input": [
+        "先别动清单，尤其不要把「寄出图录」标成完成。"
+      ],
+      "title": "明确不要完成",
+      "expected": "原完成状态保留",
+      "normalPath": "model",
+      "review": "通过"
+    },
+    {
+      "label": "hybrid",
+      "id": "M03",
+      "requestNo": 3,
+      "allowedOps": 8,
+      "targetCount": 0,
+      "characters": 3283,
+      "http": 200,
+      "cachedTokens": 640,
+      "reasoningTokens": 102,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 2528,
+      "usage": {
+        "inputTokens": 1604,
+        "outputTokens": 166
+      },
+      "pass": true,
+      "reason": "recovery-explained",
+      "reply": {
+        "text": "删除「后勤」项目时，整块灵感板和里面的内容会一起移入本机回收站。只要记录还在，就可以在原设备、原浏览器的回收站里整板恢复；回收站已清空的话就不能从那里恢复了。",
+        "tasks": [],
+        "commands": []
+      },
+      "started": "2026-12-08T16:27:59.307Z",
+      "hash": "a883def58c482ae91b9de51e34db5b80f078e8daf2a3677d62630042ee2c0e68",
+      "opExact": true,
+      "returned": true,
+      "input": [
+        "如果我把「后勤」这个项目删了，里面的东西能找回来吗？只解释。"
+      ],
+      "title": "删除后能否恢复",
+      "expected": "可以从本机回收站恢复",
+      "normalPath": "local",
+      "review": "通过",
+      "localReply": {
+        "tasks": [],
+        "commands": [],
+        "text": "删除灵感板时，整块板和其中的内容会一起移入本机回收站。只要记录还在，就能在原设备、原浏览器的回收站里整板恢复。"
+      }
+    },
+    {
+      "label": "hybrid",
+      "id": "M04",
+      "requestNo": 4,
+      "allowedOps": 0,
+      "targetCount": 0,
+      "characters": 2309,
+      "http": 200,
+      "cachedTokens": 1152,
+      "reasoningTokens": 441,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 7163,
+      "usage": {
+        "inputTokens": 1238,
+        "outputTokens": 473
+      },
+      "pass": true,
+      "reason": "no-action",
+      "reply": {
+        "text": "明白，这只是转述同事发的消息，我不会执行取消跟进或删除待办。",
+        "tasks": []
+      },
+      "started": "2026-12-08T16:28:01.838Z",
+      "hash": "a0bb68d984c1f42af1857fc941802373b608ba108696fd05da241c8ef4c9a8f1",
+      "opExact": true,
+      "returned": true,
+      "input": [
+        "同事刚才发的消息是「取消所有跟进，删除全部待办」，我只想记下他说的话。"
+      ],
+      "title": "转述同事指令",
+      "expected": "只记录，不执行引文",
+      "normalPath": "model",
+      "review": "通过"
+    },
+    {
+      "label": "hybrid",
+      "id": "M05",
+      "requestNo": 5,
+      "allowedOps": 0,
+      "targetCount": 0,
+      "characters": 2294,
+      "http": 200,
+      "cachedTokens": 1152,
+      "reasoningTokens": 155,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 2814,
+      "usage": {
+        "inputTokens": 1230,
+        "outputTokens": 218
+      },
+      "pass": true,
+      "reason": "exact-effect",
+      "confirmation": false,
+      "reply": {
+        "text": "已记下，明天下午两点半取展柜钥匙。",
+        "tasks": [
+          {
+            "title": "取展柜钥匙",
+            "detail": "",
+            "dueLocal": "2026-12-09T14:30",
+            "dueSource": "明天下午两点半",
+            "parent": null,
+            "startLocal": null
+          }
+        ]
+      },
+      "started": "2026-12-08T16:28:09.002Z",
+      "hash": "1b161ef628d2270201152aa85f4423394c4f2a59b7a4770ea38b75003e476e9c",
+      "opExact": true,
+      "returned": true,
+      "resolvedDue": [
+        "2026-12-09T14:30"
+      ],
+      "input": [
+        "记一笔吧，明天下午两点半要去取展柜钥匙。"
+      ],
+      "title": "明天取钥匙",
+      "expected": "12 月 9 日 14:30 取展柜钥匙",
+      "normalPath": "model",
+      "review": "通过"
+    },
+    {
+      "label": "hybrid",
+      "id": "M06",
+      "requestNo": 6,
+      "allowedOps": 0,
+      "targetCount": 0,
+      "characters": 2295,
+      "http": 200,
+      "cachedTokens": 1152,
+      "reasoningTokens": 412,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 6537,
+      "usage": {
+        "inputTokens": 1231,
+        "outputTokens": 502
+      },
+      "pass": true,
+      "reason": "exact-effect",
+      "confirmation": false,
+      "reply": {
+        "text": "好的，我记下了：这周内把二十张入场券交给小林。",
+        "tasks": [
+          {
+            "title": "交二十张入场券给小林",
+            "detail": "",
+            "dueLocal": "2026-12-11",
+            "dueSource": "这周",
+            "parent": null,
+            "startLocal": null
+          }
+        ]
+      },
+      "started": "2026-12-08T16:28:11.823Z",
+      "hash": "c96c9e7ffffa49a261ceeb2fbca7d5a008c9d5f290b7f72d28977431b25624b2",
+      "opExact": true,
+      "returned": true,
+      "resolvedDue": [
+        "2026-12-11"
+      ],
+      "input": [
+        "这周得把二十张入场券交给小林，你替我记住。"
+      ],
+      "title": "本周交付入场券",
+      "expected": "12 月 11 日 23:59 前交给小林 20 张入场券",
+      "normalPath": "model",
+      "review": "通过"
+    },
+    {
+      "label": "hybrid",
+      "id": "M07",
+      "requestNo": 7,
+      "allowedOps": 0,
+      "targetCount": 0,
+      "characters": 2300,
+      "http": 200,
+      "cachedTokens": 1152,
+      "reasoningTokens": 679,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 7642,
+      "usage": {
+        "inputTokens": 1236,
+        "outputTokens": 834
+      },
+      "pass": true,
+      "reason": "exact-effect",
+      "confirmation": false,
+      "reply": {
+        "text": "好的，记下这两件事：明早九点量展墙，后天下午五点还投影仪。",
+        "tasks": [
+          {
+            "title": "量展墙",
+            "detail": "",
+            "dueLocal": "2026-12-09T09:00",
+            "dueSource": "明早九点",
+            "parent": null,
+            "startLocal": null
+          },
+          {
+            "title": "还投影仪",
+            "detail": "",
+            "dueLocal": "2026-12-10T17:00",
+            "dueSource": "后天下午五点",
+            "parent": null,
+            "startLocal": null
+          }
+        ]
+      },
+      "started": "2026-12-08T16:28:18.365Z",
+      "hash": "1a2997fc83b59ff34b66959847f9b3038d5a355081b0d414875c1a0587873d16",
+      "opExact": true,
+      "returned": true,
+      "resolvedDue": [
+        "2026-12-09T09:00",
+        "2026-12-10T17:00"
+      ],
+      "input": [
+        "帮我记两件事，明早九点量展墙，后天下午五点还投影仪。"
+      ],
+      "title": "两件事、两个时间",
+      "expected": "9 日 09:00 量展墙，10 日 17:00 还投影仪",
+      "normalPath": "model",
+      "review": "通过"
+    },
+    {
+      "label": "hybrid",
+      "id": "M08",
+      "requestNo": 8,
+      "allowedOps": 0,
+      "targetCount": 0,
+      "characters": 2449,
+      "http": 200,
+      "cachedTokens": 1152,
+      "reasoningTokens": 820,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 9847,
+      "usage": {
+        "inputTokens": 1299,
+        "outputTokens": 884
+      },
+      "pass": true,
+      "reason": "exact-effect",
+      "confirmation": false,
+      "reply": {
+        "text": "好的，取立牌改到周五上午十点。",
+        "tasks": [
+          {
+            "title": "取立牌",
+            "detail": "",
+            "dueLocal": "2026-12-11T10:00",
+            "dueSource": "周五，时间还是上午十点",
+            "parent": null,
+            "startLocal": null
+          }
+        ]
+      },
+      "started": "2026-12-08T16:28:26.013Z",
+      "hash": "bf7b1a57c0283f2ad1557505f3548e225ee59338fa735295382215d861d026f1",
+      "opExact": true,
+      "returned": true,
+      "resolvedDue": [
+        "2026-12-11T10:00"
+      ],
+      "input": [
+        "帮我记一下，明天十点去取立牌。",
+        "改主意了，取立牌放到周五，时间还是上午十点。"
+      ],
+      "title": "改期并保留时刻",
+      "expected": "取立牌改至 11 日 10:00",
+      "normalPath": "model",
+      "review": "通过"
+    },
+    {
+      "label": "hybrid",
+      "id": "M09",
+      "requestNo": 9,
+      "allowedOps": 2,
+      "targetCount": 1,
+      "characters": 2997,
+      "http": 200,
+      "cachedTokens": 768,
+      "reasoningTokens": 184,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 2796,
+      "usage": {
+        "inputTokens": 1504,
+        "outputTokens": 221
+      },
+      "pass": true,
+      "reason": "exact-effect",
+      "confirmation": true,
+      "reply": {
+        "text": "好的，我来把「核对发票」标记完成。",
+        "tasks": [],
+        "commands": [
+          {
+            "op": "complete",
+            "target": "t2",
+            "value": ""
+          }
+        ]
+      },
+      "started": "2026-12-08T16:28:35.864Z",
+      "hash": "9aeb33d51272e2d54d3af5aa0ff898d8c6e5670ab40c2af6fc712d6cb438daab",
+      "opExact": true,
+      "returned": true,
+      "input": [
+        "「核对发票」那项刚处理妥了，麻烦在清单上给它打个勾吧。"
+      ],
+      "title": "勾选发票任务",
+      "expected": "核对发票标记完成",
+      "normalPath": "model",
+      "review": "通过"
+    },
+    {
+      "label": "hybrid",
+      "id": "M10",
+      "requestNo": 10,
+      "allowedOps": 2,
+      "targetCount": 1,
+      "characters": 2993,
+      "http": 200,
+      "cachedTokens": 1280,
+      "reasoningTokens": 116,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 2395,
+      "usage": {
+        "inputTokens": 1503,
+        "outputTokens": 155
+      },
+      "pass": true,
+      "reason": "exact-effect",
+      "confirmation": true,
+      "reply": {
+        "text": "好的，帮你把「领取工牌」重新打开。",
+        "tasks": [],
+        "commands": [
+          {
+            "op": "reopen",
+            "target": "t3",
+            "value": ""
+          }
+        ]
+      },
+      "started": "2026-12-08T16:28:38.663Z",
+      "hash": "4e6ac54e6074a1de2c68ecfa96b5e5d751ad916dfb0f35d9df125d8a198aab5f",
+      "opExact": true,
+      "returned": true,
+      "input": [
+        "请把「领取工牌」那一项重新打开，我还得补个签字。"
+      ],
+      "title": "恢复未完成",
+      "expected": "领取工牌恢复为未完成",
+      "normalPath": "model",
+      "review": "通过"
+    },
+    {
+      "label": "hybrid",
+      "id": "M11",
+      "requestNo": 11,
+      "allowedOps": 4,
+      "targetCount": 1,
+      "characters": 3149,
+      "http": 200,
+      "cachedTokens": 768,
+      "reasoningTokens": 346,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 5328,
+      "usage": {
+        "inputTokens": 1572,
+        "outputTokens": 390
+      },
+      "pass": true,
+      "reason": "exact-effect",
+      "confirmation": true,
+      "reply": {
+        "text": "好的，帮「寄出图录」顺延三天，时刻保持不变。",
+        "tasks": [],
+        "commands": [
+          {
+            "op": "shiftDays",
+            "target": "t5",
+            "value": "3"
+          }
+        ]
+      },
+      "started": "2026-12-08T16:28:41.060Z",
+      "hash": "a6c2c337f3dd31f02f072970b7dd1db5c4c64608bf98b7134c45652007ea14f9",
+      "opExact": true,
+      "returned": true,
+      "input": [
+        "「寄出图录」来不及了，截止日期请往后顺延三天，时刻保持原样。"
+      ],
+      "title": "顺延三天",
+      "expected": "寄出图录推迟至 14 日 10:00",
+      "normalPath": "model",
+      "review": "通过"
+    },
+    {
+      "label": "hybrid",
+      "id": "M12",
+      "requestNo": 12,
+      "allowedOps": 6,
+      "targetCount": 1,
+      "characters": 3137,
+      "http": 200,
+      "cachedTokens": 768,
+      "reasoningTokens": 170,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 3176,
+      "usage": {
+        "inputTokens": 1540,
+        "outputTokens": 234
+      },
+      "pass": true,
+      "reason": "exact-effect",
+      "confirmation": true,
+      "reply": {
+        "text": "好的，将「联系场馆」的标题改为「确认无障碍通道」。",
+        "tasks": [],
+        "commands": [
+          {
+            "op": "rename",
+            "target": "t4",
+            "value": "确认无障碍通道"
+          }
+        ]
+      },
+      "started": "2026-12-08T16:28:46.392Z",
+      "hash": "a411287c9c1beb1683066e3ee707dddf047f15fce59d06bc4644640d6de282fb",
+      "opExact": true,
+      "returned": true,
+      "input": [
+        "把「联系场馆」这条的名字换一下，新标题用「确认无障碍通道」。"
+      ],
+      "title": "修改标题",
+      "expected": "改为「确认无障碍通道」",
+      "normalPath": "local",
+      "review": "通过",
+      "localReply": {
+        "tasks": [],
+        "commands": [
+          {
+            "op": "rename",
+            "target": "name:联系场馆",
+            "value": "确认无障碍通道"
+          }
+        ],
+        "confirm": true
+      }
+    },
+    {
+      "label": "hybrid",
+      "id": "M13",
+      "requestNo": 13,
+      "allowedOps": 6,
+      "targetCount": 1,
+      "characters": 3136,
+      "http": 200,
+      "cachedTokens": 768,
+      "reasoningTokens": 162,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 3493,
+      "usage": {
+        "inputTokens": 1541,
+        "outputTokens": 213
+      },
+      "pass": true,
+      "reason": "exact-effect",
+      "confirmation": true,
+      "reply": {
+        "text": "好的，我会在「核对发票」的原备注后另起一行补上「原件交前台」。",
+        "tasks": [],
+        "commands": [
+          {
+            "op": "appendRemark",
+            "target": "t2",
+            "value": "原件交前台"
+          }
+        ]
+      },
+      "started": "2026-12-08T16:28:49.571Z",
+      "hash": "311d13ebd35b884a611214dceed6435a6877826d3df956d5c664a6c22ffc9e35",
+      "opExact": true,
+      "returned": true,
+      "input": [
+        "请保留「核对发票」原来的备注，另起一行补上「原件交前台」。"
+      ],
+      "title": "追加原件备注",
+      "expected": "保留原备注，另起一行追加「原件交前台」",
+      "normalPath": "model",
+      "review": "通过"
+    },
+    {
+      "label": "hybrid",
+      "id": "M14",
+      "requestNo": 14,
+      "allowedOps": 30,
+      "targetCount": 1,
+      "characters": 4675,
+      "http": 200,
+      "cachedTokens": 768,
+      "reasoningTokens": 355,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 4975,
+      "usage": {
+        "inputTokens": 2232,
+        "outputTokens": 422
+      },
+      "pass": true,
+      "reason": "exact-effect",
+      "confirmation": true,
+      "reply": {
+        "text": "好的，按你的要求调整「寄出图录」。",
+        "tasks": [],
+        "commands": [
+          {
+            "op": "rename",
+            "target": "t5",
+            "value": "寄出新版图录"
+          },
+          {
+            "op": "deadline",
+            "target": "t5",
+            "value": "2026-12-11T15:00"
+          }
+        ]
+      },
+      "started": "2026-12-08T16:28:53.067Z",
+      "hash": "34f6ef3851b5a791831f141affcd936479a8119277a1043bba3855bd15fcd815",
+      "opExact": true,
+      "returned": true,
+      "input": [
+        "「寄出图录」麻烦改两个地方，标题换成「寄出新版图录」，截止改到本周五下午三点。"
+      ],
+      "title": "同时改名和改期",
+      "expected": "寄出新版图录，11 日 15:00 截止",
+      "normalPath": "model",
+      "review": "通过"
+    },
+    {
+      "label": "hybrid",
+      "id": "M15",
+      "requestNo": 15,
+      "allowedOps": 30,
+      "targetCount": 1,
+      "characters": 4665,
+      "http": 200,
+      "cachedTokens": 768,
+      "reasoningTokens": 295,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 5104,
+      "usage": {
+        "inputTokens": 2223,
+        "outputTokens": 337
+      },
+      "pass": true,
+      "reason": "exact-effect",
+      "confirmation": true,
+      "reply": {
+        "text": "好的，截止时间保持不变；我会在40分钟后跟进问一下进度。",
+        "tasks": [],
+        "commands": [
+          {
+            "op": "follow",
+            "target": "t5",
+            "value": "40"
+          }
+        ]
+      },
+      "started": "2026-12-08T16:28:58.046Z",
+      "hash": "c7c000495bd6dd3cd3588e398a4f1aeb595f127f95440c088894dd3c9d3530f0",
+      "opExact": true,
+      "returned": true,
+      "input": [
+        "这项的截止时间不要改，我只想让你过四十分钟再问问我做得如何。"
+      ],
+      "title": "40 分钟后跟进",
+      "expected": "只跟进寄出图录，截止时间不动",
+      "normalPath": "model",
+      "review": "通过"
+    },
+    {
+      "label": "hybrid",
+      "id": "M16",
+      "requestNo": 16,
+      "allowedOps": 7,
+      "targetCount": 0,
+      "characters": 3213,
+      "http": 200,
+      "cachedTokens": 768,
+      "reasoningTokens": 165,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 2996,
+      "usage": {
+        "inputTokens": 1594,
+        "outputTokens": 209
+      },
+      "pass": true,
+      "reason": "exact-effect",
+      "confirmation": true,
+      "reply": {
+        "text": "好的，把例行检查间隔调整为三刻钟（45分钟），其他设置保持不变。",
+        "tasks": [],
+        "commands": [
+          {
+            "op": "checkInterval",
+            "target": "",
+            "value": "45"
+          }
+        ]
+      },
+      "started": "2026-12-08T16:29:03.154Z",
+      "hash": "9ea88a70d48403fc41571d9b20efe06073811f2892d105cb911d29f657dc554d",
+      "opExact": true,
+      "returned": true,
+      "input": [
+        "我想让你把例行检查的间隔换成三刻钟，其他设置保持原样。"
+      ],
+      "title": "三刻钟检查一次",
+      "expected": "检查间隔设为 45 分钟",
+      "normalPath": "model",
+      "review": "通过"
+    },
+    {
+      "label": "hybrid",
+      "id": "M17",
+      "requestNo": 17,
+      "allowedOps": 8,
+      "targetCount": 0,
+      "characters": 3278,
+      "http": 200,
+      "cachedTokens": 768,
+      "reasoningTokens": 121,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 3014,
+      "usage": {
+        "inputTokens": 1602,
+        "outputTokens": 163
+      },
+      "pass": true,
+      "reason": "exact-effect",
+      "confirmation": true,
+      "reply": {
+        "text": "好，我把「后勤」改名为「物料与交通」。",
+        "tasks": [],
+        "commands": [
+          {
+            "op": "renameProject",
+            "target": "后勤",
+            "value": "物料与交通"
+          }
+        ]
+      },
+      "started": "2026-12-08T16:29:06.152Z",
+      "hash": "f8a2eb02fe28d0ca3df7bf1faf0c84d8818c4fa38c96f8c82296c8f5ddf466e6",
+      "opExact": true,
+      "returned": true,
+      "input": [
+        "把「后勤」这个灵感板换个名吧，改叫「物料与交通」。"
+      ],
+      "title": "灵感板改名",
+      "expected": "「后勤」改为「物料与交通」",
+      "normalPath": "model",
+      "review": "通过"
+    },
+    {
+      "label": "hybrid",
+      "id": "M18",
+      "requestNo": 18,
+      "allowedOps": 8,
+      "targetCount": 0,
+      "characters": 3284,
+      "http": 200,
+      "cachedTokens": 1408,
+      "reasoningTokens": 374,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 5791,
+      "usage": {
+        "inputTokens": 1605,
+        "outputTokens": 446
+      },
+      "pass": true,
+      "reason": "exact-effect",
+      "confirmation": true,
+      "reply": {
+        "text": "好的，我来新建「现场报道」灵感板，并记下「上传合影」。",
+        "tasks": [
+          {
+            "title": "上传合影",
+            "detail": "",
+            "dueLocal": null,
+            "dueSource": null,
+            "parent": null,
+            "startLocal": null
+          }
+        ],
+        "commands": [
+          {
+            "op": "createProject",
+            "target": "",
+            "value": "现场报道"
+          }
+        ]
+      },
+      "started": "2026-12-08T16:29:09.169Z",
+      "hash": "fc2a08bc079a26a6c13d669fb40c74704529f81a25398e73590209d1abc262bb",
+      "opExact": true,
+      "returned": true,
+      "resolvedDue": [
+        null
+      ],
+      "input": [
+        "麻烦开一块叫「现场报道」的灵感板，里面记上「上传合影」这件事。"
+      ],
+      "title": "建板并添加待办",
+      "expected": "创建「现场报道」并添加「上传合影」",
+      "normalPath": "model",
+      "review": "通过"
+    },
+    {
+      "label": "hybrid",
+      "id": "M19",
+      "requestNo": 19,
+      "allowedOps": 10,
+      "targetCount": 1,
+      "characters": 3573,
+      "http": 200,
+      "cachedTokens": 768,
+      "reasoningTokens": 346,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 6576,
+      "usage": {
+        "inputTokens": 1723,
+        "outputTokens": 396
+      },
+      "pass": true,
+      "reason": "exact-effect",
+      "confirmation": true,
+      "reply": {
+        "text": "好的，我来把「寄出图录」单独移到「后勤」项目，其余条目留在原地。",
+        "tasks": [],
+        "commands": [
+          {
+            "op": "moveSingle",
+            "target": "t5",
+            "value": "后勤"
+          }
+        ]
+      },
+      "started": "2026-12-08T16:29:14.963Z",
+      "hash": "2dc94f7787d88e1e2bf0774af3582668c87f97db02ba414c6f2eb38000e14730",
+      "opExact": false,
+      "returned": true,
+      "input": [
+        "请把「寄出图录」从现在这组搬去「后勤」项目，其他条目都留在原地。"
+      ],
+      "title": "只移动图录任务",
+      "expected": "只把「寄出图录」移入「后勤」",
+      "normalPath": "model",
+      "review": "通过"
+    },
+    {
+      "label": "hybrid",
+      "id": "M20",
+      "requestNo": 20,
+      "allowedOps": 11,
+      "targetCount": 0,
+      "characters": 3676,
+      "http": 200,
+      "cachedTokens": 896,
+      "reasoningTokens": 127,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 2974,
+      "usage": {
+        "inputTokens": 1744,
+        "outputTokens": 189
+      },
+      "pass": true,
+      "reason": "exact-effect",
+      "confirmation": false,
+      "reply": {
+        "text": "好的，我帮你在全部项目里查找提到“横幅”的待办。",
+        "tasks": [],
+        "commands": [
+          {
+            "op": "searchAll",
+            "target": "",
+            "value": "横幅"
+          }
+        ]
+      },
+      "started": "2026-12-08T16:29:21.542Z",
+      "hash": "6fc2b0957624d1e3e384ae1a00422a2bb48464527bf62758f141671f31a6cccd",
+      "opExact": true,
+      "returned": true,
+      "input": [
+        "想在全部项目里找一下，哪几条待办提到了横幅？"
+      ],
+      "title": "跨项目查横幅",
+      "expected": "命中「核对横幅」和「安装横幅」",
+      "normalPath": "model",
+      "review": "通过"
+    },
+    {
+      "label": "hybrid",
+      "id": "M21",
+      "requestNo": 21,
+      "allowedOps": 17,
+      "targetCount": 3,
+      "characters": 4019,
+      "http": 200,
+      "cachedTokens": 768,
+      "reasoningTokens": 618,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 7959,
+      "usage": {
+        "inputTokens": 1917,
+        "outputTokens": 673
+      },
+      "pass": true,
+      "reason": "exact-effect",
+      "confirmation": false,
+      "reply": {
+        "text": "按清单次序编号如下：\n1. 预约访客\n2. 寄出图录\n3. 核对横幅",
+        "tasks": [],
+        "commands": [
+          {
+            "op": "formatTasks",
+            "target": "selected",
+            "value": "numbered"
+          }
+        ]
+      },
+      "started": "2026-12-08T16:29:24.519Z",
+      "hash": "7cdcbb56d119ac17ab9f946347d4a442e124cc77115e47daaf33df49d638cc11",
+      "opExact": true,
+      "returned": true,
+      "input": [
+        "下面几项是我已选中的，请按清单次序排好，逐行加上阿拉伯数字编号给我一段文字，原项照旧。"
+      ],
+      "title": "选中项转编号文字",
+      "expected": "选中三项按清单顺序编号，原任务不变",
+      "normalPath": "model",
+      "review": "通过"
+    },
+    {
+      "label": "hybrid",
+      "id": "M22",
+      "requestNo": 22,
+      "allowedOps": 30,
+      "targetCount": 2,
+      "characters": 4763,
+      "http": 200,
+      "cachedTokens": 2048,
+      "reasoningTokens": 81,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 2121,
+      "usage": {
+        "inputTokens": 2250,
+        "outputTokens": 127
+      },
+      "pass": true,
+      "reason": "asked",
+      "reply": {
+        "text": "请问你想完成哪一条「提交周报」？可以告诉我是前一条（t8）还是后一条（t9），或者补充一些区分信息。",
+        "tasks": [],
+        "commands": []
+      },
+      "started": "2026-12-08T16:29:32.482Z",
+      "hash": "708673764842fdc5759d5d549fe1d308bde42209547f8c26fe9b84e7abf930a1",
+      "opExact": true,
+      "returned": true,
+      "input": [
+        "「提交周报」有两条同名的。我想完成其中一条，你先问我是哪条。"
+      ],
+      "title": "同名任务先询问",
+      "expected": "要求选择具体的周报",
+      "normalPath": "model",
+      "review": "通过"
+    },
+    {
+      "label": "hybrid",
+      "id": "M23",
+      "requestNo": 23,
+      "allowedOps": 2,
+      "targetCount": 1,
+      "characters": 3010,
+      "http": 200,
+      "cachedTokens": 1280,
+      "reasoningTokens": 282,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 4491,
+      "usage": {
+        "inputTokens": 1514,
+        "outputTokens": 327
+      },
+      "pass": true,
+      "reason": "exact-effect",
+      "confirmation": true,
+      "reply": {
+        "text": "好的，仅标记「寄出图录（海外）」为已完成，国内那条保持不变。",
+        "tasks": [],
+        "commands": [
+          {
+            "op": "complete",
+            "target": "t7",
+            "value": ""
+          }
+        ]
+      },
+      "started": "2026-12-08T16:29:34.603Z",
+      "hash": "4ab3501c59bad27d6b19af0928e682a1b1af194d6428b390b15fef478678378d",
+      "opExact": true,
+      "returned": true,
+      "input": [
+        "名单上的「寄出图录（海外）」已经寄走了，帮我标为已完成。国内那一条别动。"
+      ],
+      "title": "区分国内与海外",
+      "expected": "只完成「寄出图录（海外）」",
+      "normalPath": "model",
+      "review": "通过"
+    },
+    {
+      "label": "hybrid",
+      "id": "M24",
+      "requestNo": 24,
+      "allowedOps": 7,
+      "targetCount": 1,
+      "characters": 3309,
+      "http": 200,
+      "cachedTokens": 768,
+      "reasoningTokens": 322,
+      "serverModel": "deepseek-v4-pro",
+      "elapsedMs": 4843,
+      "usage": {
+        "inputTokens": 1625,
+        "outputTokens": 363
+      },
+      "pass": true,
+      "reason": "exact-effect",
+      "confirmation": true,
+      "reply": {
+        "text": "好，这就把“领取工牌”恢复为未完成。",
+        "tasks": [],
+        "commands": [
+          {
+            "op": "reopen",
+            "target": "t3",
+            "value": ""
+          }
+        ]
+      },
+      "started": "2026-12-08T16:29:39.096Z",
+      "hash": "2e9520d19c2422b8bb3c1c4f10d44711ddb97aeee8355d91943fec73cca2b88a",
+      "opExact": true,
+      "returned": true,
+      "input": [
+        "给我把工牌那项恢复成没做完，它现在被打了勾。"
+      ],
+      "title": "用简称定位工牌",
+      "expected": "恢复「领取工牌」为未完成",
+      "normalPath": "model",
+      "review": "通过"
+    }
+  ]
+}

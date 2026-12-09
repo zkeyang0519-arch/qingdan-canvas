@@ -203,7 +203,7 @@ test("point creation inside a board joins it, explicit board creation works, and
   );
   assert.deepEqual(
     todoPages(ui.state(), ui.boardId).map((page) => page.id),
-    [frame.id],
+    [frame.id, "ungrouped"],
   );
   ui.addNote("checklist", { x: 340, y: 80 }, frame.id);
   assert.equal(ui.state().objects.at(-1).parentId, frame.id);

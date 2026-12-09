@@ -625,6 +625,34 @@
   gap: 10px;
   align-items: flex-start;
 }
+.capture-result {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.capture-result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 4px;
+}
+.capture-result-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: var(--dock-soft);
+  color: inherit;
+}
+.capture-result-actions button:hover {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.capture-result small {
+  color: var(--dock-muted);
+}
 .capture-answer > .capture-mark {
   width: 21px;
   height: 21px;

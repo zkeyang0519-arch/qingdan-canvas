@@ -8,6 +8,43 @@ export async function runTodoUI(
   { account, pageId, request, live, latest },
 ) {
   const { op, items, value } = ui;
+  if (op === "result") return ui.text;
+  if (ui.action) {
+    const inbox = live.current.inbox;
+    if (!latest() || !inbox || !(await inbox.request(ui.action, ui.params)))
+      throw Error(
+        live.current.inbox?.error ||
+          "未能更新提醒，请检查同步状态和待办归属后重试。",
+      );
+    return ui.text;
+  }
+  if (
+    op === "switchProject" ||
+    op === "createCanvas" ||
+    op === "invite" ||
+    op === "exportBackup"
+  ) {
+    const ctx = live.current;
+    if (
+      !latest() ||
+      ctx.taskAPI?.current?.canApplyAssistant?.() === false ||
+      ctx.page?.id !== pageId
+    )
+      throw Error("请先回到原项目并结束编辑。");
+    if (op === "switchProject") {
+      if (!ctx.workspaceActions?.switchProject?.(ui.id))
+        throw Error("项目已发生变化，请重新选择。");
+      return "已切换到「" + ui.title + "」。";
+    }
+    const run = ctx.workspaceActions?.[op];
+    if (!run || !(await run(value)))
+      throw Error("当前无法完成该操作，请检查权限或连接。");
+    return op === "invite"
+      ? "已打开邀请窗口，请自行分享链接。"
+      : op === "exportBackup"
+        ? "已开始下载当前画布备份。"
+        : "已创建协作画布「" + value + "」。";
+  }
   function here() {
     const api = live.current.taskAPI?.current;
     if (

@@ -58,9 +58,8 @@ import { membership } from "../auth";
 import { resolveCaptureTimes } from "../../shared/agent/capture-time";
 import {
   captureInput,
-  captureContext,
-  captureReplyFormat,
-  operationFormat,
+  captureModelRequest,
+  type CaptureModelReply,
   captureTarget,
   type CaptureInput,
 } from "./arranged-capture";
@@ -1282,7 +1281,7 @@ export class AgentChatRouter extends DurableObject<Env> {
   ) {
     const { profile, principal, conversation } = await this.captureConnection(identity, capture);
     const epoch = this.store.getMemoryEpoch();
-    const context = captureContext(
+    const { context, format } = captureModelRequest(
       capture,
       this.store.contextMemories(conversation, 12),
     );
@@ -1305,9 +1304,13 @@ export class AgentChatRouter extends DurableObject<Env> {
     try {
       const config = this.models.configuration(profile);
       const options = { signal: AbortSignal.any([signal, controller.signal]) };
-      const { reply } = capture.targets
-        ? await generateStructuredReply(config, context, operationFormat, fetch, options)
-        : await generateStructuredReply(config, context, captureReplyFormat, fetch, options);
+      const { reply } = await generateStructuredReply<CaptureModelReply>(
+        config,
+        context,
+        format,
+        fetch,
+        options,
+      );
       await this.identity(identity);
       await membership(this.env, capture.canvasId, identity.accountId);
       if (principal) await authorizeChat(this.env, principal);

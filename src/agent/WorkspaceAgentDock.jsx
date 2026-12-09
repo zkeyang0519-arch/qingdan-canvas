@@ -14,6 +14,8 @@ import {
   ArrowUpRight,
   CalendarDays,
   Check,
+  Copy,
+  FilePlus2,
   ChevronDown,
   ChevronLeft,
   CircleAlert,
@@ -29,8 +31,11 @@ import {
 import { Calendar } from "../components/ui/calendar.jsx";
 import { resolveCaptureTimes } from "../../shared/agent/capture-time";
 import { parseCaptureDeadline } from "../../shared/deadline.js";
-import { setPageDeadline } from "../canvas/arranged-model.js";
-import { blockText } from "../canvas/model.js";
+import {
+  appendPageObjects,
+  setPageDeadline,
+} from "../canvas/arranged-model.js";
+import { blockText, createObject, makeBlock } from "../canvas/model.js";
 import AgentComingSoon from "./AgentComingSoon.jsx";
 import AgentNotebook from "./AgentNotebook.jsx";
 import AgentPanelFrame from "./AgentPanelFrame.jsx";
@@ -133,7 +138,9 @@ function JournalEntry({
   showTime,
   missingTimes,
   onRestore,
+  onSaveText,
 }) {
+  const [message, setMessage] = useState("");
   const tasks = Array.isArray(item.noteIds)
     ? item.noteIds.map((id) => taskIndex.get(id)).filter(Boolean)
     : [];
@@ -197,6 +204,53 @@ function JournalEntry({
                 );
               })}
             </div>
+          ) : item.formatted || item.hits?.length ? (
+            <div className="capture-result">
+              <p>{item.text}</p>
+              {item.hits?.map((hit, i) => (
+                <button
+                  type="button"
+                  className="capture-task"
+                  key={i}
+                  onClick={() => onLocate(hit.id)}
+                >
+                  <span className="capture-task-info">
+                    <small>{hit.project}</small>
+                    <span>
+                      {hit.done ? "✓ " : ""}
+                      {hit.title}
+                    </span>
+                  </span>
+                  <ArrowUpRight size={16} />
+                </button>
+              ))}
+              {item.formatted && (
+                <div className="capture-result-actions">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(item.text);
+                        setMessage("已复制");
+                      } catch {
+                        setMessage("未获得剪贴板权限，请选中文字复制。");
+                      }
+                    }}
+                  >
+                    <Copy size={14} />
+                    复制文字
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMessage(onSaveText(item))}
+                  >
+                    <FilePlus2 size={14} />
+                    另存为便签
+                  </button>
+                </div>
+              )}
+              {message && <small role="status">{message}</small>}
+            </div>
           ) : (
             <p>{item.text}</p>
           )}
@@ -216,6 +270,8 @@ export default function WorkspaceAgentDock({
   onClose,
   onLocate,
   onTodosAdded,
+  onProjectCreated,
+  workspaceActions,
   taskAPI,
   target,
   clearTarget,
@@ -229,12 +285,22 @@ export default function WorkspaceAgentDock({
   request,
   children,
 }) {
+  const inbox = useAssistantReview({
+    account,
+    canvas,
+    enabled,
+    pages,
+    objects: workspace.state?.objects,
+  });
   const capture = useArrangedCapture({
     account,
     canvas,
     page,
     workspace,
     onTodosAdded,
+    onProjectCreated,
+    workspaceActions,
+    inbox,
     taskAPI,
     target,
     onClose,
@@ -272,13 +338,6 @@ export default function WorkspaceAgentDock({
   const error = enabled && capture.job?.error;
   const compact = open === "capture" && enabled;
   const reminders = open === "reminders" && enabled;
-  const inbox = useAssistantReview({
-    account,
-    canvas,
-    enabled,
-    pages,
-    objects: workspace.state?.objects,
-  });
   const openedByHover = useRef(false);
   const unread = inbox.unread.length;
   const today = localDay();
@@ -304,6 +363,31 @@ export default function WorkspaceAgentDock({
         : new Map(),
     [compact, capture.history, taskIndex, workspace.readOnly],
   );
+  function saveText(item) {
+    if (
+      !page ||
+      capture.targetId !== page.id ||
+      workspace.readOnly ||
+      taskAPI?.current?.canApplyAssistant?.() === false
+    )
+      return "请回到原项目并结束编辑后再保存。";
+    const id = "text-" + item.id.split(":")[0];
+    if (workspace.current.current.objects.some((o) => o.id === id))
+      return "已保存过这份文字。";
+    const note = {
+      ...createObject(canvas, "note"),
+      id,
+      noteKind: "text",
+      blocks: item.text.split("\n").map((line) => makeBlock(line)),
+    };
+    workspace.update((state) =>
+      appendPageObjects(state, canvas, page.id, [note]),
+    );
+    if (!workspace.current.current.objects.some((o) => o.id === id))
+      return "便签未保存，请检查项目锁定及同步状态。";
+    onTodosAdded?.(page.id, [id]);
+    return "已另存为文字便签，原待办保留。";
+  }
   function restoreDeadline(noteId, blockId, dueAt) {
     if (!page || workspace.readOnly) return;
     workspace.update((state) => {
@@ -721,6 +805,7 @@ export default function WorkspaceAgentDock({
                         onLocate={onLocate}
                         missingTimes={missingTimes}
                         onRestore={restoreDeadline}
+                        onSaveText={saveText}
                       />
                     ))}
                     {examplesOpen && !capture.job && (
@@ -733,6 +818,7 @@ export default function WorkspaceAgentDock({
                         {(focusTask
                           ? [
                               "添加子待办：确认场地、核对清单",
+                              "这个任务半小时后问我一次进度",
                               "截止时间改到周五下午三点",
                               "追加备注：带两份文件",
                               "把这条移为独立待办",
@@ -740,6 +826,11 @@ export default function WorkspaceAgentDock({
                               "打开常用清单",
                             ]
                           : [
+                              "新建灵感板「春季拍摄」",
+                              "把未完成待办整理成编号文字",
+                              "全局搜索「拍摄」",
+                              "所有项目的未完成待办都延期两天",
+                              "把「写脚本」移到灵感板「春季拍摄」",
                               "新建待办「准备拍摄」，子待办：选场地、写脚本",
                               "给「准备拍摄」添加子待办：确认服装、核对器材",
                               "把「写脚本」移到「客户交付」下面",
@@ -785,10 +876,12 @@ export default function WorkspaceAgentDock({
                           <strong>
                             {review.choice
                               ? "请选择同名待办"
-                              : "请核对清单变更"}
+                              : "请核对操作范围"}
                           </strong>
                         </div>
-                        <small>{capture.targetTitle} · 暂未执行</small>
+                        <small>
+                          {review.scope ?? capture.targetTitle} · 暂未执行
+                        </small>
                         {review.choice ? (
                           <>
                             <p>{review.choice.name}</p>

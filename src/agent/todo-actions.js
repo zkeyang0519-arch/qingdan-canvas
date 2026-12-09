@@ -1,20 +1,19 @@
 import { Temporal } from "temporal-polyfill";
 import { todoOperations } from "../../shared/agent/todo-operations.js";
-import {
-  parseCaptureDeadline,
-  validDeadlineRange,
-} from "../../shared/deadline.js";
+import { validDeadlineRange } from "../../shared/deadline.js";
+import { instant, isTaskField, taskFieldBatch } from "./task-fields.js";
 import {
   appendPageObjects,
   arrangedNotes,
   captureNoteId,
+  createChecklistPage,
   deletePageTasks,
   editPageBlock,
   liftPageTask,
   moveCompletedChild,
+  movePageNotes,
   movePendingPageTask,
   panePages,
-  setPageDeadline,
   sortPendingPageTasks,
   takeOutToPage,
   writablePage,
@@ -24,17 +23,18 @@ import {
   collectObjects,
   createObject,
   deleteObjects,
-  now,
-  patchObjects,
-  reparentObjects,
   restoreTrash,
   taskBlockCopier,
 } from "../canvas/model.js";
 import { primaryCollection } from "../canvas/collectionDock.js";
-import { setTaskRemark } from "../canvas/taskRecords.js";
 import { ancestors, effectivelyLocked } from "../canvas/layout.js";
-import { fingerprint, snapshotTasks } from "./todo-language.js";
+import {
+  fingerprint,
+  projectCreationInput,
+  snapshotTasks,
+} from "./todo-language.js";
 import { reviewGeneratedChildren, taskEstimate } from "./task-breakdown.js";
+import { isWorkspaceOp, prepareWorkspaceChange } from "./workspace-actions.js";
 
 const viewOps = new Set([
   "find",
@@ -104,26 +104,7 @@ const requireValue = (v, msg) => {
 };
 const titleOf = (t) => blockText(t.block).trim() || "空白待办";
 const quote = (s) => "「" + s + "」";
-const datePattern = /^\d{4}-\d\d-\d\d(?:T\d\d:\d\d)?$/;
-function instant(value, zone) {
-  if (!value) return null;
-  requireValue(datePattern.test(value), "时间格式不明确，请指定日期和时刻。");
-  return requireValue(
-    parseCaptureDeadline(value, zone),
-    "日期无效，请重新指定。",
-  );
-}
-function shift(value, days, zone) {
-  return value
-    ? Temporal.Instant.from(value)
-        .toZonedDateTimeISO(zone)
-        .add({ days })
-        .toInstant()
-        .toString({ smallestUnit: "millisecond" })
-    : null;
-}
-
-export function normalizeAnswer(answer, zone) {
+export function normalizeAnswer(answer, zone, job) {
   requireValue(
     Array.isArray(answer.tasks) &&
       answer.tasks.length <= 50 &&
@@ -169,12 +150,26 @@ export function normalizeAnswer(answer, zone) {
     );
     return { op: c.op, target: c.target.trim(), value: c.value.trim() };
   });
-  if (commands.some((c) => viewOps.has(c.op)))
+  if (
+    job &&
+    (tasks.length || commands.length) &&
+    projectCreationInput(job) !== null
+  )
+    requireValue(
+      commands.some((c) => c.op === "createProject"),
+      "没有识别到新建灵感板的操作，未修改当前项目。请重试或单独发送建板指令。",
+    );
+  if (commands.some((c) => viewOps.has(c.op) || isWorkspaceOp(c.op)))
     requireValue(
       tasks.length === 0 && commands.length === 1,
-      "界面或常用清单操作请单独发送，其他内容未改动。",
+      "项目、界面或常用清单操作请单独发送，其他内容未改动。",
     );
-  return { text: answer.text || "", tasks, commands };
+  return {
+    text: answer.text || "",
+    tasks,
+    commands,
+    ...(answer.confirm === true && { confirm: true }),
+  };
 }
 
 function locateOutside(state, boardId, pageId, op, name) {
@@ -222,30 +217,6 @@ function locateOutside(state, boardId, pageId, op, name) {
   return entries[0];
 }
 
-function dueChange(op, value, block, zone) {
-  if (op === "clearDeadline") return [null, null];
-  if (op === "shiftDays") {
-    requireValue(
-      /^[+-]?\d{1,4}$/.test(value) && Number(value) !== 0,
-      "请指定调整的天数。",
-    );
-    requireValue(block.dueAt, "有待办未设置日期，请先设置截止时间。");
-    return [
-      shift(block.dueStartAt, +value, zone),
-      shift(block.dueAt, +value, zone),
-    ];
-  }
-  const fields = value.split("~");
-  requireValue(
-    fields.length <= 2 && fields.every(Boolean),
-    "请给出明确的截止时间或起止时间。",
-  );
-  const end = instant(fields.at(-1), zone);
-  const start = fields.length === 2 ? instant(fields[0], zone) : null;
-  requireValue(validDeadlineRange(start, end), "开始时间必须早于截止时间。");
-  return [start, end];
-}
-
 function copyTasks(state, boardId, pageId, tasks, jobId, offset) {
   const copy = taskBlockCopier(
     tasks.flatMap((t) => (t.article ? t.note.blocks : [t.block])),
@@ -273,10 +244,14 @@ export function prepareOperations(
   plan,
   answers = {},
   ratings,
+  context = {},
 ) {
   const { pageId, timeZone, snapshot = [] } = job;
+  const pages = panePages(state, boardId).pages;
   const project = (s) =>
-    panePages(s, boardId).pages.find((p) => p.id === pageId);
+    (s === state ? pages : panePages(s, boardId).pages).find(
+      (p) => p.id === pageId,
+    );
   const page = requireValue(project(state), "原项目已不在清单中。");
   const fresh = snapshotTasks(page);
   const latest = new Map(fresh.map((t) => [t.id, t]));
@@ -384,10 +359,72 @@ export function prepareOperations(
     }
     return snapshot.filter((t) => branch.has(t.ref)).map(check);
   }
+  if (plan.commands.some((c) => isWorkspaceOp(c.op))) {
+    requireValue(
+      plan.commands.length === 1 && !plan.tasks.length,
+      "请单独发送此操作。",
+    );
+    const command = plan.commands[0];
+    const resolveItems = (token, slot) => {
+      if (command.op === "formatTasks" && token === "all") {
+        checkList();
+        return page.tasks;
+      }
+      const keys = new Set(targets(token, slot).map((t) => t.id));
+      const items = page.tasks.filter((t) => keys.has(t.key));
+      requireValue(
+        items.length === keys.size && items.length,
+        "没有符合条件的待办。",
+      );
+      return items;
+    };
+    return prepareWorkspaceChange({
+      state,
+      boardId,
+      page,
+      job,
+      command,
+      local: plan.local,
+      resolveItems,
+      pages,
+      inbox: context.inbox,
+      room: context.room,
+    });
+  }
   let next = state,
     ui = null,
     steps = 0,
-    approve = Object.keys(answers).length > 0;
+    approve = plan.confirm === true || Object.keys(answers).length > 0;
+  let createdProject = null;
+  const creation = plan.commands.find((c) => c.op === "createProject");
+  const commands = creation ? plan.commands.slice(1) : plan.commands;
+  if (creation) {
+    const name = creation.value.trim();
+    requireValue(
+      name && name.length <= 80 && !/[\r\n]/.test(name) && !creation.target,
+      "请给出一个 1 至 80 字的灵感板名称。",
+    );
+    requireValue(name !== "未分组", "「未分组」用于收录散落待办，请换个名称。");
+    requireValue(
+      plan.commands[0] === creation &&
+        commands.every((c) => c.op === "moveProject" && c.value === name) &&
+        plan.tasks.every((t) => !t.parent || /^n\d+$/.test(t.parent)),
+      "一次只建一块灵感板，可同时添加新待办或移入当前项目的待办。",
+    );
+    requireValue(
+      !panePages(state, boardId).pages.some((p) => p.title.trim() === name),
+      "已有同名灵感板" + quote(name) + "，请换个名称。",
+    );
+    // Use the same ID on preview, approval and recovery of a pending round.
+    const id = "capture-board-" + job.id;
+    next = createChecklistPage(state, boardId, name, id);
+    requireValue(next !== state, "本轮无法重复建板，请检查画布。");
+    createdProject = { id, title: name };
+    lines.push("新建灵感板" + quote(name));
+    guards.push(id);
+    if (!plan.local) approve = true;
+    steps++;
+  }
   const current = (id) =>
     requireValue(
       project(next)?.tasks.find((t) => t.key === id),
@@ -446,17 +483,18 @@ export function prepareOperations(
     if (check?.confirm) approve = true;
   }
   if (entries.length) {
-    ensureWrite();
+    const destination = createdProject?.id ?? pageId;
+    if (!createdProject) ensureWrite();
     const notes = arrangedNotes(boardId, entries, job.id);
     requireValue(
       !notes.some((n) => state.objects.some((o) => o.id === n.id)),
       "本轮已写入，请查看清单。",
     );
-    next = appendPageObjects(next, boardId, pageId, notes);
+    next = appendPageObjects(next, boardId, destination, notes);
     created.push(...notes.map((n) => n.id));
-    steps = notes.length;
+    steps += notes.length;
   }
-  for (const [index, c] of plan.commands.entries()) {
+  for (const [index, c] of commands.entries()) {
     const { op, value, target } = c;
     const label = todoOperations[op];
     requireValue(
@@ -614,7 +652,7 @@ export function prepareOperations(
           "目标项目不可编辑。",
         );
         guards.push(dest.id);
-        next = reparentObjects(next, noteIds, dest.group?.id ?? null);
+        next = movePageNotes(next, boardId, pageId, dest.id, noteIds);
         const moved = panePages(next, boardId).pages.find(
           (p) => p.id === dest.id,
         );
@@ -625,6 +663,19 @@ export function prepareOperations(
       }
       continue;
     }
+    if (isTaskField(op)) {
+      const live = new Map(
+        project(next)?.tasks.map((task) => [task.key, task]),
+      );
+      const batch = taskFieldBatch(next, c, timeZone);
+      for (const ref of items) {
+        const task = requireValue(live.get(ref.id), stale);
+        lines.push(batch.stage(task));
+        effects.push({ id: task.key, noteId: task.note.id });
+      }
+      next = batch.finish();
+      continue;
+    }
     const anchor = refs.has(op) ? resolve(value, "anchor" + index) : null;
     if (["before", "after", "first", "last", "nest"].includes(op)) checkList();
     for (const ref of items) {
@@ -632,19 +683,7 @@ export function prepareOperations(
       const { note, key, block } = task;
       const name = quote(titleOf(task));
       let summary = label + " " + name;
-      if (op === "complete" || op === "reopen") {
-        const done = op === "complete";
-        if (block.done !== done)
-          next = patchObjects(next, {
-            [note.id]: {
-              blocks: note.blocks.map((b) =>
-                b.id === key
-                  ? { ...b, done, completedAt: done ? now() : null }
-                  : b,
-              ),
-            },
-          });
-      } else if (op === "rename") {
+      if (op === "rename") {
         requireValue(value && value.length <= 4000, "请输入有效的待办正文。");
         if (block.runs.some((r) => r.type === "ref") || task.article)
           approve = true;
@@ -656,46 +695,6 @@ export function prepareOperations(
           (task.article ? " 首段改为 " : " 改为 ") +
           quote(value) +
           (block.runs.some((r) => r.type === "ref") ? "（替换原引用）" : "");
-      } else if (["remark", "appendRemark", "clearRemark"].includes(op)) {
-        requireValue(value || op === "clearRemark", "请给出备注内容。");
-        const text =
-          op === "clearRemark"
-            ? ""
-            : op === "appendRemark"
-              ? [block.remark?.text, value].filter(Boolean).join("\n")
-              : value;
-        requireValue(text.length <= 4000, "备注太长，请缩短后再试。");
-        next = setTaskRemark(next, note.id, key, text);
-        if (text) summary += " → " + value;
-      } else if (["deadline", "shiftDays", "clearDeadline"].includes(op)) {
-        const [start, end] = dueChange(op, value, block, timeZone);
-        next = setPageDeadline(
-          next,
-          boardId,
-          pageId,
-          note.id,
-          key,
-          end,
-          block.dueAt ?? null,
-          { dueStartAt: start, expectedDueStartAt: block.dueStartAt ?? null },
-        );
-        if (end) {
-          const dates = [start, end]
-            .filter(Boolean)
-            .map((d) =>
-              Temporal.Instant.from(d)
-                .toZonedDateTimeISO(timeZone)
-                .toPlainDateTime()
-                .toString({ smallestUnit: "minute" })
-                .replace("T", " "),
-            );
-          if (
-            dates.length === 2 &&
-            dates[0].slice(0, 10) === dates[1].slice(0, 10)
-          )
-            dates[1] = dates[1].slice(11);
-          summary += " → " + dates.join(" 至 ");
-        }
       } else if (op === "remove") {
         next = deletePageTasks(next, boardId, pageId, [key]);
       } else if (op === "detach") {
@@ -773,5 +772,14 @@ export function prepareOperations(
     );
   }
   const signature = fingerprint([lines, [...touched], guards, page.title]);
-  return { next, lines, ui, approve, created, effects, signature };
+  return {
+    next,
+    lines,
+    ui,
+    approve,
+    created,
+    createdProject,
+    effects,
+    signature,
+  };
 }

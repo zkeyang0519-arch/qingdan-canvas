@@ -71,19 +71,28 @@ export function flattenGroups(state) {
 }
 export function todoPages(state, boardId) {
   const dockId = primaryCollection(state, boardId)?.id;
+  // Cross-project operations resolve many rows against one snapshot. Build
+  // the indexes once instead of walking the full canvas for every row.
+  const index = new Map(state.objects.map((o) => [o.id, o]));
   const visible = state.objects.filter(
     (o) =>
       o.boardId === boardId &&
-      !ancestors(state.objects, o.id).some((p) => p.type === "collection"),
+      !ancestors(index, o.id).some((p) => p.type === "collection"),
   );
+  const visibleById = new Map(visible.map((o) => [o.id, o]));
   const groups = visible.filter(
     (o) =>
       o.type === "frame" &&
-      !ancestors(visible, o.id).some((p) => p.type === "frame"),
+      !ancestors(visibleById, o.id).some((p) => p.type === "frame"),
   );
   const pages = groups.map((g) => ({
     id: g.id,
-    title: g.title || "未命名分组",
+    // Legacy boards may already use the built-in label. Leave their stored
+    // title intact while keeping "移回未分组" unambiguous.
+    title:
+      g.title?.trim() === "未分组"
+        ? "未分组（灵感板）"
+        : g.title || "未命名分组",
     group: g,
     objects: [],
     tasks: [],
@@ -95,12 +104,13 @@ export function todoPages(state, boardId) {
     objects: [],
     tasks: [],
   };
+  const byId = new Map(pages.map((p) => [p.id, p]));
   for (const o of visible) {
     if (o.type === "frame" || o.id === dockId) continue;
-    const parent = ancestors(visible, o.id)
+    const parent = ancestors(visibleById, o.id)
       .filter((p) => p.type === "frame")
       .at(-1);
-    const page = pages.find((p) => p.id === parent?.id) || loose;
+    const page = byId.get(parent?.id) || loose;
     page.objects.push(o);
     if (o.type === "note") {
       // An article is one task. Its first block owns the task metadata; the
@@ -117,6 +127,7 @@ export function todoPages(state, boardId) {
               },
             ]
           : o.blocks;
+      const locked = effectivelyLocked(index, o.id);
       blocks.forEach((b, i) => {
         page.tasks.push({
           key: b.id,
@@ -124,12 +135,14 @@ export function todoPages(state, boardId) {
           block: b,
           index: i,
           article,
-          locked: effectivelyLocked(state.objects, o.id),
+          locked,
         });
       });
     }
   }
-  if (loose.objects.length || !pages.length) pages.push(loose);
+  // This last page is a projection of loose objects, never a frame. Dragging
+  // the last card into a board must not remove the page or change its ID.
+  pages.push(loose);
   for (const page of pages) {
     const pending = page.tasks
       .filter((task) => !task.block.done)

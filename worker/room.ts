@@ -6,6 +6,7 @@ import { agentEnabled } from "./agent-availability";
 import {
   initReviews,
   reviewSource,
+  trackChecklistTransfers,
   trackReviewEdits,
   userReview,
 } from "./assistant-review";
@@ -300,9 +301,11 @@ export class CanvasRoom extends DurableObject<Env> {
         } catch {
           throw new HttpError(400, "画布对象结构无效。");
         }
-        change.data = this.attributeAuthors(change.data, member);
       }
     }
+    trackChecklistTransfers(this.ctx.storage.sql, current, changes);
+    for (const change of changes)
+      if (change.data) change.data = this.attributeAuthors(change.data, member);
     const nextRows = changes.map((change) => ({
       id: change.id,
       revision: change.expectedRevision + 1,

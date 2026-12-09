@@ -929,7 +929,12 @@ test("删除标签先确认，标签与待办图片一起移入回收站并能�
   await click(labeledButton("删除标签", host.querySelector('[role="dialog"]')));
   await projectAction("个人计划", "删除标签");
   await click(labeledButton("删除标签", host.querySelector('[role="dialog"]')));
-  assert.equal(host.querySelectorAll('[role="tab"]').length, 0);
+  assert.equal(host.querySelectorAll('[role="tab"]').length, 1);
+  assert.ok(
+    host.querySelector(
+      '[role="tab"][aria-label="未分组"][aria-selected="true"]',
+    ),
+  );
   assert.equal(controls.state().objects.length, 0);
 });
 
@@ -943,7 +948,7 @@ async function setField(input, value) {
   });
 }
 
-test("未分组可确认删除与恢复，仅影响未归组内容", async (t) => {
+test("未分组可以确认清空与恢复，标签常驻，仅影响未归组内容", async (t) => {
   const { host, controls, boardId } = await mountProjects(t);
   const loose = {
     ...createObject(boardId, "note"),
@@ -958,11 +963,13 @@ test("未分组可确认删除与恢复，仅影响未归组内容", async (t) =
     })),
   );
   const before = controls.state();
-  await projectAction("未分组", "删除标签");
+  await projectAction("未分组", "清空未分组");
   await click(labeledButton("取消", host));
   assert.strictEqual(controls.state(), before);
-  await projectAction("未分组", "删除标签");
-  await click(labeledButton("删除标签", host.querySelector('[role="dialog"]')));
+  await projectAction("未分组", "清空未分组");
+  await click(
+    labeledButton("清空未分组", host.querySelector('[role="dialog"]')),
+  );
   const deleted = controls.state();
   assert.deepEqual(
     deleted.objects.map((o) => o.id),
@@ -972,7 +979,12 @@ test("未分组可确认删除与恢复，仅影响未归组内容", async (t) =
     deleted.trash[0].objects.map((o) => o.id),
     [loose.id, image.id],
   );
-  assert.equal(host.querySelector('[role="tab"][aria-label="未分组"]'), null);
+  assert.equal(
+    host.querySelector(
+      '[role="tab"]:last-of-type[aria-label="未分组"] .project-tab-count',
+    )?.textContent,
+    "0",
+  );
   await act(async () =>
     controls.update((s) => restoreTrash(s, deleted.trash[0].id)),
   );
@@ -984,11 +996,18 @@ test("未分组可确认删除与恢复，仅影响未归组内容", async (t) =
   );
 });
 
-test("最后一个未分组删除后不留下空标签，仍可新增待办", async (t) => {
+test("清空最后一条待办后仍有未分组标签，可以继续记录", async (t) => {
   const { host, controls } = await mount(t);
-  await projectAction("未分组", "删除标签");
-  await click(labeledButton("删除标签", host.querySelector('[role="dialog"]')));
-  assert.equal(host.querySelectorAll('[role="tab"]').length, 0);
+  await projectAction("未分组", "清空未分组");
+  await click(
+    labeledButton("清空未分组", host.querySelector('[role="dialog"]')),
+  );
+  assert.equal(host.querySelectorAll('[role="tab"]').length, 1);
+  assert.ok(
+    host.querySelector(
+      '[role="tab"][aria-label="未分组"][aria-selected="true"]',
+    ),
+  );
   assert.equal(controls.state().objects.length, 0);
   await click(labeledButton("左侧添加待办", host));
   const input = host.querySelector('[aria-label="左侧新待办内容"]');
@@ -1003,15 +1022,15 @@ test("最后一个未分组删除后不留下空标签，仍可新增待办", as
   assert.equal(controls.state().objects.length, 1);
 });
 
-test("未分组重命名成为普通标签，保留内容位置并在重新载入后保留名称", async (t) => {
+test("未分组内容可整理为独立灵感板，保留内容位置并在重新载入后保留名称", async (t) => {
   const { host, controls, note } = await mount(t);
-  await projectAction("未分组", "重命名");
+  await projectAction("未分组", "整理为灵感板");
   assert.match(
     host.querySelector('[role="dialog"]').textContent,
     /整理.*灵感板/,
   );
   await setField(host.querySelector('[aria-label="灵感板名称"]'), "历史计划");
-  await click(labeledButton("保存名称", host));
+  await click(labeledButton("创建灵感板", host));
   const renamed = controls.state();
   const group = renamed.objects.find((o) => o.type === "frame");
   const savedNote = renamed.objects.find((o) => o.id === note.id);
@@ -1031,12 +1050,19 @@ test("未分组重命名成为普通标签，保留内容位置并在重新载�
   await act(async () =>
     controls.update(() => JSON.parse(JSON.stringify(renamed))),
   );
-  assert.equal(host.querySelectorAll('[role="tab"]').length, 1);
+  assert.equal(host.querySelectorAll('[role="tab"]').length, 2);
+  assert.equal(group.fixedBounds, true);
+  assert.equal(
+    [...host.querySelectorAll('[role="tab"]')]
+      .at(-1)
+      .getAttribute("aria-label"),
+    "未分组",
+  );
   assert.ok(host.querySelector('[role="tab"][aria-label="历史计划"]'));
   assert.deepEqual(order(host), ["none", "late", "early"]);
 });
 
-test("重命名未选中的未分组保留当前标签，内容被移走后不再允许保存", async (t) => {
+test("整理未选中的未分组保留当前标签，内容被移走后不再允许保存", async (t) => {
   const { host, controls, note } = await mountProjects(t);
   const loose = {
     ...note,
@@ -1047,7 +1073,7 @@ test("重命名未选中的未分组保留当前标签，内容被移走后不�
   await act(async () =>
     controls.update((s) => ({ ...s, objects: [...s.objects, loose] })),
   );
-  await projectAction("未分组", "重命名");
+  await projectAction("未分组", "整理为灵感板");
   await act(async () =>
     controls.update((s) => ({
       ...s,
@@ -1056,7 +1082,7 @@ test("重命名未选中的未分组保留当前标签，内容被移走后不�
       ),
     })),
   );
-  assert.equal(labeledButton("保存名称", host).disabled, true);
+  assert.equal(labeledButton("创建灵感板", host).disabled, true);
   await act(async () =>
     controls.update((s) => ({
       ...s,
@@ -1066,7 +1092,7 @@ test("重命名未选中的未分组保留当前标签，内容被移走后不�
     })),
   );
   await setField(host.querySelector('[aria-label="灵感板名称"]'), "旧版内容");
-  await click(labeledButton("保存名称", host));
+  await click(labeledButton("创建灵感板", host));
   assert.equal(
     host
       .querySelector('[role="tab"][aria-selected="true"]')
@@ -1082,27 +1108,29 @@ test("未分组遵守只读和确认期间的锁定保护，解锁后可删除",
   await act(async () => controls.setReadOnly(true));
   assert.equal(labeledButton("项目标签操作：未分组").disabled, true);
   await act(async () => controls.setReadOnly(false));
-  await projectAction("未分组", "重命名");
+  await projectAction("未分组", "整理为灵感板");
   await act(async () =>
     controls.update((s) => ({
       ...s,
       objects: s.objects.map((o) => ({ ...o, locked: true })),
     })),
   );
-  assert.equal(labeledButton("保存名称", host).disabled, true);
+  assert.equal(labeledButton("创建灵感板", host).disabled, true);
   await act(async () =>
     document.dispatchEvent(
       new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
     ),
   );
-  await projectAction("未分组", "删除标签");
+  await projectAction("未分组", "清空未分组");
   const before = controls.state();
   assert.equal(
-    labeledButton("删除标签", host.querySelector('[role="dialog"]')).disabled,
+    labeledButton("清空未分组", host.querySelector('[role="dialog"]')).disabled,
     true,
   );
   assert.match(host.querySelector('[role="dialog"]').textContent, /锁定内容/);
-  await click(labeledButton("删除标签", host.querySelector('[role="dialog"]')));
+  await click(
+    labeledButton("清空未分组", host.querySelector('[role="dialog"]')),
+  );
   assert.strictEqual(controls.state(), before);
   await act(async () =>
     controls.update((s) => ({
@@ -1110,7 +1138,9 @@ test("未分组遵守只读和确认期间的锁定保护，解锁后可删除",
       objects: s.objects.map((o) => ({ ...o, locked: false })),
     })),
   );
-  await click(labeledButton("删除标签", host.querySelector('[role="dialog"]')));
+  await click(
+    labeledButton("清空未分组", host.querySelector('[role="dialog"]')),
+  );
   assert.equal(
     controls.state().objects.some((o) => o.id === note.id),
     false,
@@ -1543,6 +1573,227 @@ async function drag(host, source, target, after = false) {
     document.elementFromPoint = previous;
   }
 }
+
+// The pointer stays captured by the source row. Hit-test the element actually
+// under the pointer, just as Chromium does across the two panels.
+function capturedPointer(t) {
+  let hit;
+  const previous = document.elementFromPoint;
+  document.elementFromPoint = () => hit;
+  t.after(() => {
+    document.elementFromPoint = previous;
+  });
+  return async (
+    source,
+    type,
+    under = source,
+    { x = type === "pointerdown" ? 10 : 120, pointerType = "mouse" } = {},
+  ) => {
+    hit = under;
+    const e = new MouseEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      buttons: type === "pointerup" ? 0 : 1,
+      clientX: x,
+      clientY: 50,
+    });
+    Object.defineProperties(e, {
+      pointerId: { value: 11 },
+      pointerType: { value: pointerType },
+    });
+    await act(async () => source.dispatchEvent(e));
+  };
+}
+
+for (const empty of [false, true]) {
+  test(`松手才完成被拖动的待办，目标为${empty ? "空的已完成框" : "已完成行中的复选框"}`, async (t) => {
+    const { host, controls, note } = await mount(t, { personal: true });
+    if (empty)
+      await act(async () =>
+        controls.update((s) => ({
+          ...s,
+          objects: s.objects.map((n) => ({
+            ...n,
+            blocks: n.blocks.filter((b) => !b.done),
+          })),
+        })),
+      );
+    const pointer = capturedPointer(t);
+    const original = controls.state().objects;
+    const source = row(host, "early").querySelector(".todo-copy");
+    const dest = empty
+      ? host.querySelector(".checklist-empty-done")
+      : row(host, "done").querySelector('[role="checkbox"]');
+    await pointer(source, "pointerdown");
+    await pointer(source, "pointermove", dest);
+    assert.ok(host.querySelector('[data-pane="left"][data-completion-hover]'));
+    assert.ok(!host.querySelector(".pending-panel .drop-inside"));
+    assert.equal(controls.state().objects, original);
+    await pointer(source, "pointerup", dest);
+    assert.equal(host.querySelector("[data-completion-hover]"), null);
+    assert.deepEqual(order(host), ["none", "late"]);
+    const saved = controls.state().objects.find((n) => n.id === note.id);
+    const finished = saved.blocks.find((b) => b.id === "early");
+    assert.ok(
+      finished.done && Number.isFinite(Date.parse(finished.completedAt)),
+    );
+    assert.deepEqual(
+      saved.blocks,
+      original[0].blocks.map((b) =>
+        b.id === "early"
+          ? { ...b, done: true, completedAt: finished.completedAt }
+          : b,
+      ),
+    );
+    assert.ok(row(host, "early").closest(".done-panel"));
+    // The usual checkbox can still undo completion in place.
+    await click(row(host, "early").querySelector('[role="checkbox"]'));
+    assert.deepEqual(controls.state().objects[0].blocks, original[0].blocks);
+  });
+}
+
+test("拖入完成框只改变当前父项或子项，不改层级、同级顺序，也没有反向拖回手势", async (t) => {
+  const { host, controls } = await mount(t, { personal: true }),
+    pointer = capturedPointer(t);
+  await act(async () =>
+    controls.update((s) => ({
+      ...s,
+      objects: s.objects.map((n) => ({
+        ...n,
+        blocks: n.blocks.map((b) =>
+          ["early", "late"].includes(b.id) ? { ...b, parentTaskId: "none" } : b,
+        ),
+      })),
+    })),
+  );
+  const header = host.querySelector(".done-panel header");
+  for (const id of ["late", "none"]) {
+    const source = row(host, id);
+    await pointer(source, "pointerdown");
+    await pointer(source, "pointermove", header);
+    await pointer(source, "pointerup", header);
+    assert.ok(row(host, id).closest(".done-panel"));
+  }
+  const blocks = controls.state().objects[0].blocks;
+  assert.deepEqual(
+    blocks.map((b) => b.id),
+    ["none", "late", "early", "done"],
+  );
+  assert.equal(blocks.find((b) => b.id === "late").parentTaskId, "none");
+  assert.equal(blocks.find((b) => b.id === "early").parentTaskId, "none");
+  assert.deepEqual(order(host), ["early"]);
+  const completedChild = row(host, "late");
+  const pending = row(host, "early");
+  await pointer(completedChild, "pointerdown");
+  await pointer(completedChild, "pointermove", pending);
+  await pointer(completedChild, "pointerup", pending);
+  assert.equal(controls.state().objects[0].blocks, blocks);
+});
+
+test("越栏后移出、Esc、取消捕获、失焦或在框外松手均撤销完成预览", async (t) => {
+  const { host, controls } = await mount(t, { personal: true }),
+    pointer = capturedPointer(t);
+  const source = row(host, "none"),
+    dest = host.querySelector(".done-panel");
+  const outside = host.querySelector(".project-navigation"),
+    objects = controls.state().objects;
+  for (const cancel of [
+    "leave",
+    "release-outside",
+    "Escape",
+    "pointercancel",
+    "lostpointercapture",
+    "blur",
+  ]) {
+    await pointer(source, "pointerdown");
+    await pointer(source, "pointermove", dest);
+    assert.ok(host.querySelector("[data-completion-hover]"), cancel);
+    if (cancel === "leave") await pointer(source, "pointermove", outside);
+    else if (cancel === "Escape") await pressKey(source, "Escape");
+    else if (cancel === "blur")
+      await act(async () => window.dispatchEvent(new Event("blur")));
+    else if (cancel !== "release-outside") await pointer(source, cancel, dest);
+    if (cancel !== "release-outside")
+      assert.equal(host.querySelector("[data-completion-hover]"), null, cancel);
+    await pointer(
+      source,
+      "pointerup",
+      cancel === "leave" || cancel === "release-outside" ? outside : dest,
+    );
+    assert.equal(host.querySelector("[data-completion-hover]"), null, cancel);
+    assert.equal(controls.state().objects, objects, cancel);
+  }
+  // Keep touch scrolling and click-to-select intact.
+  await pointer(source, "pointerdown", source, { pointerType: "touch" });
+  await pointer(source, "pointermove", dest, { pointerType: "touch" });
+  await pointer(source, "pointerup", dest, { pointerType: "touch" });
+  assert.equal(controls.state().objects, objects);
+  await pointer(source, "pointerdown");
+  await pointer(source, "pointerup", dest, { x: 10 });
+  assert.equal(controls.state().objects, objects);
+});
+
+test("锁定的其他便签仍禁止排序，可完成未锁定项；只读、锁定和协作者抢先完成不会误写", async (t) => {
+  const { host, controls, note } = await mount(t, { personal: true }),
+    pointer = capturedPointer(t);
+  const extra = {
+    ...createObject(note.boardId, "note"),
+    locked: true,
+    noteKind: "checklist",
+    blocks: [{ ...makeBlock("协作者锁定"), id: "locked" }],
+  };
+  await act(async () =>
+    controls.update((s) => ({ ...s, objects: [...s.objects, extra] })),
+  );
+  assert.equal(
+    host.querySelector('[aria-label="按截止时间排序"]').disabled,
+    true,
+  );
+  const dest = host.querySelector(".done-panel");
+  async function drop(id) {
+    const source = row(host, id);
+    await pointer(source, "pointerdown");
+    await pointer(source, "pointermove", dest);
+    await pointer(source, "pointerup", dest);
+  }
+  const before = controls.state().objects;
+  await drop("locked");
+  assert.equal(controls.state().objects, before);
+  await act(async () => controls.setReadOnly(true));
+  await drop("early");
+  assert.equal(controls.state().objects, before);
+  await act(async () => controls.setReadOnly(false));
+  await drop("early");
+  assert.ok(row(host, "early").closest(".done-panel"));
+  const source = row(host, "none");
+  await pointer(source, "pointerdown");
+  await pointer(source, "pointermove", dest);
+  assert.ok(host.querySelector("[data-completion-hover]"));
+  const completedAt = "2026-12-01T10:00:00.000Z";
+  await act(async () =>
+    controls.update((s) => ({
+      ...s,
+      objects: s.objects.map((n) =>
+        n.id !== note.id
+          ? n
+          : {
+              ...n,
+              blocks: n.blocks.map((b) =>
+                b.id === "none" ? { ...b, done: true, completedAt } : b,
+              ),
+            },
+      ),
+    })),
+  );
+  await pointer(source, "pointerup", dest);
+  assert.equal(host.querySelector("[data-completion-hover]"), null);
+  const remote = controls
+    .state()
+    .objects[0].blocks.find((b) => b.id === "none");
+  assert.ok(remote.done);
+  assert.equal(remote.completedAt, completedAt);
+});
 
 test("点击截止时间排序后可向上、向下拖动，无自动锁序，完成栏保持原状", async (t) => {
   const { host, controls } = await mount(t);

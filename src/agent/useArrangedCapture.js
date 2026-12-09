@@ -57,6 +57,9 @@ export function useArrangedCapture({
   page,
   workspace,
   onTodosAdded,
+  onProjectCreated,
+  workspaceActions,
+  inbox,
   taskAPI,
   target,
   onClose,
@@ -72,7 +75,17 @@ export function useArrangedCapture({
   );
   const current = useRef(job);
   const live = useRef(null);
-  live.current = { workspace, onTodosAdded, taskAPI, page, onClose, onLocate };
+  live.current = {
+    workspace,
+    onTodosAdded,
+    onProjectCreated,
+    workspaceActions,
+    inbox,
+    taskAPI,
+    page,
+    onClose,
+    onLocate,
+  };
   const applying = useRef(false);
   const [committing, setCommitting] = useState(false);
   const [notice, setNotice] = useState("");
@@ -172,11 +185,13 @@ export function useArrangedCapture({
     noteIds = [],
     operations = false,
     localOnly = false,
+    extra = {},
   ) {
     record(round.pageId, {
       id: round.id + ":reply",
       role: "assistant",
       text,
+      ...extra,
       ...(localOnly && { localOnly: true }),
       at: new Date().toISOString(),
       ...(noteIds.length && { noteIds, timeZone: round.timeZone, operations }),
@@ -231,6 +246,7 @@ export function useArrangedCapture({
       plan,
       round.answers,
       ratings,
+      { inbox: live.current.inbox, room: live.current.workspaceActions?.room },
     );
     if (change.skipped) {
       const { reason, keepParent } = change.skipped;
@@ -259,7 +275,11 @@ export function useArrangedCapture({
       saveJob({
         ...round,
         plan,
-        review: { lines: change.lines, signature: change.signature },
+        review: {
+          lines: change.lines,
+          signature: change.signature,
+          scope: change.scope,
+        },
         error: null,
       });
       return;
@@ -274,7 +294,11 @@ export function useArrangedCapture({
         live,
         latest,
       });
-      if (latest()) receipt(round, text);
+      if (latest())
+        receipt(round, text, [], false, !!change.localOnly, {
+          ...(change.ui.formatted && { formatted: true }),
+          ...(change.ui.hits?.length && { hits: change.ui.hits }),
+        });
       return;
     }
     if (taskAPI?.current?.canApplyAssistant?.() === false)
@@ -298,7 +322,24 @@ export function useArrangedCapture({
           : "已完成这批清单操作。\n" +
             change.lines.slice(0, 3).join("\n") +
             "\n…";
-    receipt(round, text, change.created, true);
+    if (change.createdProject) {
+      const destination = change.createdProject;
+      // If a background round finishes after the user changed projects, leave
+      // their view alone. Keep their original request and reply together.
+      if (live.current.page?.id === round.pageId)
+        live.current.onProjectCreated?.(destination.id);
+      receipt(round, text);
+      if (change.created.length)
+        live.current.onTodosAdded?.(destination.id, change.created);
+      return;
+    }
+    receipt(
+      round,
+      change.summary ?? text,
+      change.created,
+      true,
+      !!change.localOnly,
+    );
     if (!change.created.length && change.effects.length)
       taskAPI?.current?.revealChanges?.(round.pageId, change.effects);
   }
@@ -404,7 +445,10 @@ export function useArrangedCapture({
             (!local && typeof answer.text !== "string")
           )
             throw Error("助手回复不完整，请重试。");
-          plan = { ...normalizeAnswer(answer, job.timeZone), local: !!local };
+          plan = {
+            ...normalizeAnswer(answer, job.timeZone, job),
+            local: !!local,
+          };
           if (
             split &&
             !split.target &&

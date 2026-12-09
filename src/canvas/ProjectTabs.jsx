@@ -6,11 +6,18 @@ import React, {
   useRef,
 } from "react";
 import { createPortal } from "react-dom";
-import { FileText, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import {
+  FileText,
+  Inbox,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import ContextMenu from "./ContextMenu.jsx";
 
 export default function ProjectTabs({
-  pages: allPages,
+  pages,
   page,
   onChoose,
   onToggle,
@@ -24,14 +31,13 @@ export default function ProjectTabs({
   readOnly,
   panelId,
 }) {
-  // Keep the model's blank input page available, without showing an empty tab.
-  const pages = allPages.filter(
-    (project) => project.group || project.objects.length,
-  );
   const prefix = useId(),
     list = useRef(null);
   const closeMenu = useCallback(() => onMenuChange(null), [onMenuChange]);
-  const menuPage = pages.find((project) => project.id === menu?.pageId);
+  const menuPage = pages.find(
+    (project) =>
+      project.id === menu?.pageId && (project.group || project.objects.length),
+  );
   const menuDisabled = readOnly || (menuPage && !canEdit(menuPage));
   useEffect(() => {
     if (menu && (!menuPage || readOnly)) closeMenu();
@@ -41,7 +47,7 @@ export default function ProjectTabs({
       block: "nearest",
       inline: "nearest",
     });
-  }, [page?.id]);
+  }, [page?.id, pages.length]);
   return (
     <div className="project-navigation">
       <div
@@ -51,6 +57,7 @@ export default function ProjectTabs({
         ref={list}
       >
         {pages.map((project, index) => {
+          const Icon = project.group ? FileText : Inbox;
           const pending = project.tasks.filter(
             (task) => !task.block.done,
           ).length;
@@ -70,6 +77,7 @@ export default function ProjectTabs({
                 aria-label={project.title}
                 title={
                   `${project.title} · ${pending} 项未完成` +
+                  (project.group ? "" : " · 收录画布上未放入灵感板的待办") +
                   (project.id === page?.id && onToggle
                     ? folded
                       ? " · 点击展开"
@@ -105,37 +113,39 @@ export default function ProjectTabs({
                     [next]?.focus({ preventScroll: true });
                 }}
               >
-                <FileText size={15} aria-hidden="true" />
+                <Icon size={15} aria-hidden="true" />
                 <span className="project-tab-title">{project.title}</span>
                 <span className="project-tab-count" aria-hidden="true">
                   {pending}
                 </span>
               </button>
-              <button
-                type="button"
-                className="project-tab-menu"
-                aria-label={`项目标签操作：${project.title}`}
-                aria-haspopup="menu"
-                aria-expanded={menuPage?.id === project.id}
-                title="标签操作"
-                disabled={readOnly || !canEdit(project)}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={(event) => {
-                  event.currentTarget.focus({ preventScroll: true });
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  onMenuChange(
-                    menu?.pageId === project.id
-                      ? null
-                      : {
-                          pageId: project.id,
-                          anchor: { x: rect.left, y: rect.bottom + 6 },
-                          trigger: event.currentTarget,
-                        },
-                  );
-                }}
-              >
-                <MoreHorizontal size={16} aria-hidden="true" />
-              </button>
+              {(project.group || project.objects.length > 0) && (
+                <button
+                  type="button"
+                  className="project-tab-menu"
+                  aria-label={`项目标签操作：${project.title}`}
+                  aria-haspopup="menu"
+                  aria-expanded={menuPage?.id === project.id}
+                  title="标签操作"
+                  disabled={readOnly || !canEdit(project)}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.currentTarget.focus({ preventScroll: true });
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    onMenuChange(
+                      menu?.pageId === project.id
+                        ? null
+                        : {
+                            pageId: project.id,
+                            anchor: { x: rect.left, y: rect.bottom + 6 },
+                            trigger: event.currentTarget,
+                          },
+                    );
+                  }}
+                >
+                  <MoreHorizontal size={16} aria-hidden="true" />
+                </button>
+              )}
             </div>
           );
         })}
@@ -158,13 +168,13 @@ export default function ProjectTabs({
             returnFocus={menu.trigger}
             items={[
               {
-                label: "重命名",
+                label: menuPage.group ? "重命名" : "整理为灵感板",
                 icon: <Pencil size={14} />,
                 disabled: menuDisabled,
                 action: () => onRename(menuPage),
               },
               {
-                label: "删除标签",
+                label: menuPage.group ? "删除标签" : "清空未分组",
                 icon: <Trash2 size={14} />,
                 danger: true,
                 disabled: menuDisabled,

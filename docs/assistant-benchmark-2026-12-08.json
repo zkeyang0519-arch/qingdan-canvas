@@ -1,0 +1,155 @@
+{
+  "date": "2026-12-08",
+  "unit": "UTF-16 code units for input lengths, milliseconds for local timings",
+  "runs": {
+    "warmup": 3,
+    "batch": 9,
+    "individual": 21,
+    "recognition": {
+      "samples": 31,
+      "loops": 400
+    }
+  },
+  "before": {
+    "node": "v24.18.0",
+    "operations": 73,
+    "payloads": [
+      {
+        "name": "journal",
+        "commands": 73,
+        "targets": 100,
+        "fixed": 6966,
+        "total": 19796
+      },
+      {
+        "name": "newTask",
+        "commands": 73,
+        "targets": 100,
+        "fixed": 6966,
+        "total": 19802
+      },
+      {
+        "name": "follow",
+        "commands": 73,
+        "targets": 100,
+        "fixed": 6966,
+        "total": 19802
+      },
+      {
+        "name": "edit",
+        "commands": 73,
+        "targets": 100,
+        "fixed": 6966,
+        "total": 19809
+      },
+      {
+        "name": "review",
+        "commands": 73,
+        "targets": 100,
+        "fixed": 6966,
+        "total": 19801
+      },
+      {
+        "name": "project",
+        "commands": 73,
+        "targets": 100,
+        "fixed": 6966,
+        "total": 19804
+      }
+    ],
+    "localRecognitionMs": 0.0033,
+    "workloads": [
+      {
+        "size": 500,
+        "medianMs": {
+          "complete": 1.6901,
+          "search": 1.3874,
+          "remark100": 90.6042,
+          "shift100": 123.4511,
+          "distinctDates100": 121.1573
+        }
+      },
+      {
+        "size": 1000,
+        "medianMs": {
+          "complete": 2.5428,
+          "search": 2.2715,
+          "remark100": 175.1107,
+          "shift100": 234.068,
+          "distinctDates100": 233.0937
+        }
+      }
+    ]
+  },
+  "after": {
+    "node": "v24.18.0",
+    "operations": 73,
+    "payloads": [
+      {
+        "name": "journal",
+        "commands": 0,
+        "targets": 0,
+        "fixed": 1722,
+        "total": 1971
+      },
+      {
+        "name": "newTask",
+        "commands": 0,
+        "targets": 0,
+        "fixed": 1722,
+        "total": 1977
+      },
+      {
+        "name": "follow",
+        "commands": 7,
+        "targets": 1,
+        "fixed": 2634,
+        "total": 3012
+      },
+      {
+        "name": "edit",
+        "commands": 10,
+        "targets": 1,
+        "fixed": 2678,
+        "total": 3063
+      },
+      {
+        "name": "review",
+        "commands": 2,
+        "targets": 100,
+        "fixed": 2318,
+        "total": 15153
+      },
+      {
+        "name": "project",
+        "commands": 8,
+        "targets": 0,
+        "fixed": 2701,
+        "total": 2958
+      }
+    ],
+    "localRecognitionMs": 0.0034,
+    "workloads": [
+      {
+        "size": 500,
+        "medianMs": {
+          "complete": 1.3711,
+          "search": 1.1605,
+          "remark100": 1.5333,
+          "shift100": 1.7842,
+          "distinctDates100": 7.5416
+        }
+      },
+      {
+        "size": 1000,
+        "medianMs": {
+          "complete": 2.3871,
+          "search": 1.5417,
+          "remark100": 1.889,
+          "shift100": 2.0112,
+          "distinctDates100": 7.4001
+        }
+      }
+    ]
+  }
+}

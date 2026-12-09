@@ -12,7 +12,12 @@ import {
 } from "./model.js";
 import { todoPages } from "./todoPages.js";
 import { arrangeTaskTree, canNestTask } from "./task-tree.js";
-import { ancestors, effectivelyLocked, normalizeLayout } from "./layout.js";
+import {
+  ancestors,
+  effectivelyLocked,
+  normalizeLayout,
+  placeBoardObjects,
+} from "./layout.js";
 import { deleteTodo } from "./taskRecords.js";
 import { validDeadline, validDeadlineRange } from "../../shared/deadline.js";
 
@@ -112,9 +117,10 @@ export function activatePane(state, boardId, side) {
   });
 }
 
-export function createChecklistPage(state, boardId, title) {
+export function createChecklistPage(state, boardId, title, frameId) {
   if (!state.boards.some((b) => b.id === boardId) || !title.trim())
     return state;
+  if (frameId && state.objects.some((o) => o.id === frameId)) return state;
   const objects = state.objects.filter(
     (o) => o.boardId === boardId && !o.parentId && o.type !== "collection",
   );
@@ -128,6 +134,7 @@ export function createChecklistPage(state, boardId, title) {
     },
     title.trim().slice(0, 80),
   );
+  if (frameId) frame.id = frameId;
   return { ...state, objects: [...state.objects, frame] };
 }
 
@@ -164,13 +171,21 @@ export function renameChecklistPage(state, boardId, pageId, title) {
   const page = writablePage(state, boardId, pageId);
   if (!name || !page) return state;
   if (page.group) return patchObjects(state, { [page.id]: { title: name } });
-  // A virtual page has no shared name to change. Group its existing roots so
-  // the new label persists for every collaborator without moving its contents.
+  // Create a real board around the loose roots. Preserve their relative
+  // positions if the new board needs to move clear of an existing board.
   if (!canDeleteChecklistPage(state, boardId, pageId)) return state;
   const grouped = groupObjects(state, pageObjectIds(page));
   if (grouped === state) return state;
   const group = grouped.objects.at(-1);
-  const next = patchObjects(grouped, { [group.id]: { title: name } });
+  const framed = patchObjects(grouped, {
+    [group.id]: {
+      title: name,
+      fixedBounds: true,
+      width: Math.max(240, group.width),
+      height: Math.max(180, group.height),
+    },
+  });
+  const next = placeBoardObjects(framed, [group.id]);
   const current = panePages(state, boardId);
   return current.page?.id === pageId
     ? choosePanePage(next, boardId, current.active, group.id)
@@ -243,6 +258,37 @@ export function appendPageObjects(state, boardId, pageId, entries) {
   }
   if (!added.length) return state;
   return fitPage({ ...state, objects: [...state.objects, ...added] }, pageId);
+}
+
+// Changing only parentId would leave a card at its old world coordinates,
+// sometimes outside the destination board or still on top of the old one.
+export function movePageNotes(
+  state,
+  boardId,
+  sourceId,
+  destinationId,
+  noteIds,
+) {
+  if (sourceId === destinationId || !noteIds.length) return state;
+  const source = writablePage(state, boardId, sourceId);
+  const destination = writablePage(state, boardId, destinationId);
+  if (!source || !destination) return state;
+  const ids = new Set(noteIds);
+  const notes = source.objects.filter(
+    (o) => o.type === "note" && ids.has(o.id),
+  );
+  if (
+    notes.length !== ids.size ||
+    notes.some((o) => effectivelyLocked(state.objects, o.id))
+  )
+    return state;
+  const point = insertionPoint(state, boardId, destination);
+  const patches = {};
+  for (const note of notes) {
+    patches[note.id] = { ...point, parentId: destination.group?.id ?? null };
+    point.y += (note.layoutHeight || note.height) + 24;
+  }
+  return fitPage(patchObjects(state, patches), destinationId);
 }
 
 export function captureNoteId(roundId, index) {

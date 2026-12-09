@@ -1,4 +1,4 @@
-import type { CanvasData, Row } from "./types";
+import type { CanvasData, Change, Row } from "./types";
 import { check } from "./http";
 import {
   minute,
@@ -20,6 +20,7 @@ type Block = {
   completedAt: string | null;
   parentTaskId?: string;
   dueAt?: string;
+  dueStartAt?: string;
   remark?: { updatedAt: string };
   runs: { text?: string; label?: string }[];
 };
@@ -32,6 +33,85 @@ export function initReviews(sql: SqlStorage) {
 }
 const stamp = (b: Block) =>
   JSON.stringify([b.runs, b.done, b.dueAt, b.remark, b.parentTaskId]);
+
+// Only the server's pre-edit row can supply the author and scheduled follow-up.
+// Require one unchanged task leaving and entering notes in the same transaction.
+export function trackChecklistTransfers(
+  sql: SqlStorage,
+  current: Map<string, Row>,
+  changes: Change[],
+) {
+  if (changes.length < 2) return;
+  type Entry = { noteId: string; block: Block; count: number };
+  const before = new Map<string, Entry>(),
+    after = new Map<string, Entry>();
+  function index(map: Map<string, Entry>, note: CanvasData | null | undefined) {
+    if (note?.noteKind !== "checklist") return;
+    for (const block of blocks(note))
+      map.set(block.id, {
+        noteId: note.id,
+        block,
+        count: (map.get(block.id)?.count ?? 0) + 1,
+      });
+  }
+  for (const change of changes) {
+    index(before, current.get(change.id)?.data);
+    index(after, change.data);
+  }
+  const identity = (b: Block) =>
+    JSON.stringify([
+      b.createdAt,
+      b.completedAt,
+      b.done,
+      b.runs,
+      b.dueAt,
+      b.dueStartAt,
+      b.remark,
+    ]);
+  const moved = new Map<string, string>();
+  for (const [id, source] of before) {
+    const dest = after.get(id);
+    if (
+      !dest ||
+      source.count !== 1 ||
+      dest.count !== 1 ||
+      source.noteId === dest.noteId ||
+      identity(source.block) !== identity(dest.block)
+    )
+      continue;
+    // Existing destination history (including undo) remains authoritative.
+    sql.exec(
+      "INSERT OR IGNORE INTO task_authors(note_id,block_id,value) SELECT ?,block_id,value FROM task_authors WHERE note_id=? AND block_id=?",
+      dest.noteId,
+      source.noteId,
+      id,
+    );
+    moved.set(taskKey({ noteId: source.noteId, taskId: id }), dest.noteId);
+  }
+  if (!moved.size) return;
+  for (const row of sql
+    .exec<{ user_id: string; value: string }>(
+      "SELECT user_id,value FROM assistant_reviews",
+    )
+    .toArray()) {
+    const state: ReviewState = JSON.parse(row.value);
+    let changed = false;
+    for (const item of state.items) {
+      const dest = moved.get(taskKey(item));
+      if (!dest) continue;
+      item.noteId = dest;
+      changed = true;
+    }
+    if (changed) {
+      // The regular post-edit alarm will publish the new revision after commit.
+      sql.exec(
+        "UPDATE assistant_reviews SET value=? WHERE user_id=?",
+        JSON.stringify({ ...state, transferred: true }),
+        row.user_id,
+      );
+    }
+  }
+}
 // Moving a note on the canvas or sorting a list isn't progress on the work.
 export function trackReviewEdits(
   sql: SqlStorage,
@@ -154,7 +234,10 @@ export function userReview(
     .toArray()[0];
   const zone = input.zone ?? "Asia/Shanghai";
   check(validZone(zone), "检查时区无效。");
-  const state: ReviewState = row ? JSON.parse(row.value) : newReview(zone);
+  const state: ReviewState & { transferred?: boolean } = row
+    ? JSON.parse(row.value)
+    : newReview(zone);
+  delete state.transferred;
   const action = input.action;
   if (action === "settings") {
     check(validSettings(input.settings), "检查时段或频率无效。");
@@ -172,13 +255,26 @@ export function userReview(
       "待办已完成、已移出或不在检查范围。",
       409,
     );
-    const minutes = Number(input.minutes);
+    const absolute = input.at !== undefined;
+    const until = absolute ? input.at : now + Number(input.minutes) * minute;
     check(
-      Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440,
-      "跟进时间应为 1 到 1440 分钟。",
+      typeof until === "number" &&
+        Number.isSafeInteger(until) &&
+        until > now &&
+        Number.isFinite(new Date(until).getTime()),
+      "请指定有效的未来跟进时间。",
+    );
+    const minutes = absolute
+      ? Math.ceil((until - now) / minute)
+      : Number(input.minutes);
+    check(
+      absolute
+        ? input.minutes === undefined
+        : Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440,
+      "跟进时间应为 1 到 1440 分钟，或指定一个未来时刻。",
     );
     const next = reminder(t, "follow", now, "");
-    next.until = now + minutes * minute;
+    next.until = until;
     next.read = true;
     next.minutes = minutes;
     state.items = [

@@ -352,6 +352,56 @@ test("排列助手关闭后可继续引导，过时回复不会写入，标题�
   assert.equal(composer.value, "下一条还在写");
 });
 
+test("画布助手建板和加待办，排列显示同一项目，转入未分组可撤销", async (t) => {
+  localStorage.clear();
+  sessionStorage.clear();
+  const requests = apiFixture(t);
+  const { host } = await mount(t);
+  await click(host.querySelector(".room-card"));
+  const send = async (text) => {
+    if (!host.querySelector(".capture-composer textarea"))
+      await click(button(host, "Agent"));
+    const field = host.querySelector(".capture-composer textarea");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        window.HTMLTextAreaElement.prototype,
+        "value",
+      ).set.call(field, text);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await submit(host);
+  };
+  const tabs = () => [...host.querySelectorAll('.project-tabs [role="tab"]')];
+  const selected = () =>
+    tabs()
+      .find((el) => el.getAttribute("aria-selected") === "true")
+      .getAttribute("aria-label");
+  await send("新建灵感板「春季拍摄」，添加待办：选场地、写脚本");
+  assert.equal(host.querySelectorAll(".inspiration-board").length, 1);
+  assert.match(host.querySelector(".frame-title").textContent, /春季拍摄/);
+  await click(button(host, "排列"));
+  assert.deepEqual(
+    tabs().map((el) => el.getAttribute("aria-label")),
+    ["春季拍摄", "未分组"],
+  );
+  assert.equal(selected(), "春季拍摄");
+  assert.equal(host.querySelectorAll(".pending-panel .todo-row").length, 2);
+  await send("把「写脚本」移回未分组");
+  assert.ok(host.querySelector(".capture-review"));
+  await click(button(host, "确认执行"));
+  const counts = () =>
+    tabs().map((el) => el.querySelector(".project-tab-count").textContent);
+  assert.deepEqual(counts(), ["1", "1"]);
+  await send("撤销");
+  await click(button(host, "确认执行"));
+  assert.deepEqual(counts(), ["2", "0"]);
+  await send("创建一个灵感板，叫后期制作");
+  assert.equal(selected(), "后期制作");
+  assert.deepEqual(counts(), ["2", "0", "0"]);
+  assert.equal(tabs().at(-1).getAttribute("aria-label"), "未分组");
+  assert.ok(!requests.some((r) => r.url.endsWith("/arranged-capture")));
+});
+
 test("排列助手用本地指令创建真实父子项，模型批量修改先核对，删除可以取消", async (t) => {
   localStorage.clear();
   sessionStorage.clear();

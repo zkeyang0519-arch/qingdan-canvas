@@ -829,6 +829,16 @@ export default function Canvas({
   };
   useEffect(() => {
     apiRef.current = {
+      canApplyAssistant: () =>
+        !blocked && !editing && !imageEdit && !gesture.current?.started,
+      selectedTasks: () =>
+        state.objects
+          .filter((o) => o.type === "note" && selection.includes(o.id))
+          .flatMap((o) =>
+            (o.noteKind === "text" ? o.blocks.slice(0, 1) : o.blocks).map(
+              (b) => b.id,
+            ),
+          ),
       addNote,
       addImages,
       pasteText,
