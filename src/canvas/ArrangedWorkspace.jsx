@@ -90,6 +90,7 @@ import { parseClipboard } from "./paste.js";
 import { prepareImageFile } from "./image-import.js";
 import TaskCompletionMotion from "./TaskCompletionMotion.jsx";
 import { captureCompletionSource } from "./taskCompletionMotion.js";
+import { fadeSlide } from "../ui/fade-slide.js";
 import useArrangedClipboard from "./useArrangedClipboard.jsx";
 import useTaskDrag, { taskDragDistance } from "./useTaskDrag.js";
 import { useAssessment } from "../assessment/useAssessment.js";
@@ -353,6 +354,13 @@ function ChecklistPane({
     },
   });
   const { dragging, dropTarget } = drag;
+  const completing = dropTarget?.placement === "complete";
+  useLayoutEffect(() => {
+    if (!completing) return;
+    const hint = completedPanelRef.current?.querySelector(".todo-complete-drop-hint");
+    const motion = fadeSlide(hint, { offset: 4, duration: 0.15 });
+    return () => motion?.stop();
+  }, [completing, completedPanelRef]);
   const joinParent =
     dropTarget?.joinParent &&
     pending.find((t) => t.key === dropTarget.joinParent);
@@ -950,7 +958,7 @@ function ChecklistPane({
       className={`checklist-pane ${active ? "is-active" : ""}`}
       ref={root}
       data-pane={side}
-      data-completion-hover={dropTarget?.placement === "complete" || undefined}
+      data-completion-hover={completing || undefined}
       aria-label={`${label}清单${page ? `：${page.title}` : ""}`}
       onPointerDownCapture={() => onActivate(side)}
       onFocusCapture={() => onActivate(side)}
@@ -1288,6 +1296,19 @@ export default function ArrangedWorkspace({
     resolved.view === "list" &&
     !!resolved.page &&
     foldedPage === resolved.page.id;
+  const surface = JSON.stringify([resolved.page?.id, folded ? "folded" : resolved.view]);
+  const previousSurface = useRef(surface);
+  useLayoutEffect(() => {
+    if (previousSurface.current === surface) return;
+    previousSurface.current = surface;
+    const panel = main.current?.querySelector('[role="tabpanel"]:not([hidden])');
+    const motion = fadeSlide(panel, {
+      offset: folded ? 5 : 0,
+      duration: 0.16,
+      startOpacity: 0.55,
+    });
+    return () => motion?.stop();
+  }, [surface, folded]);
   const [projectMenu, setProjectMenu] = useState(null);
   const [dialog, setDialog] = useState(null),
     [title, setTitle] = useState(""),

@@ -39,6 +39,7 @@ import { blockText, createObject, makeBlock } from "../canvas/model.js";
 import AgentComingSoon from "./AgentComingSoon.jsx";
 import AgentNotebook from "./AgentNotebook.jsx";
 import AgentPanelFrame from "./AgentPanelFrame.jsx";
+import AssistantPresence from "./AssistantPresence.jsx";
 import { useWorkspaceDraft } from "./workspace-state.js";
 import { localDay, useArrangedCapture } from "./useArrangedCapture.js";
 import "./workspace-agent-dock.css";
@@ -450,6 +451,9 @@ export default function WorkspaceAgentDock({
           "--agent-anchor-x",
           rect.left + rect.width / 2 + "px",
         );
+      } else {
+        dock.style.removeProperty("--agent-anchor-top");
+        dock.style.removeProperty("--agent-anchor-x");
       }
     };
     fit();
@@ -464,10 +468,7 @@ export default function WorkspaceAgentDock({
       window.removeEventListener("resize", fit);
       viewport?.removeEventListener("resize", fit);
       viewport?.removeEventListener("scroll", fit);
-      dock.style.removeProperty("--agent-anchor-top");
-      dock.style.removeProperty("--agent-anchor-x");
-      dock.style.removeProperty("--dock-keyboard");
-      dock.style.removeProperty("--dock-height");
+      // The departing surface uses its last anchor until the exit finishes.
     };
   }, [open, blocked, anchor]);
   useEffect(() => {
@@ -651,8 +652,13 @@ export default function WorkspaceAgentDock({
   );
   return (
     <AssistantReviewContext.Provider value={inbox}>
-      <div className="workspace-agent-dock" ref={host} hidden={blocked}>
-        {anchor ? createPortal(entry, anchor) : entry}
+      <AssistantPresence
+        host={host}
+        hidden={blocked}
+        view={open}
+        enabled={enabled}
+        entry={anchor ? createPortal(entry, anchor) : entry}
+      >
         {(compact || reminders) && (
           <button
             type="button"
@@ -1070,7 +1076,7 @@ export default function WorkspaceAgentDock({
             </AgentPanelFrame>
           )
         )}
-      </div>
+      </AssistantPresence>
     </AssistantReviewContext.Provider>
   );
 }

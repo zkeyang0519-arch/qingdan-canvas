@@ -154,15 +154,6 @@
   .project-fold-chevron {
     transition: transform 0.18s;
   }
-  .project-island {
-    animation: project-gather 0.23s ease-out;
-  }
-  @keyframes project-gather {
-    from {
-      opacity: 0;
-      transform: translateY(9px) scale(0.96);
-    }
-  }
 }
 @media (max-width: 520px) {
   .project-island {

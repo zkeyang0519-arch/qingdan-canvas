@@ -93,6 +93,7 @@ export default function ReviewPanel({
         e.key === "Escape" &&
         !e.defaultPrevented &&
         !e.isComposing &&
+        !document.getElementById(panelId)?.closest("[inert]") &&
         view !== "today"
       ) {
         e.preventDefault();
@@ -101,7 +102,7 @@ export default function ReviewPanel({
     };
     document.addEventListener("keydown", escape, true);
     return () => document.removeEventListener("keydown", escape, true);
-  }, [view, focusTask]);
+  }, [view, focusTask, panelId]);
   const read = (n, value = true) => {
     if (!n.until && n.read !== value)
       void request("read", { id: n.id, read: value });

@@ -15,8 +15,14 @@
 .workspace-agent-dock[hidden] {
   display: none;
 }
-.workspace-agent-dock:not([hidden]):has(> .workspace-agent-panel) ~ .canvas {
+.workspace-agent-dock:not([hidden]):has(.workspace-agent-panel) ~ .canvas {
   isolation: isolate;
+}
+.assistant-surface {
+  display: contents;
+}
+.assistant-surface[inert] :is(.workspace-agent-panel, .capture-backdrop) {
+  pointer-events: none;
 }
 .workspace-agent-dock .capture-backdrop {
   display: none;
@@ -918,9 +924,6 @@
     width: 51px;
     box-shadow: 0 6px 22px #19352235;
   }
-  .workspace-agent-panel {
-    animation: dock-enter 0.21s cubic-bezier(0.2, 0.78, 0.2, 1);
-  }
   .capture-composer,
   .workspace-agent-actions button,
   .capture-send,
@@ -942,12 +945,6 @@
   }
   .capture-thinking i:nth-child(3) {
     animation-delay: 0.3s;
-  }
-  @keyframes dock-enter {
-    from {
-      opacity: 0;
-      translate: 0 -16px;
-    }
   }
   @keyframes capture-rotate {
     to {

@@ -1,3 +1,10 @@
+export const completionTiming = {
+  lifted: 90,
+  confirmed: 170,
+  arrived: 470,
+  duration: 560,
+};
+
 export function createCompletionMotion({
   eventId,
   fromRect,
@@ -19,13 +26,13 @@ export function createCompletionMotion({
     return null;
   let startsAt = 0;
   const stages = [
-    ["lift", 150],
-    ["confirm", 200],
-    ["travel", 400],
-    ["settle", 150],
-  ].map(([name, duration]) => {
-    const stage = { name, duration, startsAt };
-    startsAt += duration;
+    ["lift", completionTiming.lifted],
+    ["confirm", completionTiming.confirmed],
+    ["travel", completionTiming.arrived],
+    ["settle", completionTiming.duration],
+  ].map(([name, end]) => {
+    const stage = { name, duration: end - startsAt, startsAt };
+    startsAt = end;
     return stage;
   });
   return {
@@ -35,7 +42,7 @@ export function createCompletionMotion({
     text,
     stages,
     duration: startsAt,
-    lift: 10,
+    lift: 6,
   };
 }
 const clamp = (value) => Math.max(0, Math.min(1, value));
@@ -46,17 +53,23 @@ const ease = (value) => {
 };
 const mix = (a, b, t) => a + (b - a) * t;
 
+export function completionTravelAt(milliseconds) {
+  const { confirmed, arrived } = completionTiming;
+  return ease((milliseconds - confirmed) / (arrived - confirmed));
+}
+
 export function completionPoseAt(motion, milliseconds, target = motion.toRect) {
   const { fromRect: from, lift } = motion;
-  const raised = ease(milliseconds / 150),
-    travel = ease((milliseconds - 350) / 400);
-  const scale = 1 + 0.03 * raised;
+  const { lifted, arrived, duration } = completionTiming;
+  const raised = ease(milliseconds / lifted),
+    travel = completionTravelAt(milliseconds);
+  const scale = 1 + 0.018 * raised;
   const startX = (-(scale - 1) * from.width) / 2;
   const startY = -lift * raised - ((scale - 1) * from.height) / 2;
-  const landing = clamp((milliseconds - 750) / 150);
-  const arc = Math.min(24, from.width * 0.08) * 4 * travel * (1 - travel);
+  const landing = clamp((milliseconds - arrived) / (duration - arrived));
+  const arc = Math.min(16, from.width * 0.06) * 4 * travel * (1 - travel);
   const bounce =
-    8 *
+    4 *
     Math.sin(2 * Math.PI * landing) *
     Math.sin(Math.PI * landing) ** 2 *
     (1 - landing);
@@ -68,15 +81,12 @@ export function completionPoseAt(motion, milliseconds, target = motion.toRect) {
   };
 }
 
-export function completionFlightFrames(motion) {
+export function completionFlightTransforms(motion) {
   // Interpolate finely sampled poses on the compositor; JS only adjusts a moving destination.
   return Array.from({ length: motion.duration / 10 + 1 }, (_, index) => {
     const time = index * 10,
       pose = completionPoseAt(motion, time);
-    return {
-      offset: time / motion.duration,
-      transform: `translate3d(${pose.x}px,${pose.y}px,0) scale(${pose.scaleX},${pose.scaleY})`,
-    };
+    return `translate3d(${pose.x}px,${pose.y}px,0) scale(${pose.scaleX},${pose.scaleY})`;
   });
 }
 
@@ -186,6 +196,8 @@ export function captureCompletionSource(element) {
     width: "100%",
     height: "100%",
     margin: "0",
+    // Pointer capture still has the source row dimmed at the instant of release.
+    opacity: "1",
     transform: "none",
     background: "transparent",
     boxShadow: "none",

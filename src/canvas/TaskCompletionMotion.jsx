@@ -1,9 +1,11 @@
 import React, { useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import { animate as animateMini } from "motion/mini";
 import {
   completionDestination,
-  completionFlightFrames,
-  completionPoseAt,
+  completionFlightTransforms,
+  completionTiming,
+  completionTravelAt,
   createCompletionMotion,
   observeCompletionMotion,
   rectIsVisible,
@@ -76,14 +78,12 @@ export default function TaskCompletionMotion({
       duration: motion.duration,
       onFinished: () => callback.current(),
     });
-    const startTime = document.timeline?.currentTime;
     const animate = (node, frames) => {
       const animation = node.animate(frames, {
         duration: motion.duration,
         fill: "both",
         easing: "linear",
       });
-      if (startTime != null) animation.startTime = startTime;
       animations.push(animation);
       return animation;
     };
@@ -102,10 +102,14 @@ export default function TaskCompletionMotion({
       width: `${from.width}px`,
       height: `${from.height}px`,
     });
-    const lift = 150 / 900,
-      confirmed = 350 / 900,
-      arrived = 750 / 900;
-    const clock = animate(element, completionFlightFrames(motion));
+    const lift = completionTiming.lifted / motion.duration,
+      confirmed = completionTiming.confirmed / motion.duration,
+      arrived = completionTiming.arrived / motion.duration;
+    const flight = animateMini(
+      element,
+      { transform: completionFlightTransforms(motion) },
+      { duration: motion.duration / 1000, ease: "linear" },
+    );
     animate(element, [
       {
         offset: 0,
@@ -134,7 +138,7 @@ export default function TaskCompletionMotion({
         boxShadow: "0 0 0 #43563200",
       },
     ]);
-    clock.onfinish = observer.finish;
+    flight.finished.then(observer.finish);
     const slotFrames = (start, end) => [
       { offset: 0, height: `${start}px` },
       {
@@ -258,31 +262,37 @@ export default function TaskCompletionMotion({
       );
     }
     let frame,
+      correctionX = 0,
+      correctionY = 0,
       revealed = scrollDelta === 0;
     const paint = () => {
       // Another completed card may be opening a slot above this one.
-      const time = Number(clock.currentTime) || 0;
+      const time = flight.time * 1000;
       if (!revealed) {
-        const progress = Math.min(1, time / 350);
+        const progress = Math.min(1, time / completionTiming.confirmed);
         panel.scrollTop =
           initialScroll +
           scrollDelta * progress * progress * (3 - 2 * progress);
         revealed = progress === 1;
       }
-      const basePose = completionPoseAt(motion, time);
-      const pose = completionPoseAt(
-        motion,
-        time,
-        target.getBoundingClientRect(),
-      );
-      element.style.left = `${from.x + pose.x - basePose.x}px`;
-      element.style.top = `${from.y + pose.y - basePose.y}px`;
+      const travel = completionTravelAt(time);
+      if (travel) {
+        const current = target.getBoundingClientRect();
+        const dx = (current.x - toRect.x) * travel;
+        const dy = (current.y - toRect.y) * travel;
+        if (dx !== correctionX || dy !== correctionY) {
+          element.style.translate = `${dx}px ${dy}px`;
+          correctionX = dx;
+          correctionY = dy;
+        }
+      }
       frame = window.requestAnimationFrame(paint);
     };
     paint();
     return () => {
       observer.dispose();
       window.cancelAnimationFrame(frame);
+      flight.cancel();
       animations.forEach((animation) => {
         animation.onfinish = null;
         animation.cancel();

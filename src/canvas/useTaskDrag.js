@@ -18,6 +18,23 @@ export default function useTaskDrag({
   const [dropTarget, setDropTarget] = useState(null);
   const byId = useMemo(() => new Map(tasks?.map((t) => [t.key, t])), [tasks]);
 
+  function showTarget(next) {
+    setDropTarget((current) => {
+      if (!current || !next) return next;
+      // Pointer moves inside one drop zone shouldn't re-render its task list.
+      if (
+        current.key === next.key &&
+        current.orderKey === next.orderKey &&
+        current.placement === next.placement &&
+        current.joinParent === next.joinParent &&
+        current.canNest === next.canNest &&
+        current.transfer === next.transfer
+      )
+        return current;
+      return next;
+    });
+  }
+
   function finish() {
     const drag = gesture.current;
     if (!drag) return;
@@ -238,10 +255,10 @@ export default function useTaskDrag({
           return;
         }
         candidate.armed = true;
-        setDropTarget({ key: current.key, placement: "inside" });
+        showTarget({ key: current.key, placement: "inside" });
       }, dwellMs);
     }
-    setDropTarget(
+    showTarget(
       drag.hover?.armed ? { key: target.key, placement: "inside" } : target,
     );
   }
