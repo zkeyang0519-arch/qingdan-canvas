@@ -319,7 +319,7 @@
   :is(
     .capture-send:not(:disabled),
     .ar-window .ar-primary,
-    .ar-chat span,
+    .ar-chat .capture-send,
     .ar-option input:checked,
     .author-avatar-toggle[aria-checked="true"] .author-avatar-track,
     .deadline-calendar .ddl-date-button.is-today

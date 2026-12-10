@@ -1,7 +1,6 @@
 import React, { useContext, useEffect, useMemo, useState } from "react";
 import {
   AlarmClockPlus,
-  ArrowUp,
   ArrowUpRight,
   Bell,
   Check,
@@ -13,6 +12,7 @@ import {
   Mail,
   MailOpen,
   MessageCircleQuestion,
+  NotebookPen,
   PenLine,
   RefreshCw,
   SlidersHorizontal,
@@ -51,7 +51,11 @@ export default function ReviewPanel({
   focusTask,
   onClose,
   onLocate,
-  onChat,
+  onOpenJournal,
+  fullConversation,
+  conversation,
+  composer,
+  scrollRef,
   onTodosAdded,
   onComplete,
   onToast,
@@ -375,7 +379,7 @@ export default function ReviewPanel({
     <AgentPanelFrame
       id={panelId}
       compact
-      label="轻单助手提醒"
+      label="轻单助手"
       className="ar-window"
       onClose={() => onClose(true)}
       heading={
@@ -423,6 +427,14 @@ export default function ReviewPanel({
             >
               <SlidersHorizontal />
             </ReviewIcon>
+          )}
+          {listing && (
+            <div className="ar-workspace-tools" data-home={fresh || undefined}>
+              <ReviewIcon label="查看随记" onClick={onOpenJournal}>
+                <NotebookPen />
+              </ReviewIcon>
+              {fullConversation}
+            </div>
           )}
         </>
       }
@@ -488,7 +500,11 @@ export default function ReviewPanel({
           )}
         </div>
       )}
-      <div className="ar-scroll" key={view}>
+      <div
+        className="ar-scroll"
+        key={view}
+        ref={listing ? scrollRef : undefined}
+      >
         {view !== "settings" && error && (
           <div className="ar-problem" role="alert">
             {error}
@@ -502,39 +518,40 @@ export default function ReviewPanel({
             {notice}
           </div>
         )}
-        {listing &&
-          (list.length ? (
-            list.map(renderItem)
-          ) : (
-            <div className="ar-empty">
-              <Bell />
-              <strong>
-                {!data
-                  ? "正在同步提醒…"
-                  : filter === "later" && !fresh
-                    ? "还没有约好的跟进"
-                    : "暂时没有新提醒"}
-              </strong>
-              {later.length > 0 && fresh ? (
-                <button
-                  className="ar-text"
-                  type="button"
-                  onClick={() => {
-                    setView("history");
-                    setFilter("later");
-                  }}
-                >
-                  查看 {later.length} 条稍后跟进
-                </button>
-              ) : (
-                <p className="ar-hint">
-                  {data?.next
-                    ? "下次检查或跟进 " + clockLabel(data.next, data.zone)
-                    : "有新的进展需要关注时，会在这里提醒你。"}
-                </p>
-              )}
-            </div>
-          ))}
+        {listing && list.length > 0 && (
+          <section aria-label="待办提醒列表">{list.map(renderItem)}</section>
+        )}
+        {listing && list.length === 0 && (!fresh || !conversation) && (
+          <div className="ar-empty">
+            <Bell />
+            <strong>
+              {!data
+                ? "正在同步提醒…"
+                : filter === "later" && !fresh
+                  ? "还没有约好的跟进"
+                  : "暂时没有新提醒"}
+            </strong>
+            {later.length > 0 && fresh ? (
+              <button
+                className="ar-text"
+                type="button"
+                onClick={() => {
+                  setView("history");
+                  setFilter("later");
+                }}
+              >
+                查看 {later.length} 条稍后跟进
+              </button>
+            ) : (
+              <p className="ar-hint">
+                {data?.next
+                  ? "下次检查或跟进 " + clockLabel(data.next, data.zone)
+                  : "有新的进展需要关注时，会在这里提醒你。"}
+              </p>
+            )}
+          </div>
+        )}
+        {listing && conversation}
         {view === "settings" && <ReviewSettings compact onDone={home} />}
         {view === "follow" && focusTask && (
           <div className="ar-detail">
@@ -668,14 +685,7 @@ export default function ReviewPanel({
           </div>
         )}
       </div>
-      {listing && (
-        <button className="ar-chat" type="button" onClick={onChat}>
-          补充进度，或让助手帮你处理…
-          <span>
-            <ArrowUp />
-          </span>
-        </button>
-      )}
+      {listing && composer}
     </AgentPanelFrame>
   );
 }

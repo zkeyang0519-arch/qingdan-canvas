@@ -11,6 +11,7 @@ import {
   createInspirationBoard,
   makeBlock,
 } from "../src/canvas/model.js";
+import { newReview } from "../shared/agent/review.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   url: "http://localhost/",
@@ -594,6 +595,7 @@ test("排列助手关闭后可继续引导，过时回复不会写入，标题�
   assert.equal(host.querySelector(".workspace-agent-panel"), null);
   assert.ok(host.querySelector(".pending-panel .todo-row.located"));
   await click(handle);
+  await click(button(host, "查看随记"));
   await click(host.querySelector(".capture-day"));
   assert.ok(host.querySelector(".capture-calendar .rdp-month_grid"));
   await click(button(host, "回到今天"));
@@ -1108,6 +1110,118 @@ test("同账号重新校验后停用 Agent 会立即卸载操作区", async (t) 
   assert.match(host.textContent, /Agent 正在开发中/);
 });
 
+test("首次打开有提醒的助手后，输入、发送、确认和再次打开都留在同一个首页", async (t) => {
+  localStorage.clear();
+  sessionStorage.clear();
+  // Keep the real presence lifecycle active under JSDOM, including the
+  // render between closing the dock and removing its reminder cards.
+  window.Element.prototype.animate = () =>
+    assert.fail("减少动态效果时不应播放动画");
+  window.matchMedia = (query) => ({
+    matches: query === "(prefers-reduced-motion: reduce)",
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  t.after(() => {
+    delete window.Element.prototype.animate;
+    delete window.matchMedia;
+  });
+  const note = {
+    ...createObject(original.id, "note"),
+    noteKind: "checklist",
+    blocks: [makeBlock("检查样片")],
+  };
+  const state = newReview("Asia/Shanghai");
+  state.items.push({
+    id: "follow-up",
+    noteId: note.id,
+    taskId: note.blocks[0].id,
+    reason: "follow",
+    at: Date.now(),
+    until: null,
+    due: null,
+    read: false,
+  });
+  const greeting = "你好！有什么需要我记录的，都可以直接说。";
+  const requests = apiFixture(t, undefined, (url, options) => {
+    if (url.endsWith("/assistant-review")) return response(state);
+    if (url.endsWith("/arranged-capture")) {
+      assert.equal(JSON.parse(options.body).entries.at(-1).text, "你好");
+      return response({ text: greeting, tasks: [], commands: [] });
+    }
+  });
+  const { host } = await mount(t);
+  await click(host.querySelector(".room-card"));
+  await click(button(host, "排列"));
+  await act(async () =>
+    sockets.at(-1).onmessage({
+      data: JSON.stringify({
+        type: "snapshot",
+        rows: [{ id: note.id, data: note, revision: 1, deleted: false }],
+      }),
+    }),
+  );
+  const handle = host.querySelector(".workspace-agent-handle");
+  await click(handle);
+  const frame = host.querySelector(".ar-window");
+  const field = frame.querySelector(".ar-chat textarea");
+  const card = frame.querySelector(".ar-item");
+  const heading = frame.querySelector(".capture-identity").textContent;
+  assert.match(card.textContent, /检查样片/);
+  assert.ok(field && !field.disabled);
+  await act(async () => {
+    field.click();
+    field.focus();
+  });
+  assert.equal(document.activeElement, field);
+  assert.equal(host.querySelector(".workspace-agent-panel"), frame);
+  assert.equal(frame.querySelector(".ar-item"), card);
+  assert.equal(frame.querySelector(".capture-identity").textContent, heading);
+  await sendCapture(host, "你好");
+  const reminders = frame.querySelector('[aria-label="待办提醒列表"]');
+  const conversation = frame.querySelector(
+    '[role="log"][aria-label="与轻单助手的对话"]',
+  );
+  assert.equal(reminders.querySelector(".ar-item"), card);
+  assert.ok(
+    reminders.compareDocumentPosition(conversation) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  assert.equal(
+    conversation.querySelector(".capture-user-message").textContent,
+    "你好",
+  );
+  assert.equal(
+    conversation.querySelector(".capture-answer > p").textContent,
+    greeting,
+  );
+  assert.ok(conversation.querySelector(".capture-answer > .capture-mark"));
+  assert.equal(conversation.querySelector(".ar-item"), null);
+  assert.equal(frame.querySelector(".capture-review, .capture-error"), null);
+  await sendCapture(host, "新增待办：寄样片");
+  assert.match(frame.querySelector(".capture-log").textContent, /寄样片/);
+  await sendCapture(host, "删除「寄样片」");
+  assert.match(frame.querySelector(".capture-review").textContent, /寄样片/);
+  await click(button(frame, "确认执行"));
+  assert.equal(frame.querySelector(".ar-chat textarea"), field);
+  assert.equal(frame.querySelector(".ar-item"), card);
+  assert.doesNotMatch(
+    host.querySelector(".pending-panel").textContent,
+    /寄样片/,
+  );
+  await click(button(frame, "收起助手"));
+  await click(handle);
+  assert.ok(host.querySelector(".ar-window .ar-chat textarea"));
+  assert.equal(
+    host.querySelector(".ar-window .capture-answer > p").textContent,
+    greeting,
+  );
+  assert.equal(
+    requests.filter((r) => r.url.endsWith("/arranged-capture")).length,
+    1,
+  );
+});
+
 test("默认助手切换操作示例、日历和提醒时保持同一尺寸", async (t) => {
   localStorage.clear();
   apiFixture(t);
@@ -1137,6 +1251,7 @@ test("默认助手切换操作示例、日历和提醒时保持同一尺寸", as
     ).getPropertyValue("--panel-width"),
     /\b520px\b/,
   );
+  await click(button(host, "查看随记"));
   await click(button(host, "操作示例"));
   assert.ok(host.querySelector(".capture-examples"));
   assert.deepEqual(size(), expected);
@@ -1213,9 +1328,11 @@ test("旧的助手布局和拖动、双击、方向键都不能改变固定窗�
   }
   await click(button(host, "Agent"));
   await checkFixed();
-  await click(button(host, "待办提醒"));
+  await click(button(host, "全部提醒"));
   await checkFixed();
-  await click(frame().querySelector(".ar-chat"));
+  const inbox = frame();
+  await click(inbox.querySelector(".ar-chat textarea"));
+  assert.equal(frame(), inbox);
   await click(button(host, "完整对话"));
   await checkFixed();
   await click(button(host, "写待办"));
@@ -1231,7 +1348,7 @@ test("画布与排列默认打开同一个轻单助手，完整对话可单独�
   await click(host.querySelector(".room-card"));
   assert.ok(host.querySelector(".topbar .workspace-agent-handle"));
   await click(button(host, "Agent"));
-  assert.ok(host.querySelector(".workspace-agent-panel[data-capture]"));
+  assert.ok(host.querySelector(".workspace-agent-panel.ar-window[data-capture] .ar-chat textarea"));
   assert.equal(host.querySelector(".agent-workspace"), null);
   assert.equal(button(host, "画布").getAttribute("aria-pressed"), "true");
   const input=host.querySelector(".capture-composer textarea");

@@ -190,8 +190,7 @@
 .ar-window h3 {
   flex: 1;
 }
-.ar-sun,
-.ar-chat span {
+.ar-sun {
   width: 30px;
   height: 30px;
   display: grid;
@@ -203,7 +202,16 @@
 .ar-sun svg {
   width: 18px;
 }
-.ar-window button,
+.ar-workspace-tools {
+  display: contents;
+}
+@container capture (max-width: 440px) {
+  /* The inbox keeps these actions available when the greeting needs room. */
+  .ar-workspace-tools[data-home] {
+    display: none;
+  }
+}
+.ar-window button:where(:not(.capture-log *, .ar-chat *)),
 .ar-settings button {
   font-family: inherit;
   display: inline-flex;
@@ -218,12 +226,12 @@
   cursor: pointer;
   line-height: 1.5;
 }
-.ar-window button:disabled,
+.ar-window button:where(:not(.capture-log *, .ar-chat *)):disabled,
 .ar-settings button:disabled {
   opacity: 0.45;
   cursor: default;
 }
-.ar-window button svg,
+.ar-window button:where(:not(.capture-log *, .ar-chat *)) svg,
 .ar-settings button svg {
   width: 15px;
   height: 15px;
@@ -348,22 +356,66 @@
 .ar-window .ar-chat {
   flex: none;
   margin: 3px 16px 16px;
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  border: 0;
   border-radius: 14px;
   color: #647067;
   background: #f4f6f3;
   box-shadow: inset 0 0 0 1px #e2e8e1;
-  padding: 8px 9px 8px 14px;
+  padding: 0 9px 0 0;
   min-height: 46px;
 }
-.ar-chat span {
+.ar-chat textarea {
+  min-height: 46px;
+  padding: 13px 0 13px 14px;
+  font-size: 13px;
+  line-height: 20px;
+}
+.ar-chat textarea::placeholder {
+  color: #647067;
+  opacity: 1;
+}
+.ar-chat .capture-focus {
+  grid-column: 1 / -1;
+  margin: 8px 0 0 14px;
+}
+.ar-chat .capture-compose-actions {
+  margin: 0;
+}
+.ar-chat .capture-send {
+  position: relative;
+  min-width: 30px;
+  min-height: 30px;
   background: #214934;
   color: white;
   border-radius: 10px;
+  box-shadow: none;
 }
-.ar-window .ar-chat:hover {
-  background: #edf5ed;
+.ar-chat .capture-send::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
+}
+.ar-chat .capture-send svg {
+  width: 15px;
+  height: 15px;
+}
+.ar-window .ar-chat:focus-within {
+  box-shadow: inset 0 0 0 1px var(--dock-green);
+}
+.ar-scroll > .capture-log {
+  padding: 12px 0;
+  overflow: visible;
+}
+@media (max-width: 640px) {
+  .ar-chat textarea {
+    font-size: 16px;
+    line-height: 22px;
+    padding-block: 12px;
+  }
 }
 .ar-empty {
   display: grid;
