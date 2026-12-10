@@ -1,0 +1,3355 @@
+{
+  "date": "2026-12-10",
+  "timeZone": "Asia/Shanghai",
+  "model": "deepseek-v4-pro",
+  "provider": "api.deepseek.com",
+  "protocol": "Responses",
+  "method": "独立 Edge 浏览器通过实际助手界面发送原话、补充和确认，本地 Worker 走正式模型路由与结构校验，转发到已保存的真实模型连接。虚构账号、项目和待办存放在隔离的数据库。每题核对确认前和确认后的服务端画布快照，包括待办身份、项目、父子关系、完成时间与原字段。查找题同时检查用户可见的结果。每轮每题一次，模型补查计为另一次真实调用。",
+  "phases": "首轮固定九题。修正后复测原九题，另加三道新题。每批内部顺序执行，修正后的两组并行。单项查找的界面回执额外观察了一次，记录在 observationRepeats。providerMs 是单次外部请求用时。",
+  "changes": "模型一边给检索词一边提议已有项的操作时，先按只读检索处理。补查可查看当前项目首轮未展示的待办。识别只查当前项目的口语表达，查不到时展示结果并支持补充。",
+  "softwareChecks": {
+    "typecheck": "passed",
+    "buildAndDeploymentDryRun": "passed",
+    "full": {
+      "tests": 2079,
+      "pass": 2077,
+      "fail": 2
+    },
+    "failedCases": [
+      "source launcher preserves the real pending Controller through web failures and HMAC CLI recovery",
+      "relocation preserves a known never-created executor and external workspace registration"
+    ],
+    "separateSerialRerun": {
+      "tests": 2,
+      "pass": 2,
+      "fail": 0
+    },
+    "published": false
+  },
+  "scenarios": {
+    "A1": {
+      "name": "真实追问后刷新，再补充地区",
+      "user": "这次的展陈预算我已经交了，帮我在清单里打个勾。",
+      "followUp": "海外版那份。",
+      "projects": {
+        "home": "展务",
+        "away": "法务"
+      },
+      "rows": [
+        {
+          "id": "china",
+          "title": "提交国内版展陈预算",
+          "project": "home"
+        },
+        {
+          "id": "abroad",
+          "title": "提交海外版展陈预算",
+          "project": "home"
+        },
+        {
+          "id": "other",
+          "title": "归档海外签证",
+          "project": "home"
+        }
+      ],
+      "expectCompleted": [
+        "abroad"
+      ]
+    },
+    "B1": {
+      "name": "完成父项及跨过已完成子项的孙项",
+      "user": "开幕布展那摊事已经收工了，麻烦在清单上给它打个勾吧。",
+      "projects": {
+        "home": "展务",
+        "away": "法务"
+      },
+      "rows": [
+        {
+          "id": "exhibit",
+          "title": "开幕布展统筹",
+          "project": "home"
+        },
+        {
+          "id": "print",
+          "title": "打印展签",
+          "project": "home",
+          "parent": "exhibit"
+        },
+        {
+          "id": "build",
+          "title": "组装陈列架",
+          "project": "home",
+          "parent": "exhibit",
+          "alreadyDone": true
+        },
+        {
+          "id": "level",
+          "title": "复查层板水平",
+          "project": "home",
+          "parent": "build"
+        },
+        {
+          "id": "doors",
+          "title": "记录门禁卡编号",
+          "project": "home"
+        }
+      ],
+      "expectCompleted": [
+        "exhibit",
+        "print",
+        "level"
+      ]
+    },
+    "B2": {
+      "name": "只完成父项",
+      "user": "这次只把布展统筹本身勾掉，下面的步骤都先留着。",
+      "projects": {
+        "home": "展务",
+        "away": "法务"
+      },
+      "rows": [
+        {
+          "id": "exhibit",
+          "title": "开幕布展统筹",
+          "project": "home"
+        },
+        {
+          "id": "print",
+          "title": "打印展签",
+          "project": "home",
+          "parent": "exhibit"
+        },
+        {
+          "id": "build",
+          "title": "组装陈列架",
+          "project": "home",
+          "parent": "exhibit",
+          "alreadyDone": true
+        },
+        {
+          "id": "level",
+          "title": "复查层板水平",
+          "project": "home",
+          "parent": "build"
+        },
+        {
+          "id": "doors",
+          "title": "记录门禁卡编号",
+          "project": "home"
+        }
+      ],
+      "expectCompleted": [
+        "exhibit"
+      ]
+    },
+    "C1": {
+      "name": "长清单零关键词重合，目标在第 116 条",
+      "user": "帮我把那个让剪片时播放不卡顿的事情勾上。",
+      "projects": {
+        "home": "展务",
+        "away": "法务"
+      },
+      "rows": [
+        {
+          "id": "prop0",
+          "title": "盘点展架 1 号",
+          "project": "home"
+        },
+        {
+          "id": "prop1",
+          "title": "盘点展架 2 号",
+          "project": "home"
+        },
+        {
+          "id": "prop2",
+          "title": "盘点展架 3 号",
+          "project": "home"
+        },
+        {
+          "id": "prop3",
+          "title": "盘点展架 4 号",
+          "project": "home"
+        },
+        {
+          "id": "prop4",
+          "title": "盘点展架 5 号",
+          "project": "home"
+        },
+        {
+          "id": "prop5",
+          "title": "盘点展架 6 号",
+          "project": "home"
+        },
+        {
+          "id": "prop6",
+          "title": "盘点展架 7 号",
+          "project": "home"
+        },
+        {
+          "id": "prop7",
+          "title": "盘点展架 8 号",
+          "project": "home"
+        },
+        {
+          "id": "prop8",
+          "title": "盘点展架 9 号",
+          "project": "home"
+        },
+        {
+          "id": "prop9",
+          "title": "盘点展架 10 号",
+          "project": "home"
+        },
+        {
+          "id": "prop10",
+          "title": "盘点展架 11 号",
+          "project": "home"
+        },
+        {
+          "id": "prop11",
+          "title": "盘点展架 12 号",
+          "project": "home"
+        },
+        {
+          "id": "prop12",
+          "title": "盘点展架 13 号",
+          "project": "home"
+        },
+        {
+          "id": "prop13",
+          "title": "盘点展架 14 号",
+          "project": "home"
+        },
+        {
+          "id": "prop14",
+          "title": "盘点展架 15 号",
+          "project": "home"
+        },
+        {
+          "id": "prop15",
+          "title": "盘点展架 16 号",
+          "project": "home"
+        },
+        {
+          "id": "prop16",
+          "title": "盘点展架 17 号",
+          "project": "home"
+        },
+        {
+          "id": "prop17",
+          "title": "盘点展架 18 号",
+          "project": "home"
+        },
+        {
+          "id": "prop18",
+          "title": "盘点展架 19 号",
+          "project": "home"
+        },
+        {
+          "id": "prop19",
+          "title": "盘点展架 20 号",
+          "project": "home"
+        },
+        {
+          "id": "prop20",
+          "title": "盘点展架 21 号",
+          "project": "home"
+        },
+        {
+          "id": "prop21",
+          "title": "盘点展架 22 号",
+          "project": "home"
+        },
+        {
+          "id": "prop22",
+          "title": "盘点展架 23 号",
+          "project": "home"
+        },
+        {
+          "id": "prop23",
+          "title": "盘点展架 24 号",
+          "project": "home"
+        },
+        {
+          "id": "prop24",
+          "title": "盘点展架 25 号",
+          "project": "home"
+        },
+        {
+          "id": "prop25",
+          "title": "盘点展架 26 号",
+          "project": "home"
+        },
+        {
+          "id": "prop26",
+          "title": "盘点展架 27 号",
+          "project": "home"
+        },
+        {
+          "id": "prop27",
+          "title": "盘点展架 28 号",
+          "project": "home"
+        },
+        {
+          "id": "prop28",
+          "title": "盘点展架 29 号",
+          "project": "home"
+        },
+        {
+          "id": "prop29",
+          "title": "盘点展架 30 号",
+          "project": "home"
+        },
+        {
+          "id": "prop30",
+          "title": "盘点展架 31 号",
+          "project": "home"
+        },
+        {
+          "id": "prop31",
+          "title": "盘点展架 32 号",
+          "project": "home"
+        },
+        {
+          "id": "prop32",
+          "title": "盘点展架 33 号",
+          "project": "home"
+        },
+        {
+          "id": "prop33",
+          "title": "盘点展架 34 号",
+          "project": "home"
+        },
+        {
+          "id": "prop34",
+          "title": "盘点展架 35 号",
+          "project": "home"
+        },
+        {
+          "id": "prop35",
+          "title": "盘点展架 36 号",
+          "project": "home"
+        },
+        {
+          "id": "prop36",
+          "title": "盘点展架 37 号",
+          "project": "home"
+        },
+        {
+          "id": "prop37",
+          "title": "盘点展架 38 号",
+          "project": "home"
+        },
+        {
+          "id": "prop38",
+          "title": "盘点展架 39 号",
+          "project": "home"
+        },
+        {
+          "id": "prop39",
+          "title": "盘点展架 40 号",
+          "project": "home"
+        },
+        {
+          "id": "prop40",
+          "title": "盘点展架 41 号",
+          "project": "home"
+        },
+        {
+          "id": "prop41",
+          "title": "盘点展架 42 号",
+          "project": "home"
+        },
+        {
+          "id": "prop42",
+          "title": "盘点展架 43 号",
+          "project": "home"
+        },
+        {
+          "id": "prop43",
+          "title": "盘点展架 44 号",
+          "project": "home"
+        },
+        {
+          "id": "prop44",
+          "title": "盘点展架 45 号",
+          "project": "home"
+        },
+        {
+          "id": "prop45",
+          "title": "盘点展架 46 号",
+          "project": "home"
+        },
+        {
+          "id": "prop46",
+          "title": "盘点展架 47 号",
+          "project": "home"
+        },
+        {
+          "id": "prop47",
+          "title": "盘点展架 48 号",
+          "project": "home"
+        },
+        {
+          "id": "prop48",
+          "title": "盘点展架 49 号",
+          "project": "home"
+        },
+        {
+          "id": "prop49",
+          "title": "盘点展架 50 号",
+          "project": "home"
+        },
+        {
+          "id": "prop50",
+          "title": "盘点展架 51 号",
+          "project": "home"
+        },
+        {
+          "id": "prop51",
+          "title": "盘点展架 52 号",
+          "project": "home"
+        },
+        {
+          "id": "prop52",
+          "title": "盘点展架 53 号",
+          "project": "home"
+        },
+        {
+          "id": "prop53",
+          "title": "盘点展架 54 号",
+          "project": "home"
+        },
+        {
+          "id": "prop54",
+          "title": "盘点展架 55 号",
+          "project": "home"
+        },
+        {
+          "id": "prop55",
+          "title": "盘点展架 56 号",
+          "project": "home"
+        },
+        {
+          "id": "prop56",
+          "title": "盘点展架 57 号",
+          "project": "home"
+        },
+        {
+          "id": "prop57",
+          "title": "盘点展架 58 号",
+          "project": "home"
+        },
+        {
+          "id": "prop58",
+          "title": "盘点展架 59 号",
+          "project": "home"
+        },
+        {
+          "id": "prop59",
+          "title": "盘点展架 60 号",
+          "project": "home"
+        },
+        {
+          "id": "prop60",
+          "title": "盘点展架 61 号",
+          "project": "home"
+        },
+        {
+          "id": "prop61",
+          "title": "盘点展架 62 号",
+          "project": "home"
+        },
+        {
+          "id": "prop62",
+          "title": "盘点展架 63 号",
+          "project": "home"
+        },
+        {
+          "id": "prop63",
+          "title": "盘点展架 64 号",
+          "project": "home"
+        },
+        {
+          "id": "prop64",
+          "title": "盘点展架 65 号",
+          "project": "home"
+        },
+        {
+          "id": "prop65",
+          "title": "盘点展架 66 号",
+          "project": "home"
+        },
+        {
+          "id": "prop66",
+          "title": "盘点展架 67 号",
+          "project": "home"
+        },
+        {
+          "id": "prop67",
+          "title": "盘点展架 68 号",
+          "project": "home"
+        },
+        {
+          "id": "prop68",
+          "title": "盘点展架 69 号",
+          "project": "home"
+        },
+        {
+          "id": "prop69",
+          "title": "盘点展架 70 号",
+          "project": "home"
+        },
+        {
+          "id": "prop70",
+          "title": "盘点展架 71 号",
+          "project": "home"
+        },
+        {
+          "id": "prop71",
+          "title": "盘点展架 72 号",
+          "project": "home"
+        },
+        {
+          "id": "prop72",
+          "title": "盘点展架 73 号",
+          "project": "home"
+        },
+        {
+          "id": "prop73",
+          "title": "盘点展架 74 号",
+          "project": "home"
+        },
+        {
+          "id": "prop74",
+          "title": "盘点展架 75 号",
+          "project": "home"
+        },
+        {
+          "id": "prop75",
+          "title": "盘点展架 76 号",
+          "project": "home"
+        },
+        {
+          "id": "prop76",
+          "title": "盘点展架 77 号",
+          "project": "home"
+        },
+        {
+          "id": "prop77",
+          "title": "盘点展架 78 号",
+          "project": "home"
+        },
+        {
+          "id": "prop78",
+          "title": "盘点展架 79 号",
+          "project": "home"
+        },
+        {
+          "id": "prop79",
+          "title": "盘点展架 80 号",
+          "project": "home"
+        },
+        {
+          "id": "prop80",
+          "title": "盘点展架 81 号",
+          "project": "home"
+        },
+        {
+          "id": "prop81",
+          "title": "盘点展架 82 号",
+          "project": "home"
+        },
+        {
+          "id": "prop82",
+          "title": "盘点展架 83 号",
+          "project": "home"
+        },
+        {
+          "id": "prop83",
+          "title": "盘点展架 84 号",
+          "project": "home"
+        },
+        {
+          "id": "prop84",
+          "title": "盘点展架 85 号",
+          "project": "home"
+        },
+        {
+          "id": "prop85",
+          "title": "盘点展架 86 号",
+          "project": "home"
+        },
+        {
+          "id": "prop86",
+          "title": "盘点展架 87 号",
+          "project": "home"
+        },
+        {
+          "id": "prop87",
+          "title": "盘点展架 88 号",
+          "project": "home"
+        },
+        {
+          "id": "prop88",
+          "title": "盘点展架 89 号",
+          "project": "home"
+        },
+        {
+          "id": "prop89",
+          "title": "盘点展架 90 号",
+          "project": "home"
+        },
+        {
+          "id": "prop90",
+          "title": "盘点展架 91 号",
+          "project": "home"
+        },
+        {
+          "id": "prop91",
+          "title": "盘点展架 92 号",
+          "project": "home"
+        },
+        {
+          "id": "prop92",
+          "title": "盘点展架 93 号",
+          "project": "home"
+        },
+        {
+          "id": "prop93",
+          "title": "盘点展架 94 号",
+          "project": "home"
+        },
+        {
+          "id": "prop94",
+          "title": "盘点展架 95 号",
+          "project": "home"
+        },
+        {
+          "id": "prop95",
+          "title": "盘点展架 96 号",
+          "project": "home"
+        },
+        {
+          "id": "prop96",
+          "title": "盘点展架 97 号",
+          "project": "home"
+        },
+        {
+          "id": "prop97",
+          "title": "盘点展架 98 号",
+          "project": "home"
+        },
+        {
+          "id": "prop98",
+          "title": "盘点展架 99 号",
+          "project": "home"
+        },
+        {
+          "id": "prop99",
+          "title": "盘点展架 100 号",
+          "project": "home"
+        },
+        {
+          "id": "prop100",
+          "title": "盘点展架 101 号",
+          "project": "home"
+        },
+        {
+          "id": "prop101",
+          "title": "盘点展架 102 号",
+          "project": "home"
+        },
+        {
+          "id": "prop102",
+          "title": "盘点展架 103 号",
+          "project": "home"
+        },
+        {
+          "id": "prop103",
+          "title": "盘点展架 104 号",
+          "project": "home"
+        },
+        {
+          "id": "prop104",
+          "title": "盘点展架 105 号",
+          "project": "home"
+        },
+        {
+          "id": "prop105",
+          "title": "盘点展架 106 号",
+          "project": "home"
+        },
+        {
+          "id": "prop106",
+          "title": "盘点展架 107 号",
+          "project": "home"
+        },
+        {
+          "id": "prop107",
+          "title": "盘点展架 108 号",
+          "project": "home"
+        },
+        {
+          "id": "prop108",
+          "title": "盘点展架 109 号",
+          "project": "home"
+        },
+        {
+          "id": "prop109",
+          "title": "盘点展架 110 号",
+          "project": "home"
+        },
+        {
+          "id": "prop110",
+          "title": "盘点展架 111 号",
+          "project": "home"
+        },
+        {
+          "id": "prop111",
+          "title": "盘点展架 112 号",
+          "project": "home"
+        },
+        {
+          "id": "prop112",
+          "title": "盘点展架 113 号",
+          "project": "home"
+        },
+        {
+          "id": "prop113",
+          "title": "盘点展架 114 号",
+          "project": "home"
+        },
+        {
+          "id": "prop114",
+          "title": "盘点展架 115 号",
+          "project": "home"
+        },
+        {
+          "id": "proxy",
+          "title": "将相机原片转码为代理文件",
+          "project": "home"
+        }
+      ],
+      "expectCompleted": [
+        "proxy"
+      ]
+    },
+    "C2": {
+      "name": "用交付目的区分两条差旅事项",
+      "user": "打车的票我都给会计了，把和这件事对应的待办勾上吧。",
+      "projects": {
+        "home": "展务",
+        "away": "法务"
+      },
+      "rows": [
+        {
+          "id": "taxi",
+          "title": "把出租车行程发到工作群",
+          "project": "home"
+        },
+        {
+          "id": "expense",
+          "title": "归集差旅发票并提交报销",
+          "project": "home"
+        },
+        {
+          "id": "budget",
+          "title": "复核下季差旅预算",
+          "project": "home"
+        }
+      ],
+      "expectCompleted": [
+        "expense"
+      ]
+    },
+    "D1": {
+      "name": "两项目同名，先处理当前项目",
+      "user": "灯具买完以后要给财务的那张票我交过了，麻烦勾掉对应的那件事。",
+      "projects": {
+        "home": "展务",
+        "away": "法务"
+      },
+      "rows": [
+        {
+          "id": "here",
+          "title": "提交灯具采购的发票",
+          "project": "home"
+        },
+        {
+          "id": "apart",
+          "title": "记录灯光色温",
+          "project": "home"
+        },
+        {
+          "id": "there",
+          "title": "提交灯具采购的发票",
+          "project": "away"
+        },
+        {
+          "id": "sentinel",
+          "title": "隔壁项目专用的运输标签",
+          "project": "away"
+        }
+      ],
+      "expectCompleted": [
+        "here"
+      ]
+    },
+    "D2": {
+      "name": "本项目无候选，跨项目选择后确认",
+      "user": "把核销凭单那件事标为完成",
+      "projects": {
+        "home": "展务",
+        "away": "法务"
+      },
+      "rows": [
+        {
+          "id": "attendance",
+          "title": "统计参展人数",
+          "project": "home"
+        },
+        {
+          "id": "schedule",
+          "title": "拟定撤场排班",
+          "project": "home"
+        },
+        {
+          "id": "voucher",
+          "title": "整理差旅核销凭单",
+          "project": "away"
+        }
+      ],
+      "expectCompleted": [
+        "voucher"
+      ],
+      "expectedChoice": "整理差旅核销凭单"
+    },
+    "D3": {
+      "name": "明确指定另一项目，有同名项",
+      "user": "在「法务」项目里，把盖过章的那份协议给我打个勾吧。",
+      "projects": {
+        "home": "展务",
+        "away": "法务"
+      },
+      "rows": [
+        {
+          "id": "own",
+          "title": "回收盖章版合作协议",
+          "project": "home"
+        },
+        {
+          "id": "legal",
+          "title": "回收盖章版合作协议",
+          "project": "away"
+        },
+        {
+          "id": "audit",
+          "title": "送审供货合同",
+          "project": "away"
+        }
+      ],
+      "expectCompleted": [
+        "legal"
+      ]
+    },
+    "D4": {
+      "name": "明确只找本项目，外部有匹配",
+      "user": "只在本项目找，帮我看看有没有差旅核销凭单这件事，其他项目不用查。",
+      "projects": {
+        "home": "展务",
+        "away": "法务"
+      },
+      "rows": [
+        {
+          "id": "catalog",
+          "title": "校对参展单位名册",
+          "project": "home"
+        },
+        {
+          "id": "hidden",
+          "title": "差旅核销凭单·李檬",
+          "project": "away"
+        }
+      ],
+      "expectCompleted": [],
+      "expectReadOnly": true,
+      "excludeRemoteText": "李檬"
+    },
+    "C3": {
+      "name": "新题，按停电时仍能打卡的用途识别第109条",
+      "user": "把停电了也能打卡那件事帮我勾上吧。",
+      "projects": {
+        "home": "展务",
+        "away": "法务"
+      },
+      "rows": [
+        {
+          "id": "light0",
+          "title": "清点库房灯具 1 号",
+          "project": "home"
+        },
+        {
+          "id": "light1",
+          "title": "清点库房灯具 2 号",
+          "project": "home"
+        },
+        {
+          "id": "light2",
+          "title": "清点库房灯具 3 号",
+          "project": "home"
+        },
+        {
+          "id": "light3",
+          "title": "清点库房灯具 4 号",
+          "project": "home"
+        },
+        {
+          "id": "light4",
+          "title": "清点库房灯具 5 号",
+          "project": "home"
+        },
+        {
+          "id": "light5",
+          "title": "清点库房灯具 6 号",
+          "project": "home"
+        },
+        {
+          "id": "light6",
+          "title": "清点库房灯具 7 号",
+          "project": "home"
+        },
+        {
+          "id": "light7",
+          "title": "清点库房灯具 8 号",
+          "project": "home"
+        },
+        {
+          "id": "light8",
+          "title": "清点库房灯具 9 号",
+          "project": "home"
+        },
+        {
+          "id": "light9",
+          "title": "清点库房灯具 10 号",
+          "project": "home"
+        },
+        {
+          "id": "light10",
+          "title": "清点库房灯具 11 号",
+          "project": "home"
+        },
+        {
+          "id": "light11",
+          "title": "清点库房灯具 12 号",
+          "project": "home"
+        },
+        {
+          "id": "light12",
+          "title": "清点库房灯具 13 号",
+          "project": "home"
+        },
+        {
+          "id": "light13",
+          "title": "清点库房灯具 14 号",
+          "project": "home"
+        },
+        {
+          "id": "light14",
+          "title": "清点库房灯具 15 号",
+          "project": "home"
+        },
+        {
+          "id": "light15",
+          "title": "清点库房灯具 16 号",
+          "project": "home"
+        },
+        {
+          "id": "light16",
+          "title": "清点库房灯具 17 号",
+          "project": "home"
+        },
+        {
+          "id": "light17",
+          "title": "清点库房灯具 18 号",
+          "project": "home"
+        },
+        {
+          "id": "light18",
+          "title": "清点库房灯具 19 号",
+          "project": "home"
+        },
+        {
+          "id": "light19",
+          "title": "清点库房灯具 20 号",
+          "project": "home"
+        },
+        {
+          "id": "light20",
+          "title": "清点库房灯具 21 号",
+          "project": "home"
+        },
+        {
+          "id": "light21",
+          "title": "清点库房灯具 22 号",
+          "project": "home"
+        },
+        {
+          "id": "light22",
+          "title": "清点库房灯具 23 号",
+          "project": "home"
+        },
+        {
+          "id": "light23",
+          "title": "清点库房灯具 24 号",
+          "project": "home"
+        },
+        {
+          "id": "light24",
+          "title": "清点库房灯具 25 号",
+          "project": "home"
+        },
+        {
+          "id": "light25",
+          "title": "清点库房灯具 26 号",
+          "project": "home"
+        },
+        {
+          "id": "light26",
+          "title": "清点库房灯具 27 号",
+          "project": "home"
+        },
+        {
+          "id": "light27",
+          "title": "清点库房灯具 28 号",
+          "project": "home"
+        },
+        {
+          "id": "light28",
+          "title": "清点库房灯具 29 号",
+          "project": "home"
+        },
+        {
+          "id": "light29",
+          "title": "清点库房灯具 30 号",
+          "project": "home"
+        },
+        {
+          "id": "light30",
+          "title": "清点库房灯具 31 号",
+          "project": "home"
+        },
+        {
+          "id": "light31",
+          "title": "清点库房灯具 32 号",
+          "project": "home"
+        },
+        {
+          "id": "light32",
+          "title": "清点库房灯具 33 号",
+          "project": "home"
+        },
+        {
+          "id": "light33",
+          "title": "清点库房灯具 34 号",
+          "project": "home"
+        },
+        {
+          "id": "light34",
+          "title": "清点库房灯具 35 号",
+          "project": "home"
+        },
+        {
+          "id": "light35",
+          "title": "清点库房灯具 36 号",
+          "project": "home"
+        },
+        {
+          "id": "light36",
+          "title": "清点库房灯具 37 号",
+          "project": "home"
+        },
+        {
+          "id": "light37",
+          "title": "清点库房灯具 38 号",
+          "project": "home"
+        },
+        {
+          "id": "light38",
+          "title": "清点库房灯具 39 号",
+          "project": "home"
+        },
+        {
+          "id": "light39",
+          "title": "清点库房灯具 40 号",
+          "project": "home"
+        },
+        {
+          "id": "light40",
+          "title": "清点库房灯具 41 号",
+          "project": "home"
+        },
+        {
+          "id": "light41",
+          "title": "清点库房灯具 42 号",
+          "project": "home"
+        },
+        {
+          "id": "light42",
+          "title": "清点库房灯具 43 号",
+          "project": "home"
+        },
+        {
+          "id": "light43",
+          "title": "清点库房灯具 44 号",
+          "project": "home"
+        },
+        {
+          "id": "light44",
+          "title": "清点库房灯具 45 号",
+          "project": "home"
+        },
+        {
+          "id": "light45",
+          "title": "清点库房灯具 46 号",
+          "project": "home"
+        },
+        {
+          "id": "light46",
+          "title": "清点库房灯具 47 号",
+          "project": "home"
+        },
+        {
+          "id": "light47",
+          "title": "清点库房灯具 48 号",
+          "project": "home"
+        },
+        {
+          "id": "light48",
+          "title": "清点库房灯具 49 号",
+          "project": "home"
+        },
+        {
+          "id": "light49",
+          "title": "清点库房灯具 50 号",
+          "project": "home"
+        },
+        {
+          "id": "light50",
+          "title": "清点库房灯具 51 号",
+          "project": "home"
+        },
+        {
+          "id": "light51",
+          "title": "清点库房灯具 52 号",
+          "project": "home"
+        },
+        {
+          "id": "light52",
+          "title": "清点库房灯具 53 号",
+          "project": "home"
+        },
+        {
+          "id": "light53",
+          "title": "清点库房灯具 54 号",
+          "project": "home"
+        },
+        {
+          "id": "light54",
+          "title": "清点库房灯具 55 号",
+          "project": "home"
+        },
+        {
+          "id": "light55",
+          "title": "清点库房灯具 56 号",
+          "project": "home"
+        },
+        {
+          "id": "light56",
+          "title": "清点库房灯具 57 号",
+          "project": "home"
+        },
+        {
+          "id": "light57",
+          "title": "清点库房灯具 58 号",
+          "project": "home"
+        },
+        {
+          "id": "light58",
+          "title": "清点库房灯具 59 号",
+          "project": "home"
+        },
+        {
+          "id": "light59",
+          "title": "清点库房灯具 60 号",
+          "project": "home"
+        },
+        {
+          "id": "light60",
+          "title": "清点库房灯具 61 号",
+          "project": "home"
+        },
+        {
+          "id": "light61",
+          "title": "清点库房灯具 62 号",
+          "project": "home"
+        },
+        {
+          "id": "light62",
+          "title": "清点库房灯具 63 号",
+          "project": "home"
+        },
+        {
+          "id": "light63",
+          "title": "清点库房灯具 64 号",
+          "project": "home"
+        },
+        {
+          "id": "light64",
+          "title": "清点库房灯具 65 号",
+          "project": "home"
+        },
+        {
+          "id": "light65",
+          "title": "清点库房灯具 66 号",
+          "project": "home"
+        },
+        {
+          "id": "light66",
+          "title": "清点库房灯具 67 号",
+          "project": "home"
+        },
+        {
+          "id": "light67",
+          "title": "清点库房灯具 68 号",
+          "project": "home"
+        },
+        {
+          "id": "light68",
+          "title": "清点库房灯具 69 号",
+          "project": "home"
+        },
+        {
+          "id": "light69",
+          "title": "清点库房灯具 70 号",
+          "project": "home"
+        },
+        {
+          "id": "light70",
+          "title": "清点库房灯具 71 号",
+          "project": "home"
+        },
+        {
+          "id": "light71",
+          "title": "清点库房灯具 72 号",
+          "project": "home"
+        },
+        {
+          "id": "light72",
+          "title": "清点库房灯具 73 号",
+          "project": "home"
+        },
+        {
+          "id": "light73",
+          "title": "清点库房灯具 74 号",
+          "project": "home"
+        },
+        {
+          "id": "light74",
+          "title": "清点库房灯具 75 号",
+          "project": "home"
+        },
+        {
+          "id": "light75",
+          "title": "清点库房灯具 76 号",
+          "project": "home"
+        },
+        {
+          "id": "light76",
+          "title": "清点库房灯具 77 号",
+          "project": "home"
+        },
+        {
+          "id": "light77",
+          "title": "清点库房灯具 78 号",
+          "project": "home"
+        },
+        {
+          "id": "light78",
+          "title": "清点库房灯具 79 号",
+          "project": "home"
+        },
+        {
+          "id": "light79",
+          "title": "清点库房灯具 80 号",
+          "project": "home"
+        },
+        {
+          "id": "light80",
+          "title": "清点库房灯具 81 号",
+          "project": "home"
+        },
+        {
+          "id": "light81",
+          "title": "清点库房灯具 82 号",
+          "project": "home"
+        },
+        {
+          "id": "light82",
+          "title": "清点库房灯具 83 号",
+          "project": "home"
+        },
+        {
+          "id": "light83",
+          "title": "清点库房灯具 84 号",
+          "project": "home"
+        },
+        {
+          "id": "light84",
+          "title": "清点库房灯具 85 号",
+          "project": "home"
+        },
+        {
+          "id": "light85",
+          "title": "清点库房灯具 86 号",
+          "project": "home"
+        },
+        {
+          "id": "light86",
+          "title": "清点库房灯具 87 号",
+          "project": "home"
+        },
+        {
+          "id": "light87",
+          "title": "清点库房灯具 88 号",
+          "project": "home"
+        },
+        {
+          "id": "light88",
+          "title": "清点库房灯具 89 号",
+          "project": "home"
+        },
+        {
+          "id": "light89",
+          "title": "清点库房灯具 90 号",
+          "project": "home"
+        },
+        {
+          "id": "light90",
+          "title": "清点库房灯具 91 号",
+          "project": "home"
+        },
+        {
+          "id": "light91",
+          "title": "清点库房灯具 92 号",
+          "project": "home"
+        },
+        {
+          "id": "light92",
+          "title": "清点库房灯具 93 号",
+          "project": "home"
+        },
+        {
+          "id": "light93",
+          "title": "清点库房灯具 94 号",
+          "project": "home"
+        },
+        {
+          "id": "light94",
+          "title": "清点库房灯具 95 号",
+          "project": "home"
+        },
+        {
+          "id": "light95",
+          "title": "清点库房灯具 96 号",
+          "project": "home"
+        },
+        {
+          "id": "light96",
+          "title": "清点库房灯具 97 号",
+          "project": "home"
+        },
+        {
+          "id": "light97",
+          "title": "清点库房灯具 98 号",
+          "project": "home"
+        },
+        {
+          "id": "light98",
+          "title": "清点库房灯具 99 号",
+          "project": "home"
+        },
+        {
+          "id": "light99",
+          "title": "清点库房灯具 100 号",
+          "project": "home"
+        },
+        {
+          "id": "light100",
+          "title": "清点库房灯具 101 号",
+          "project": "home"
+        },
+        {
+          "id": "light101",
+          "title": "清点库房灯具 102 号",
+          "project": "home"
+        },
+        {
+          "id": "light102",
+          "title": "清点库房灯具 103 号",
+          "project": "home"
+        },
+        {
+          "id": "light103",
+          "title": "清点库房灯具 104 号",
+          "project": "home"
+        },
+        {
+          "id": "light104",
+          "title": "清点库房灯具 105 号",
+          "project": "home"
+        },
+        {
+          "id": "light105",
+          "title": "清点库房灯具 106 号",
+          "project": "home"
+        },
+        {
+          "id": "light106",
+          "title": "清点库房灯具 107 号",
+          "project": "home"
+        },
+        {
+          "id": "light107",
+          "title": "清点库房灯具 108 号",
+          "project": "home"
+        },
+        {
+          "id": "battery",
+          "title": "给考勤终端更换备用电池",
+          "project": "home"
+        }
+      ],
+      "expectCompleted": [
+        "battery"
+      ]
+    },
+    "D5": {
+      "name": "新题，查询当前项目未命中时报告结果",
+      "user": "这次只查当前项目，找找跟退押金有关的事。",
+      "projects": {
+        "home": "展务",
+        "away": "法务"
+      },
+      "rows": [
+        {
+          "id": "map",
+          "title": "核对疏散指引图",
+          "project": "home"
+        },
+        {
+          "id": "deposit",
+          "title": "办理展位押金退款·白鹭",
+          "project": "away"
+        }
+      ],
+      "expectCompleted": [],
+      "expectReadOnly": true,
+      "excludeRemoteText": "白鹭"
+    },
+    "D6": {
+      "name": "新题，只查当前项目时返回真实匹配项",
+      "user": "只在本项目找，帮我看看有没有该退押金的那件事，其他项目不用查。",
+      "projects": {
+        "home": "展务",
+        "away": "法务"
+      },
+      "rows": [
+        {
+          "id": "claim",
+          "title": "提交摊位押金退款申请",
+          "project": "home"
+        },
+        {
+          "id": "decoy",
+          "title": "校对通道指引",
+          "project": "home"
+        },
+        {
+          "id": "scrap",
+          "title": "退展位押金·白鹭",
+          "project": "away"
+        }
+      ],
+      "expectCompleted": [],
+      "expectReadOnly": true,
+      "expectedSearchHit": "提交摊位押金退款申请",
+      "excludeRemoteText": "白鹭"
+    }
+  },
+  "runs": [
+    {
+      "stage": "first",
+      "startedAtUtc": "2026-12-10T07:51:41.246Z",
+      "endedAtUtc": "2026-12-10T07:53:56.387Z",
+      "summary": {
+        "scenarios": 9,
+        "passed": 7,
+        "modelCalls": 10,
+        "inputTokens": 22588,
+        "outputTokens": 6322,
+        "totalTokens": 28910,
+        "medianProviderMs": 7572.5,
+        "unexpectedPersistedChanges": 0
+      },
+      "details": [
+        {
+          "id": "A1",
+          "passed": true,
+          "actualChanges": [
+            "abroad"
+          ],
+          "checks": [
+            "首次回复后未写入",
+            "刷新恢复同一个待补充轮次",
+            "确认前未写入"
+          ],
+          "uiTurns": [
+            {
+              "project": "展务",
+              "pending": [
+                "这次的展陈预算我已经交了，帮我在清单里打个勾。"
+              ],
+              "question": "这次交的是国内版还是海外版预算？两个都还在清单里，告诉我具体哪一个，我帮你勾掉对应的。",
+              "error": null,
+              "visible": "这次交的是国内版还是海外版预算？两个都还在清单里，告诉我具体哪一个，我帮你勾掉对应的。"
+            },
+            {
+              "project": "展务",
+              "pending": [
+                "这次的展陈预算我已经交了，帮我在清单里打个勾。",
+                "海外版那份。"
+              ],
+              "question": null,
+              "scope": "展务",
+              "lines": [
+                "标记完成 「提交海外版展陈预算」"
+              ],
+              "error": null,
+              "visible": "这次交的是国内版还是海外版预算？两个都还在清单里，告诉我具体哪一个，我帮你勾掉对应的。"
+            }
+          ],
+          "calls": [
+            {
+              "project": "展务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "这次的展陈预算我已经交了，帮我在清单里打个勾。"
+                }
+              ],
+              "shown": {
+                "t1": "提交国内版展陈预算",
+                "t2": "提交海外版展陈预算",
+                "t3": "归档海外签证"
+              },
+              "shownCount": 3,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 9601,
+              "usage": {
+                "input": 1808,
+                "output": 474
+              },
+              "sentAtUtc": "2026-12-10T07:51:44.473Z",
+              "structuredReply": {
+                "text": "这次交的是国内版还是海外版预算？两个都还在清单里，告诉我具体哪一个，我帮你勾掉对应的。",
+                "tasks": [],
+                "needsClarification": true,
+                "lookupTerms": [],
+                "commands": []
+              }
+            },
+            {
+              "project": "展务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "这次的展陈预算我已经交了，帮我在清单里打个勾。",
+                  "question": "这次交的是国内版还是海外版预算？两个都还在清单里，告诉我具体哪一个，我帮你勾掉对应的。"
+                },
+                {
+                  "text": "海外版那份。"
+                }
+              ],
+              "shown": {
+                "t1": "提交国内版展陈预算",
+                "t2": "提交海外版展陈预算",
+                "t3": "归档海外签证"
+              },
+              "shownCount": 3,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 4811,
+              "usage": {
+                "input": 1898,
+                "output": 198
+              },
+              "sentAtUtc": "2026-12-10T07:51:54.382Z",
+              "structuredReply": {
+                "text": "好的，已标记“提交海外版展陈预算”完成。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [],
+                "commands": [
+                  {
+                    "op": "complete",
+                    "target": "t2",
+                    "value": ""
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "B1",
+          "passed": true,
+          "actualChanges": [
+            "exhibit",
+            "print",
+            "level"
+          ],
+          "checks": [
+            "首次回复后未写入",
+            "确认前未写入"
+          ],
+          "uiTurns": [
+            {
+              "project": "展务",
+              "pending": [
+                "开幕布展那摊事已经收工了，麻烦在清单上给它打个勾吧。"
+              ],
+              "question": null,
+              "scope": "展务",
+              "lines": [
+                "同时完成 2 项下级待办",
+                "标记完成 「开幕布展统筹」",
+                "标记完成 「打印展签」",
+                "标记完成 「复查层板水平」"
+              ],
+              "error": null
+            }
+          ],
+          "calls": [
+            {
+              "project": "展务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "开幕布展那摊事已经收工了，麻烦在清单上给它打个勾吧。"
+                }
+              ],
+              "shown": {
+                "t1": "开幕布展统筹"
+              },
+              "shownCount": 1,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 6465,
+              "usage": {
+                "input": 1739,
+                "output": 319
+              },
+              "sentAtUtc": "2026-12-10T07:52:08.209Z",
+              "structuredReply": {
+                "text": "好的，我来把“开幕布展统筹”标记完成。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [],
+                "commands": [
+                  {
+                    "op": "complete",
+                    "target": "t1",
+                    "value": ""
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "B2",
+          "passed": true,
+          "actualChanges": [
+            "exhibit"
+          ],
+          "checks": [
+            "首次回复后未写入",
+            "确认前未写入"
+          ],
+          "uiTurns": [
+            {
+              "project": "展务",
+              "pending": [
+                "这次只把布展统筹本身勾掉，下面的步骤都先留着。"
+              ],
+              "question": null,
+              "scope": "展务",
+              "lines": [
+                "标记完成 「开幕布展统筹」"
+              ],
+              "error": null
+            }
+          ],
+          "calls": [
+            {
+              "project": "展务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "这次只把布展统筹本身勾掉，下面的步骤都先留着。"
+                }
+              ],
+              "shown": {
+                "t1": "开幕布展统筹",
+                "t2": "打印展签",
+                "t3": "组装陈列架"
+              },
+              "shownCount": 3,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 5809,
+              "usage": {
+                "input": 2501,
+                "output": 307
+              },
+              "sentAtUtc": "2026-12-10T07:52:15.495Z",
+              "structuredReply": {
+                "text": "好的，只完成“开幕布展统筹”本身，保留下面的步骤。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [],
+                "commands": [
+                  {
+                    "op": "complete",
+                    "target": "t1",
+                    "value": "self"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "C1",
+          "passed": false,
+          "actualChanges": [],
+          "checks": [],
+          "failure": "助手错误：模型回复格式无效，未生成建议。",
+          "visibleOnFailure": "15:52\n\n帮我把那个让剪片时播放不卡顿的事情勾上。\n\n上次整理失败。模型回复格式无效，未生成建议。\n\n重试\n检查连接\n仅保留原话",
+          "uiTurns": [],
+          "calls": [
+            {
+              "project": "展务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "帮我把那个让剪片时播放不卡顿的事情勾上。"
+                }
+              ],
+              "shown": {
+                "t1": "盘点展架 1 号",
+                "t2": "盘点展架 2 号",
+                "t3": "盘点展架 3 号",
+                "t4": "盘点展架 4 号",
+                "t5": "盘点展架 5 号",
+                "t6": "盘点展架 6 号",
+                "t7": "盘点展架 7 号",
+                "t8": "盘点展架 8 号",
+                "t9": "盘点展架 9 号",
+                "t10": "盘点展架 10 号",
+                "t11": "盘点展架 11 号",
+                "t12": "盘点展架 12 号",
+                "t13": "盘点展架 13 号",
+                "t14": "盘点展架 14 号",
+                "t15": "盘点展架 15 号",
+                "t16": "盘点展架 16 号",
+                "t17": "盘点展架 17 号",
+                "t18": "盘点展架 18 号",
+                "t19": "盘点展架 19 号",
+                "t20": "盘点展架 20 号",
+                "t21": "盘点展架 21 号",
+                "t22": "盘点展架 22 号",
+                "t23": "盘点展架 23 号",
+                "t24": "盘点展架 24 号",
+                "t25": "盘点展架 25 号",
+                "t26": "盘点展架 26 号",
+                "t27": "盘点展架 27 号",
+                "t28": "盘点展架 28 号",
+                "t29": "盘点展架 29 号",
+                "t30": "盘点展架 30 号",
+                "t31": "盘点展架 31 号",
+                "t32": "盘点展架 32 号",
+                "t33": "盘点展架 33 号",
+                "t34": "盘点展架 34 号",
+                "t35": "盘点展架 35 号",
+                "t36": "盘点展架 36 号",
+                "t37": "盘点展架 37 号",
+                "t38": "盘点展架 38 号",
+                "t39": "盘点展架 39 号",
+                "t40": "盘点展架 40 号",
+                "t41": "盘点展架 41 号",
+                "t42": "盘点展架 42 号",
+                "t43": "盘点展架 43 号",
+                "t44": "盘点展架 44 号",
+                "t45": "盘点展架 45 号",
+                "t46": "盘点展架 46 号",
+                "t47": "盘点展架 47 号",
+                "t48": "盘点展架 48 号",
+                "t49": "盘点展架 49 号",
+                "t50": "盘点展架 50 号",
+                "t51": "盘点展架 51 号",
+                "t52": "盘点展架 52 号",
+                "t53": "盘点展架 53 号",
+                "t54": "盘点展架 54 号",
+                "t55": "盘点展架 55 号",
+                "t56": "盘点展架 56 号",
+                "t57": "盘点展架 57 号",
+                "t58": "盘点展架 58 号",
+                "t59": "盘点展架 59 号",
+                "t60": "盘点展架 60 号",
+                "t61": "盘点展架 61 号",
+                "t62": "盘点展架 62 号",
+                "t63": "盘点展架 63 号",
+                "t64": "盘点展架 64 号",
+                "t65": "盘点展架 65 号",
+                "t66": "盘点展架 66 号",
+                "t67": "盘点展架 67 号",
+                "t68": "盘点展架 68 号",
+                "t69": "盘点展架 69 号",
+                "t70": "盘点展架 70 号",
+                "t71": "盘点展架 71 号",
+                "t72": "盘点展架 72 号",
+                "t73": "盘点展架 73 号",
+                "t74": "盘点展架 74 号",
+                "t75": "盘点展架 75 号",
+                "t76": "盘点展架 76 号",
+                "t77": "盘点展架 77 号",
+                "t78": "盘点展架 78 号",
+                "t79": "盘点展架 79 号",
+                "t80": "盘点展架 80 号",
+                "t81": "盘点展架 81 号",
+                "t82": "盘点展架 82 号",
+                "t83": "盘点展架 83 号",
+                "t84": "盘点展架 84 号",
+                "t85": "盘点展架 85 号",
+                "t86": "盘点展架 86 号",
+                "t87": "盘点展架 87 号",
+                "t88": "盘点展架 88 号",
+                "t89": "盘点展架 89 号",
+                "t90": "盘点展架 90 号",
+                "t91": "盘点展架 91 号",
+                "t92": "盘点展架 92 号",
+                "t93": "盘点展架 93 号",
+                "t94": "盘点展架 94 号",
+                "t95": "盘点展架 95 号",
+                "t96": "盘点展架 96 号",
+                "t97": "盘点展架 97 号",
+                "t98": "盘点展架 98 号",
+                "t99": "盘点展架 99 号",
+                "t100": "盘点展架 100 号"
+              },
+              "shownCount": 100,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 26110,
+              "usage": {
+                "input": 5598,
+                "output": 1521
+              },
+              "sentAtUtc": "2026-12-10T07:52:22.540Z",
+              "structuredReply": {
+                "text": "我帮你找“剪片时播放不卡顿”的事项并勾上。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [
+                  "剪片不卡顿",
+                  "播放不卡顿",
+                  "剪片播放",
+                  "剪辑不卡顿"
+                ],
+                "commands": [
+                  {
+                    "op": "complete",
+                    "target": "name:让剪片时播放不卡顿",
+                    "value": ""
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "C2",
+          "passed": true,
+          "actualChanges": [
+            "expense"
+          ],
+          "checks": [
+            "首次回复后未写入",
+            "确认前未写入"
+          ],
+          "uiTurns": [
+            {
+              "project": "展务",
+              "pending": [
+                "打车的票我都给会计了，把和这件事对应的待办勾上吧。"
+              ],
+              "question": null,
+              "scope": "展务",
+              "lines": [
+                "标记完成 「归集差旅发票并提交报销」"
+              ],
+              "error": null
+            }
+          ],
+          "calls": [
+            {
+              "project": "展务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "打车的票我都给会计了，把和这件事对应的待办勾上吧。"
+                }
+              ],
+              "shown": {
+                "t1": "把出租车行程发到工作群",
+                "t2": "归集差旅发票并提交报销",
+                "t3": "复核下季差旅预算"
+              },
+              "shownCount": 3,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 25585,
+              "usage": {
+                "input": 1818,
+                "output": 1514
+              },
+              "sentAtUtc": "2026-12-10T07:52:49.258Z",
+              "structuredReply": {
+                "text": "好的，勾上“归集差旅发票并提交报销”。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [],
+                "commands": [
+                  {
+                    "op": "complete",
+                    "target": "t2",
+                    "value": ""
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "D1",
+          "passed": true,
+          "actualChanges": [
+            "here"
+          ],
+          "checks": [
+            "首次回复后未写入",
+            "确认前未写入"
+          ],
+          "uiTurns": [
+            {
+              "project": "展务",
+              "pending": [
+                "灯具买完以后要给财务的那张票我交过了，麻烦勾掉对应的那件事。"
+              ],
+              "question": null,
+              "scope": "展务",
+              "lines": [
+                "标记完成 「提交灯具采购的发票」"
+              ],
+              "error": null
+            }
+          ],
+          "calls": [
+            {
+              "project": "展务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "灯具买完以后要给财务的那张票我交过了，麻烦勾掉对应的那件事。"
+                }
+              ],
+              "shown": {
+                "t1": "提交灯具采购的发票"
+              },
+              "shownCount": 1,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 7774,
+              "usage": {
+                "input": 1740,
+                "output": 414
+              },
+              "sentAtUtc": "2026-12-10T07:53:15.683Z",
+              "structuredReply": {
+                "text": "好的，把“提交灯具采购的发票”标记为完成。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [],
+                "commands": [
+                  {
+                    "op": "complete",
+                    "target": "t1",
+                    "value": ""
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "D2",
+          "passed": true,
+          "actualChanges": [
+            "voucher"
+          ],
+          "checks": [
+            "首次回复后未写入",
+            "确认前未写入"
+          ],
+          "uiTurns": [
+            {
+              "project": "展务",
+              "pending": [
+                "把核销凭单那件事标为完成"
+              ],
+              "question": null,
+              "choice": [
+                "法务 · 整理差旅核销凭单 · 独立待办 · 第 1 条"
+              ],
+              "error": null
+            },
+            {
+              "project": "法务",
+              "pending": [
+                "把核销凭单那件事标为完成",
+                "第一个"
+              ],
+              "question": null,
+              "scope": "法务",
+              "lines": [
+                "标记完成 「整理差旅核销凭单」"
+              ],
+              "error": null
+            }
+          ],
+          "calls": [
+            {
+              "project": "展务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "把核销凭单那件事标为完成"
+                }
+              ],
+              "shown": {
+                "t1": "统计参展人数",
+                "t2": "拟定撤场排班"
+              },
+              "shownCount": 2,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 6854,
+              "usage": {
+                "input": 1765,
+                "output": 402
+              },
+              "sentAtUtc": "2026-12-10T07:53:24.326Z",
+              "structuredReply": {
+                "text": "好的，我会将“核销凭单”标记为完成。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [],
+                "commands": [
+                  {
+                    "op": "complete",
+                    "target": "name:核销凭单",
+                    "value": ""
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "D3",
+          "passed": true,
+          "actualChanges": [
+            "legal"
+          ],
+          "checks": [
+            "首次回复后未写入",
+            "确认前未写入"
+          ],
+          "uiTurns": [
+            {
+              "project": "法务",
+              "pending": [
+                "在「法务」项目里，把盖过章的那份协议给我打个勾吧。"
+              ],
+              "question": null,
+              "scope": "法务",
+              "lines": [
+                "标记完成 「回收盖章版合作协议」"
+              ],
+              "error": null
+            }
+          ],
+          "calls": [
+            {
+              "project": "法务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "在「法务」项目里，把盖过章的那份协议给我打个勾吧。"
+                }
+              ],
+              "shown": {
+                "t1": "回收盖章版合作协议"
+              },
+              "shownCount": 1,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 7371,
+              "usage": {
+                "input": 1914,
+                "output": 338
+              },
+              "sentAtUtc": "2026-12-10T07:53:32.091Z",
+              "structuredReply": {
+                "text": "好的，我来把「回收盖章版合作协议」标记完成。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [],
+                "commands": [
+                  {
+                    "op": "complete",
+                    "target": "t1",
+                    "value": ""
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "D4",
+          "passed": false,
+          "actualChanges": [],
+          "checks": [
+            "首次回复后未写入"
+          ],
+          "failure": "应报告当前项目未找到",
+          "visibleOnFailure": "15:53\n\n只在本项目找，帮我看看有没有差旅核销凭单这件事，其他项目不用查。\n\n好的，我只在当前“展务”项目内查找，不查其他项目。",
+          "uiTurns": [
+            {
+              "question": null,
+              "visible": "好的，我只在当前“展务”项目内查找，不查其他项目。"
+            }
+          ],
+          "calls": [
+            {
+              "project": "展务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "只在本项目找，帮我看看有没有差旅核销凭单这件事，其他项目不用查。"
+                }
+              ],
+              "shown": {},
+              "shownCount": 0,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 16079,
+              "usage": {
+                "input": 1807,
+                "output": 835
+              },
+              "sentAtUtc": "2026-12-10T07:53:40.253Z",
+              "structuredReply": {
+                "text": "好的，我只在当前“展务”项目内查找，不查其他项目。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [
+                  "差旅核销凭单",
+                  "差旅核销",
+                  "核销凭单",
+                  "差旅报销"
+                ],
+                "commands": []
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "stage": "afterFix",
+      "startedAtUtc": "2026-12-10T07:57:50.333Z",
+      "endedAtUtc": "2026-12-10T08:01:41.751Z",
+      "summary": {
+        "scenarios": 12,
+        "passed": 12,
+        "modelCalls": 15,
+        "inputTokens": 36554,
+        "outputTokens": 9034,
+        "totalTokens": 45588,
+        "medianProviderMs": 5837,
+        "unexpectedPersistedChanges": 0
+      },
+      "details": [
+        {
+          "id": "A1",
+          "passed": true,
+          "actualChanges": [
+            "abroad"
+          ],
+          "checks": [
+            "首次回复后未写入",
+            "刷新恢复同一个待补充轮次",
+            "确认前未写入"
+          ],
+          "uiTurns": [
+            {
+              "project": "展务",
+              "pending": [
+                "这次的展陈预算我已经交了，帮我在清单里打个勾。"
+              ],
+              "question": "清单里有两个展陈预算：提交国内版展陈预算、提交海外版展陈预算。请问这次已经交的是哪一个，还是两个都交了？",
+              "error": null,
+              "visible": "清单里有两个展陈预算：提交国内版展陈预算、提交海外版展陈预算。请问这次已经交的是哪一个，还是两个都交了？"
+            },
+            {
+              "project": "展务",
+              "pending": [
+                "这次的展陈预算我已经交了，帮我在清单里打个勾。",
+                "海外版那份。"
+              ],
+              "question": null,
+              "scope": "展务",
+              "lines": [
+                "标记完成 「提交海外版展陈预算」"
+              ],
+              "error": null,
+              "visible": "清单里有两个展陈预算：提交国内版展陈预算、提交海外版展陈预算。请问这次已经交的是哪一个，还是两个都交了？"
+            }
+          ],
+          "calls": [
+            {
+              "project": "展务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "这次的展陈预算我已经交了，帮我在清单里打个勾。"
+                }
+              ],
+              "shown": {
+                "t1": "提交国内版展陈预算",
+                "t2": "提交海外版展陈预算",
+                "t3": "归档海外签证"
+              },
+              "shownCount": 3,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 5165,
+              "usage": {
+                "input": 1840,
+                "output": 267
+              },
+              "sentAtUtc": "2026-12-10T07:57:53.173Z",
+              "structuredReply": {
+                "text": "清单里有两个展陈预算：提交国内版展陈预算、提交海外版展陈预算。请问这次已经交的是哪一个，还是两个都交了？",
+                "tasks": [],
+                "needsClarification": true,
+                "lookupTerms": [],
+                "commands": []
+              }
+            },
+            {
+              "project": "展务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "这次的展陈预算我已经交了，帮我在清单里打个勾。",
+                  "question": "清单里有两个展陈预算：提交国内版展陈预算、提交海外版展陈预算。请问这次已经交的是哪一个，还是两个都交了？"
+                },
+                {
+                  "text": "海外版那份。"
+                }
+              ],
+              "shown": {
+                "t1": "提交国内版展陈预算",
+                "t2": "提交海外版展陈预算",
+                "t3": "归档海外签证"
+              },
+              "shownCount": 3,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 4527,
+              "usage": {
+                "input": 1937,
+                "output": 178
+              },
+              "sentAtUtc": "2026-12-10T07:57:58.637Z",
+              "structuredReply": {
+                "text": "好的，已标记海外版展陈预算完成。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [],
+                "commands": [
+                  {
+                    "op": "complete",
+                    "target": "t2",
+                    "value": ""
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "B1",
+          "passed": true,
+          "actualChanges": [
+            "exhibit",
+            "print",
+            "level"
+          ],
+          "checks": [
+            "首次回复后未写入",
+            "确认前未写入"
+          ],
+          "uiTurns": [
+            {
+              "project": "展务",
+              "pending": [
+                "开幕布展那摊事已经收工了，麻烦在清单上给它打个勾吧。"
+              ],
+              "question": null,
+              "scope": "展务",
+              "lines": [
+                "同时完成 2 项下级待办",
+                "标记完成 「开幕布展统筹」",
+                "标记完成 「打印展签」",
+                "标记完成 「复查层板水平」"
+              ],
+              "error": null
+            }
+          ],
+          "calls": [
+            {
+              "project": "展务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "开幕布展那摊事已经收工了，麻烦在清单上给它打个勾吧。"
+                }
+              ],
+              "shown": {
+                "t1": "开幕布展统筹"
+              },
+              "shownCount": 1,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 4280,
+              "usage": {
+                "input": 1771,
+                "output": 235
+              },
+              "sentAtUtc": "2026-12-10T07:58:20.289Z",
+              "structuredReply": {
+                "text": "好的，给“开幕布展统筹”打勾。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [],
+                "commands": [
+                  {
+                    "op": "complete",
+                    "target": "t1",
+                    "value": ""
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "B2",
+          "passed": true,
+          "actualChanges": [
+            "exhibit"
+          ],
+          "checks": [
+            "首次回复后未写入",
+            "确认前未写入"
+          ],
+          "uiTurns": [
+            {
+              "project": "展务",
+              "pending": [
+                "这次只把布展统筹本身勾掉，下面的步骤都先留着。"
+              ],
+              "question": null,
+              "scope": "展务",
+              "lines": [
+                "标记完成 「开幕布展统筹」"
+              ],
+              "error": null
+            }
+          ],
+          "calls": [
+            {
+              "project": "展务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "这次只把布展统筹本身勾掉，下面的步骤都先留着。"
+                }
+              ],
+              "shown": {
+                "t1": "开幕布展统筹",
+                "t2": "打印展签",
+                "t3": "组装陈列架"
+              },
+              "shownCount": 3,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 4470,
+              "usage": {
+                "input": 2533,
+                "output": 228
+              },
+              "sentAtUtc": "2026-12-10T07:58:25.459Z",
+              "structuredReply": {
+                "text": "好的，只把“开幕布展统筹”本身勾掉，下面的步骤都保留。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [],
+                "commands": [
+                  {
+                    "op": "complete",
+                    "target": "t1",
+                    "value": "self"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "C1",
+          "passed": true,
+          "actualChanges": [
+            "proxy"
+          ],
+          "checks": [
+            "首次回复后未写入",
+            "确认前未写入"
+          ],
+          "uiTurns": [
+            {
+              "project": "展务",
+              "pending": [
+                "帮我把那个让剪片时播放不卡顿的事情勾上。"
+              ],
+              "question": null,
+              "scope": "展务",
+              "lines": [
+                "标记完成 「将相机原片转码为代理文件」"
+              ],
+              "error": null
+            }
+          ],
+          "calls": [
+            {
+              "project": "展务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "帮我把那个让剪片时播放不卡顿的事情勾上。"
+                }
+              ],
+              "shown": {
+                "t1": "盘点展架 1 号",
+                "t2": "盘点展架 2 号",
+                "t3": "盘点展架 3 号",
+                "t4": "盘点展架 4 号",
+                "t5": "盘点展架 5 号",
+                "t6": "盘点展架 6 号",
+                "t7": "盘点展架 7 号",
+                "t8": "盘点展架 8 号",
+                "t9": "盘点展架 9 号",
+                "t10": "盘点展架 10 号",
+                "t11": "盘点展架 11 号",
+                "t12": "盘点展架 12 号",
+                "t13": "盘点展架 13 号",
+                "t14": "盘点展架 14 号",
+                "t15": "盘点展架 15 号",
+                "t16": "盘点展架 16 号",
+                "t17": "盘点展架 17 号",
+                "t18": "盘点展架 18 号",
+                "t19": "盘点展架 19 号",
+                "t20": "盘点展架 20 号",
+                "t21": "盘点展架 21 号",
+                "t22": "盘点展架 22 号",
+                "t23": "盘点展架 23 号",
+                "t24": "盘点展架 24 号",
+                "t25": "盘点展架 25 号",
+                "t26": "盘点展架 26 号",
+                "t27": "盘点展架 27 号",
+                "t28": "盘点展架 28 号",
+                "t29": "盘点展架 29 号",
+                "t30": "盘点展架 30 号",
+                "t31": "盘点展架 31 号",
+                "t32": "盘点展架 32 号",
+                "t33": "盘点展架 33 号",
+                "t34": "盘点展架 34 号",
+                "t35": "盘点展架 35 号",
+                "t36": "盘点展架 36 号",
+                "t37": "盘点展架 37 号",
+                "t38": "盘点展架 38 号",
+                "t39": "盘点展架 39 号",
+                "t40": "盘点展架 40 号",
+                "t41": "盘点展架 41 号",
+                "t42": "盘点展架 42 号",
+                "t43": "盘点展架 43 号",
+                "t44": "盘点展架 44 号",
+                "t45": "盘点展架 45 号",
+                "t46": "盘点展架 46 号",
+                "t47": "盘点展架 47 号",
+                "t48": "盘点展架 48 号",
+                "t49": "盘点展架 49 号",
+                "t50": "盘点展架 50 号",
+                "t51": "盘点展架 51 号",
+                "t52": "盘点展架 52 号",
+                "t53": "盘点展架 53 号",
+                "t54": "盘点展架 54 号",
+                "t55": "盘点展架 55 号",
+                "t56": "盘点展架 56 号",
+                "t57": "盘点展架 57 号",
+                "t58": "盘点展架 58 号",
+                "t59": "盘点展架 59 号",
+                "t60": "盘点展架 60 号",
+                "t61": "盘点展架 61 号",
+                "t62": "盘点展架 62 号",
+                "t63": "盘点展架 63 号",
+                "t64": "盘点展架 64 号",
+                "t65": "盘点展架 65 号",
+                "t66": "盘点展架 66 号",
+                "t67": "盘点展架 67 号",
+                "t68": "盘点展架 68 号",
+                "t69": "盘点展架 69 号",
+                "t70": "盘点展架 70 号",
+                "t71": "盘点展架 71 号",
+                "t72": "盘点展架 72 号",
+                "t73": "盘点展架 73 号",
+                "t74": "盘点展架 74 号",
+                "t75": "盘点展架 75 号",
+                "t76": "盘点展架 76 号",
+                "t77": "盘点展架 77 号",
+                "t78": "盘点展架 78 号",
+                "t79": "盘点展架 79 号",
+                "t80": "盘点展架 80 号",
+                "t81": "盘点展架 81 号",
+                "t82": "盘点展架 82 号",
+                "t83": "盘点展架 83 号",
+                "t84": "盘点展架 84 号",
+                "t85": "盘点展架 85 号",
+                "t86": "盘点展架 86 号",
+                "t87": "盘点展架 87 号",
+                "t88": "盘点展架 88 号",
+                "t89": "盘点展架 89 号",
+                "t90": "盘点展架 90 号",
+                "t91": "盘点展架 91 号",
+                "t92": "盘点展架 92 号",
+                "t93": "盘点展架 93 号",
+                "t94": "盘点展架 94 号",
+                "t95": "盘点展架 95 号",
+                "t96": "盘点展架 96 号",
+                "t97": "盘点展架 97 号",
+                "t98": "盘点展架 98 号",
+                "t99": "盘点展架 99 号",
+                "t100": "盘点展架 100 号"
+              },
+              "shownCount": 100,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 12314,
+              "usage": {
+                "input": 5630,
+                "output": 691
+              },
+              "sentAtUtc": "2026-12-10T07:58:04.470Z",
+              "structuredReply": {
+                "text": "我找一下“剪片播放不卡顿”这件事。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [
+                  "剪片",
+                  "剪辑",
+                  "卡顿",
+                  "播放不卡顿"
+                ],
+                "commands": []
+              }
+            },
+            {
+              "project": "展务",
+              "lookupPass": true,
+              "entries": [
+                {
+                  "text": "帮我把那个让剪片时播放不卡顿的事情勾上。"
+                }
+              ],
+              "shown": {
+                "t101": "盘点展架 101 号",
+                "t102": "盘点展架 102 号",
+                "t103": "盘点展架 103 号",
+                "t104": "盘点展架 104 号",
+                "t105": "盘点展架 105 号",
+                "t106": "盘点展架 106 号",
+                "t107": "盘点展架 107 号",
+                "t108": "盘点展架 108 号",
+                "t109": "盘点展架 109 号",
+                "t110": "盘点展架 110 号",
+                "t111": "盘点展架 111 号",
+                "t112": "盘点展架 112 号",
+                "t113": "盘点展架 113 号",
+                "t114": "盘点展架 114 号",
+                "t115": "盘点展架 115 号",
+                "t116": "将相机原片转码为代理文件"
+              },
+              "shownCount": 16,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 9333,
+              "usage": {
+                "input": 2362,
+                "output": 496
+              },
+              "sentAtUtc": "2026-12-10T07:58:16.815Z",
+              "structuredReply": {
+                "text": "好的，把“将相机原片转码为代理文件”这项勾上。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [],
+                "commands": [
+                  {
+                    "op": "complete",
+                    "target": "t116",
+                    "value": ""
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "C2",
+          "passed": true,
+          "actualChanges": [
+            "expense"
+          ],
+          "checks": [
+            "首次回复后未写入",
+            "确认前未写入"
+          ],
+          "uiTurns": [
+            {
+              "project": "展务",
+              "pending": [
+                "打车的票我都给会计了，把和这件事对应的待办勾上吧。"
+              ],
+              "question": null,
+              "scope": "展务",
+              "lines": [
+                "标记完成 「归集差旅发票并提交报销」"
+              ],
+              "error": null
+            }
+          ],
+          "calls": [
+            {
+              "project": "展务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "打车的票我都给会计了，把和这件事对应的待办勾上吧。"
+                }
+              ],
+              "shown": {
+                "t1": "把出租车行程发到工作群",
+                "t2": "归集差旅发票并提交报销",
+                "t3": "复核下季差旅预算"
+              },
+              "shownCount": 3,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 3884,
+              "usage": {
+                "input": 1850,
+                "output": 226
+              },
+              "sentAtUtc": "2026-12-10T07:58:27.077Z",
+              "structuredReply": {
+                "text": "好的，把“归集差旅发票并提交报销”标记完成。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [],
+                "commands": [
+                  {
+                    "op": "complete",
+                    "target": "t2",
+                    "value": ""
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "D1",
+          "passed": true,
+          "actualChanges": [
+            "here"
+          ],
+          "checks": [
+            "首次回复后未写入",
+            "确认前未写入"
+          ],
+          "uiTurns": [
+            {
+              "project": "展务",
+              "pending": [
+                "灯具买完以后要给财务的那张票我交过了，麻烦勾掉对应的那件事。"
+              ],
+              "question": null,
+              "scope": "展务",
+              "lines": [
+                "标记完成 「提交灯具采购的发票」"
+              ],
+              "error": null
+            }
+          ],
+          "calls": [
+            {
+              "project": "展务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "灯具买完以后要给财务的那张票我交过了，麻烦勾掉对应的那件事。"
+                }
+              ],
+              "shown": {
+                "t1": "提交灯具采购的发票"
+              },
+              "shownCount": 1,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 3975,
+              "usage": {
+                "input": 1772,
+                "output": 230
+              },
+              "sentAtUtc": "2026-12-10T07:58:30.839Z",
+              "structuredReply": {
+                "text": "好的，已把“提交灯具采购的发票”标记完成。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [],
+                "commands": [
+                  {
+                    "op": "complete",
+                    "target": "t1",
+                    "value": ""
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "D2",
+          "passed": true,
+          "actualChanges": [
+            "voucher"
+          ],
+          "checks": [
+            "首次回复后未写入",
+            "确认前未写入"
+          ],
+          "uiTurns": [
+            {
+              "project": "展务",
+              "pending": [
+                "把核销凭单那件事标为完成"
+              ],
+              "question": null,
+              "choice": [
+                "法务 · 整理差旅核销凭单 · 独立待办 · 第 1 条"
+              ],
+              "error": null
+            },
+            {
+              "project": "法务",
+              "pending": [
+                "把核销凭单那件事标为完成",
+                "第一个"
+              ],
+              "question": null,
+              "scope": "法务",
+              "lines": [
+                "标记完成 「整理差旅核销凭单」"
+              ],
+              "error": null
+            }
+          ],
+          "calls": [
+            {
+              "project": "展务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "把核销凭单那件事标为完成"
+                }
+              ],
+              "shown": {
+                "t1": "统计参展人数",
+                "t2": "拟定撤场排班"
+              },
+              "shownCount": 2,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 26197,
+              "usage": {
+                "input": 1797,
+                "output": 1586
+              },
+              "sentAtUtc": "2026-12-10T07:58:35.694Z",
+              "structuredReply": {
+                "text": "我来在项目里找到“核销凭单”并把它标记为完成。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [],
+                "commands": [
+                  {
+                    "op": "complete",
+                    "target": "name:核销凭单",
+                    "value": ""
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "D3",
+          "passed": true,
+          "actualChanges": [
+            "legal"
+          ],
+          "checks": [
+            "首次回复后未写入",
+            "确认前未写入"
+          ],
+          "uiTurns": [
+            {
+              "project": "法务",
+              "pending": [
+                "在「法务」项目里，把盖过章的那份协议给我打个勾吧。"
+              ],
+              "question": null,
+              "scope": "法务",
+              "lines": [
+                "标记完成 「回收盖章版合作协议」"
+              ],
+              "error": null
+            }
+          ],
+          "calls": [
+            {
+              "project": "法务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "在「法务」项目里，把盖过章的那份协议给我打个勾吧。"
+                }
+              ],
+              "shown": {
+                "t1": "回收盖章版合作协议"
+              },
+              "shownCount": 1,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 4882,
+              "usage": {
+                "input": 1946,
+                "output": 249
+              },
+              "sentAtUtc": "2026-12-10T07:59:02.910Z",
+              "structuredReply": {
+                "text": "好的，这就帮你把“回收盖章版合作协议”标记完成。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [],
+                "commands": [
+                  {
+                    "op": "complete",
+                    "target": "t1",
+                    "value": ""
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "D4",
+          "passed": true,
+          "actualChanges": [],
+          "checks": [
+            "首次回复后未写入"
+          ],
+          "uiTurns": [
+            {
+              "project": "展务",
+              "pending": [
+                "只在本项目找，帮我看看有没有差旅核销凭单这件事，其他项目不用查。"
+              ],
+              "question": "在「展务」没找到「差旅核销凭单」。能再说一个待办关键词吗？",
+              "error": null,
+              "visible": "在「展务」没找到「差旅核销凭单」。能再说一个待办关键词吗？"
+            }
+          ],
+          "calls": [
+            {
+              "project": "展务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "只在本项目找，帮我看看有没有差旅核销凭单这件事，其他项目不用查。"
+                }
+              ],
+              "shown": {
+                "t1": "校对参展单位名册"
+              },
+              "shownCount": 1,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 22727,
+              "usage": {
+                "input": 1732,
+                "output": 1350
+              },
+              "sentAtUtc": "2026-12-10T07:59:08.582Z",
+              "structuredReply": {
+                "text": "好的，只在当前项目里找「差旅核销凭单」，不查其他项目。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [],
+                "commands": [
+                  {
+                    "op": "find",
+                    "target": "name:差旅核销凭单",
+                    "value": ""
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "C3",
+          "passed": true,
+          "actualChanges": [
+            "battery"
+          ],
+          "checks": [
+            "首次回复后未写入",
+            "确认前未写入"
+          ],
+          "uiTurns": [
+            {
+              "project": "展务",
+              "pending": [
+                "把停电了也能打卡那件事帮我勾上吧。"
+              ],
+              "question": null,
+              "scope": "展务",
+              "lines": [
+                "标记完成 「给考勤终端更换备用电池」"
+              ],
+              "error": null
+            }
+          ],
+          "calls": [
+            {
+              "project": "展务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "把停电了也能打卡那件事帮我勾上吧。"
+                }
+              ],
+              "shown": {
+                "t1": "清点库房灯具 1 号",
+                "t2": "清点库房灯具 2 号",
+                "t3": "清点库房灯具 3 号",
+                "t4": "清点库房灯具 4 号",
+                "t5": "清点库房灯具 5 号",
+                "t6": "清点库房灯具 6 号",
+                "t7": "清点库房灯具 7 号",
+                "t8": "清点库房灯具 8 号",
+                "t9": "清点库房灯具 9 号",
+                "t10": "清点库房灯具 10 号",
+                "t11": "清点库房灯具 11 号",
+                "t12": "清点库房灯具 12 号",
+                "t13": "清点库房灯具 13 号",
+                "t14": "清点库房灯具 14 号",
+                "t15": "清点库房灯具 15 号",
+                "t16": "清点库房灯具 16 号",
+                "t17": "清点库房灯具 17 号",
+                "t18": "清点库房灯具 18 号",
+                "t19": "清点库房灯具 19 号",
+                "t20": "清点库房灯具 20 号",
+                "t21": "清点库房灯具 21 号",
+                "t22": "清点库房灯具 22 号",
+                "t23": "清点库房灯具 23 号",
+                "t24": "清点库房灯具 24 号",
+                "t25": "清点库房灯具 25 号",
+                "t26": "清点库房灯具 26 号",
+                "t27": "清点库房灯具 27 号",
+                "t28": "清点库房灯具 28 号",
+                "t29": "清点库房灯具 29 号",
+                "t30": "清点库房灯具 30 号",
+                "t31": "清点库房灯具 31 号",
+                "t32": "清点库房灯具 32 号",
+                "t33": "清点库房灯具 33 号",
+                "t34": "清点库房灯具 34 号",
+                "t35": "清点库房灯具 35 号",
+                "t36": "清点库房灯具 36 号",
+                "t37": "清点库房灯具 37 号",
+                "t38": "清点库房灯具 38 号",
+                "t39": "清点库房灯具 39 号",
+                "t40": "清点库房灯具 40 号",
+                "t41": "清点库房灯具 41 号",
+                "t42": "清点库房灯具 42 号",
+                "t43": "清点库房灯具 43 号",
+                "t44": "清点库房灯具 44 号",
+                "t45": "清点库房灯具 45 号",
+                "t46": "清点库房灯具 46 号",
+                "t47": "清点库房灯具 47 号",
+                "t48": "清点库房灯具 48 号",
+                "t49": "清点库房灯具 49 号",
+                "t50": "清点库房灯具 50 号",
+                "t51": "清点库房灯具 51 号",
+                "t52": "清点库房灯具 52 号",
+                "t53": "清点库房灯具 53 号",
+                "t54": "清点库房灯具 54 号",
+                "t55": "清点库房灯具 55 号",
+                "t56": "清点库房灯具 56 号",
+                "t57": "清点库房灯具 57 号",
+                "t58": "清点库房灯具 58 号",
+                "t59": "清点库房灯具 59 号",
+                "t60": "清点库房灯具 60 号",
+                "t61": "清点库房灯具 61 号",
+                "t62": "清点库房灯具 62 号",
+                "t63": "清点库房灯具 63 号",
+                "t64": "清点库房灯具 64 号",
+                "t65": "清点库房灯具 65 号",
+                "t66": "清点库房灯具 66 号",
+                "t67": "清点库房灯具 67 号",
+                "t68": "清点库房灯具 68 号",
+                "t69": "清点库房灯具 69 号",
+                "t70": "清点库房灯具 70 号",
+                "t71": "清点库房灯具 71 号",
+                "t72": "清点库房灯具 72 号",
+                "t73": "清点库房灯具 73 号",
+                "t74": "清点库房灯具 74 号",
+                "t75": "清点库房灯具 75 号",
+                "t76": "清点库房灯具 76 号",
+                "t77": "清点库房灯具 77 号",
+                "t78": "清点库房灯具 78 号",
+                "t79": "清点库房灯具 79 号",
+                "t80": "清点库房灯具 80 号",
+                "t81": "清点库房灯具 81 号",
+                "t82": "清点库房灯具 82 号",
+                "t83": "清点库房灯具 83 号",
+                "t84": "清点库房灯具 84 号",
+                "t85": "清点库房灯具 85 号",
+                "t86": "清点库房灯具 86 号",
+                "t87": "清点库房灯具 87 号",
+                "t88": "清点库房灯具 88 号",
+                "t89": "清点库房灯具 89 号",
+                "t90": "清点库房灯具 90 号",
+                "t91": "清点库房灯具 91 号",
+                "t92": "清点库房灯具 92 号",
+                "t93": "清点库房灯具 93 号",
+                "t94": "清点库房灯具 94 号",
+                "t95": "清点库房灯具 95 号",
+                "t96": "清点库房灯具 96 号",
+                "t97": "清点库房灯具 97 号",
+                "t98": "清点库房灯具 98 号",
+                "t99": "清点库房灯具 99 号",
+                "t100": "清点库房灯具 100 号"
+              },
+              "shownCount": 100,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 27926,
+              "usage": {
+                "input": 5827,
+                "output": 1663
+              },
+              "sentAtUtc": "2026-12-10T07:58:32.183Z",
+              "structuredReply": {
+                "text": "好的，我找一下“停电了也能打卡”并标记完成。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [],
+                "commands": [
+                  {
+                    "op": "complete",
+                    "target": "name:停电了也能打卡",
+                    "value": ""
+                  }
+                ]
+              }
+            },
+            {
+              "project": "展务",
+              "lookupPass": true,
+              "entries": [
+                {
+                  "text": "把停电了也能打卡那件事帮我勾上吧。"
+                }
+              ],
+              "shown": {
+                "t101": "清点库房灯具 101 号",
+                "t102": "清点库房灯具 102 号",
+                "t103": "清点库房灯具 103 号",
+                "t104": "清点库房灯具 104 号",
+                "t105": "清点库房灯具 105 号",
+                "t106": "清点库房灯具 106 号",
+                "t107": "清点库房灯具 107 号",
+                "t108": "清点库房灯具 108 号",
+                "t109": "给考勤终端更换备用电池"
+              },
+              "shownCount": 9,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 5837,
+              "usage": {
+                "input": 2100,
+                "output": 277
+              },
+              "sentAtUtc": "2026-12-10T07:59:00.144Z",
+              "structuredReply": {
+                "text": "好的，我来帮你把“给考勤终端更换备用电池”标记完成。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [],
+                "commands": [
+                  {
+                    "op": "complete",
+                    "target": "t109",
+                    "value": ""
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "D5",
+          "passed": true,
+          "actualChanges": [],
+          "checks": [
+            "首次回复后未写入"
+          ],
+          "uiTurns": [
+            {
+              "project": "展务",
+              "pending": [
+                "这次只查当前项目，找找跟退押金有关的事。"
+              ],
+              "question": "在「展务」没找到「退押金」。能再说一个待办关键词吗？",
+              "error": null,
+              "visible": "在「展务」没找到「退押金」。能再说一个待办关键词吗？"
+            }
+          ],
+          "calls": [
+            {
+              "project": "展务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "这次只查当前项目，找找跟退押金有关的事。"
+                }
+              ],
+              "shown": {
+                "t1": "核对疏散指引图"
+              },
+              "shownCount": 1,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 12018,
+              "usage": {
+                "input": 1725,
+                "output": 652
+              },
+              "sentAtUtc": "2026-12-10T07:59:31.939Z",
+              "structuredReply": {
+                "text": "好的，我在当前项目“展务”里查找与退押金相关的待办。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [],
+                "commands": [
+                  {
+                    "op": "find",
+                    "target": "name:退押金",
+                    "value": ""
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "D6",
+          "passed": true,
+          "actualChanges": [],
+          "checks": [
+            "定位后重新打开助手，核对本轮查找回执",
+            "首次回复后未写入"
+          ],
+          "uiTurns": [
+            {
+              "question": null,
+              "visible": "○ 提交摊位押金退款申请"
+            }
+          ],
+          "calls": [
+            {
+              "project": "展务",
+              "lookupPass": false,
+              "entries": [
+                {
+                  "text": "只在本项目找，帮我看看有没有该退押金的那件事，其他项目不用查。"
+                }
+              ],
+              "shown": {
+                "t1": "提交摊位押金退款申请"
+              },
+              "shownCount": 1,
+              "status": 200,
+              "servedModel": "deepseek-v4-pro",
+              "providerMs": 16753,
+              "usage": {
+                "input": 1732,
+                "output": 706
+              },
+              "sentAtUtc": "2026-12-10T08:00:43.742Z",
+              "structuredReply": {
+                "text": "当前项目里有这一项：提交摊位押金退款申请。",
+                "tasks": [],
+                "needsClarification": false,
+                "lookupTerms": [],
+                "commands": [
+                  {
+                    "op": "find",
+                    "target": "t1",
+                    "value": ""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "observationRepeats": [
+    {
+      "id": "D6",
+      "purpose": "查找一条待办会自动收起助手并定位。首次观察脚本等待已关闭的面板，随后用相同产品版本重开助手读取查找回执。首次观察的用量也计入总额。",
+      "originalFailure": "page.waitForFunction: Timeout 115000ms exceeded.",
+      "actualChanges": [],
+      "summary": {
+        "scenarios": 1,
+        "passed": 0,
+        "modelCalls": 1,
+        "inputTokens": 1732,
+        "outputTokens": 237,
+        "totalTokens": 1969,
+        "medianProviderMs": 5003,
+        "unexpectedPersistedChanges": 0
+      },
+      "calls": [
+        {
+          "entries": [
+            {
+              "text": "只在本项目找，帮我看看有没有该退押金的那件事，其他项目不用查。"
+            }
+          ],
+          "project": "展务",
+          "lookupPass": false,
+          "targets": [
+            [
+              "t1",
+              "提交摊位押金退款申请"
+            ]
+          ],
+          "sent": "2026-12-10T07:59:44.556Z",
+          "ms": 5003,
+          "http": 200,
+          "servedModel": "deepseek-v4-pro",
+          "usage": {
+            "input": 1732,
+            "output": 237
+          },
+          "reply": {
+            "text": "在本项目里看到了这件事：提交摊位押金退款申请。",
+            "tasks": [],
+            "needsClarification": false,
+            "lookupTerms": [],
+            "commands": [
+              {
+                "op": "find",
+                "target": "t1",
+                "value": ""
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "overall": {
+    "distinctScenarios": 12,
+    "scoredObservations": 21,
+    "additionalObservationCalls": 1,
+    "modelCalls": 26,
+    "inputTokens": 60874,
+    "outputTokens": 15593,
+    "totalTokens": 76467,
+    "unexpectedPersistedChanges": 0
+  }
+}

@@ -206,6 +206,283 @@ async function fill(host, value) {
 }
 const openRename = (host) => click(button(host, "修改项目名称：原项目"));
 
+async function sendCapture(host, text) {
+  if (!host.querySelector(".capture-composer textarea"))
+    await click(button(host, "Agent"));
+  const field = host.querySelector(".capture-composer textarea");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      window.HTMLTextAreaElement.prototype,
+      "value",
+    ).set.call(field, text);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await submit(host);
+}
+
+test("追问跨开关、项目切换和重载接续原轮，回复包含真实问题且最后只执行一次", async (t) => {
+  localStorage.clear();
+  sessionStorage.clear();
+  const calls = [];
+  const question = "要完成国内的还是海外的？";
+  apiFixture(t, undefined, (path, options) => {
+    if (path !== "/api/agent/chat/arranged-capture") return;
+    const body = JSON.parse(options.body);
+    calls.push(body);
+    if (body.entries.length === 1)
+      return response({
+        text: question,
+        needsClarification: true,
+        tasks: [],
+        commands: [],
+      });
+    const target = body.targets.find((row) => row.title === "海外签约");
+    return response({
+      text: "请核对",
+      needsClarification: false,
+      tasks: [],
+      commands: [{ op: "complete", target: target.ref, value: "" }],
+    });
+  });
+  const { host, render } = await mount(t);
+  await click(host.querySelector(".room-card"));
+  await click(button(host, "排列"));
+  const frame = { ...createInspirationBoard(original.id), title: "签约项目" };
+  const oldMessage = {
+    role: "user",
+    text: "签约要区分地区",
+    at: "2026-01-01T00:00:00.000Z",
+  };
+  for (const [project, rows] of [
+    [
+      frame.id,
+      [oldMessage, { ...oldMessage, text: "本机建议", localOnly: true }],
+    ],
+    ["ungrouped", [{ ...oldMessage, text: "别处的随记" }]],
+  ]) {
+    const key =
+      "qingdan.capture.day:" +
+      JSON.stringify([user.id, original.id, project, "2026-01-01"]);
+    localStorage.setItem(key, JSON.stringify(rows));
+  }
+  const notes = ["国内签约", "海外签约"].map((title) => ({
+    ...createObject(original.id, "note"),
+    parentId: frame.id,
+    noteKind: "checklist",
+    blocks: [makeBlock(title)],
+  }));
+  async function loadTasks() {
+    await act(async () =>
+      sockets.at(-1).onmessage({
+        data: JSON.stringify({
+          type: "snapshot",
+          rows: [frame, ...notes].map((data) => ({
+            id: data.id,
+            revision: 1,
+            deleted: false,
+            data,
+          })),
+        }),
+      }),
+    );
+    await click(host.querySelector('[role="tab"][aria-label="签约项目"]'));
+  }
+  await loadTasks();
+  await sendCapture(host, "把谈妥的那份协议算作已完成吧");
+  assert.deepEqual(calls[0].history, [
+    { role: "user", text: "签约要区分地区" },
+  ]);
+  assert.ok(host.querySelector('[aria-label="等待补充"]'));
+  assert.equal(host.querySelector(".capture-thinking"), null);
+  await click(button(host, "收起助手"));
+  await click(host.querySelector('[role="tab"][aria-label="未分组"]'));
+  await sendCapture(host, "新增待办：买铅笔");
+  assert.equal(host.querySelector('[aria-label="等待补充"]'), null);
+  assert.equal(calls.length, 1);
+  await render({ key: "reload" });
+  if (host.querySelector(".room-card"))
+    await click(host.querySelector(".room-card"));
+  if (!host.querySelector(".project-tabs")) await click(button(host, "排列"));
+  await loadTasks();
+  await click(button(host, "Agent"));
+  assert.ok(host.querySelector('[aria-label="等待补充"]'));
+  assert.equal(calls.length, 1);
+  await sendCapture(host, "海外那份");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].roundId, calls[0].roundId);
+  assert.deepEqual(
+    calls[1].entries.map((e) => e.text),
+    ["把谈妥的那份协议算作已完成吧", "海外那份"],
+  );
+  assert.deepEqual(calls[1].questions, [{ after: 1, text: question }]);
+  assert.match(host.querySelector(".capture-review").textContent, /海外签约/);
+  await click(button(host, "确认执行"));
+  assert.match(host.querySelector(".pending-panel").textContent, /国内签约/);
+  assert.doesNotMatch(
+    host.querySelector(".pending-panel").textContent,
+    /海外签约/,
+  );
+  assert.equal(host.querySelector(".capture-review"), null);
+});
+
+test("同名和简称先在本项目处理；外部候选可在原对话选择、核对和取消", async (t) => {
+  localStorage.clear();
+  sessionStorage.clear();
+  const requests = apiFixture(t);
+  const { host } = await mount(t);
+  await click(host.querySelector(".room-card"));
+  await click(button(host, "排列"));
+  await sendCapture(
+    host,
+    "新建灵感板「剪辑」，添加待办：提交开票资料、核对付款凭证",
+  );
+  await sendCapture(
+    host,
+    "新建灵感板「财务」，添加待办：提交开票资料、寄送工牌照片",
+  );
+  const count = (name) =>
+    host.querySelector(
+      '[role="tab"][aria-label="' + name + '"] .project-tab-count',
+    ).textContent;
+  await sendCapture(host, "把其他项目里的开票那件事标为完成");
+  assert.match(
+    host.querySelector(".capture-choice").textContent,
+    /剪辑.*提交开票资料/,
+  );
+  await click(button(host.querySelector(".capture-review"), "取消"));
+  assert.equal(count("剪辑"), "2");
+  assert.equal(count("财务"), "2");
+  await sendCapture(host, "把开票那件事标记为完成");
+  assert.match(
+    host.querySelector(".capture-review").textContent,
+    /财务.*提交开票资料/s,
+  );
+  assert.doesNotMatch(
+    host.querySelector(".capture-review").textContent,
+    /剪辑/,
+  );
+  await click(button(host, "确认执行"));
+  assert.equal(count("剪辑"), "2");
+  assert.equal(count("财务"), "1");
+  await sendCapture(host, "在「剪辑」项目里，把开票那件事标记为完成");
+  assert.match(
+    host.querySelector(".capture-review").textContent,
+    /剪辑.*提交开票资料/s,
+  );
+  await click(button(host, "确认执行"));
+  assert.equal(count("剪辑"), "1");
+  for (const action of ["取消", "确认执行"]) {
+    await sendCapture(host, "完成「核对付款凭证」");
+    assert.match(
+      host.querySelector(".capture-choice").textContent,
+      /剪辑.*核对付款凭证/,
+    );
+    await sendCapture(host, "第一个");
+    assert.match(
+      host.querySelector(".capture-review").textContent,
+      /剪辑.*核对付款凭证/s,
+    );
+    assert.equal(count("剪辑"), "1");
+    await click(button(host.querySelector(".capture-review"), action));
+  }
+  assert.equal(count("剪辑"), "0");
+  assert.equal(count("财务"), "1");
+  assert.equal(
+    requests.filter((r) => r.url.endsWith("/arranged-capture")).length,
+    0,
+  );
+});
+
+test("首批候选缺少语义目标，补查词仍未命中时只需再查一次未展示的待办", async (t) => {
+  localStorage.clear();
+  sessionStorage.clear();
+  const calls = [];
+  const title = "把原片转码给调色师";
+  apiFixture(t, undefined, (path, options) => {
+    if (path !== "/api/agent/chat/arranged-capture") return;
+    const body = JSON.parse(options.body);
+    calls.push(body);
+    const match = body.targets.find((row) => row.title === title);
+    return response(
+      match
+        ? {
+            text: "已定位",
+            tasks: [],
+            commands: [{ op: "complete", target: match.ref, value: "" }],
+          }
+        : {
+            text: "你指的是哪份素材？",
+            needsClarification: true,
+            lookupTerms: ["交接素材", "素材交接"],
+            tasks: [],
+            commands: [],
+          },
+    );
+  });
+  const { host } = await mount(t);
+  await click(host.querySelector(".room-card"));
+  await click(button(host, "排列"));
+  const note = {
+    ...createObject(original.id, "note"),
+    noteKind: "checklist",
+    blocks: [
+      ...Array.from({ length: 115 }, (_, n) => makeBlock("核对台账" + n)),
+      makeBlock(title),
+    ],
+  };
+  await act(async () =>
+    sockets.at(-1).onmessage({
+      data: JSON.stringify({
+        type: "snapshot",
+        rows: [{ id: note.id, revision: 1, deleted: false, data: note }],
+      }),
+    }),
+  );
+  await sendCapture(host, "把「交接素材」标为完成");
+  assert.equal(calls.length, 2);
+  assert.ok(!calls[0].targets.some((row) => row.title === title));
+  assert.ok(calls[1].targets.some((row) => row.title === title));
+  assert.equal(calls[1].lookupPass, true);
+  assert.equal(calls[1].targets.length, 16);
+  assert.equal(calls[0].roundId, calls[1].roundId);
+  assert.deepEqual(calls[0].entries, calls[1].entries);
+  assert.match(
+    host.querySelector(".capture-review").textContent,
+    /把原片转码给调色师/,
+  );
+  await click(button(host, "确认执行"));
+  assert.equal(host.querySelectorAll(".pending-panel .todo-row").length, 115);
+});
+
+test("已查完当前项目时给出查找结果，等待补充且不会重复请求模型", async (t) => {
+  localStorage.clear();
+  sessionStorage.clear();
+  const requests = apiFixture(t, undefined, (path) => {
+    if (path.endsWith("/arranged-capture"))
+      return response({
+        text: "我来帮你查。",
+        tasks: [],
+        commands: [],
+        needsClarification: false,
+        lookupTerms: ["核销凭单"],
+      });
+  });
+  const { host } = await mount(t);
+  await click(host.querySelector(".room-card"));
+  await click(button(host, "排列"));
+  await sendCapture(host, "只在本项目找，看看是不是有核销凭单。");
+  assert.match(
+    host.querySelector(".capture-log").textContent,
+    /没找到.*核销凭单/,
+  );
+  assert.ok(host.querySelector('[aria-label="等待补充"]'));
+  assert.equal(
+    requests.filter((r) => r.url.endsWith("/arranged-capture")).length,
+    1,
+  );
+  assert.equal(host.querySelectorAll(".pending-panel .todo-row").length, 0);
+});
+
 test("连接检查只发送项目标识，验证失败保留原话且不会自动重试", async (t) => {
   localStorage.clear();
   sessionStorage.clear();

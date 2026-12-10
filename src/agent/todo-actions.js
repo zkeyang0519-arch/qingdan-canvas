@@ -35,6 +35,11 @@ import {
 } from "./todo-language.js";
 import { reviewGeneratedChildren, taskEstimate } from "./task-breakdown.js";
 import { isWorkspaceOp, prepareWorkspaceChange } from "./workspace-actions.js";
+import { choiceFromText } from "./task-lookup.js";
+import {
+  projectSearchScope,
+  matchingTaskTitles,
+} from "../../shared/agent/task-matching.js";
 
 const viewOps = new Set([
   "find",
@@ -150,6 +155,17 @@ export function normalizeAnswer(answer, zone, job) {
     );
     return { op: c.op, target: c.target.trim(), value: c.value.trim() };
   });
+  const empty = !tasks.length && !commands.length;
+  const needsClarification =
+    answer.needsClarification ??
+    (empty &&
+      /[？?]\s*$|请(?:告诉我|说明|补充|指定|提供|选择|给出|确认一下)|你指的是哪/u.test(
+        answer.text || "",
+      ));
+  requireValue(
+    !needsClarification || empty,
+    "助手需要补充信息，请先核对这次回复。",
+  );
   if (
     job &&
     (tasks.length || commands.length) &&
@@ -168,8 +184,50 @@ export function normalizeAnswer(answer, zone, job) {
     text: answer.text || "",
     tasks,
     commands,
+    ...(needsClarification && { needsClarification: true }),
     ...(answer.confirm === true && { confirm: true }),
   };
+}
+
+function taskBranch(rows, rootIds, key, parent) {
+  const ids = new Set(rootIds);
+  const children = new Map();
+  for (const row of rows) {
+    if (!row[parent]) continue;
+    if (!children.has(row[parent])) children.set(row[parent], []);
+    children.get(row[parent]).push(row[key]);
+  }
+  for (const id of ids) {
+    for (const child of children.get(id) || []) ids.add(child);
+  }
+  return rows.filter((row) => ids.has(row[key]));
+}
+
+function completeOnlyParents(entries = [], command, singleCompletion) {
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const text = entries[index].text.replace(
+      /[「“『"][^」”』"]*[」”』"]/gu,
+      "〔目标〕",
+    );
+    if (
+      /子(?:项|任务|待办).{0,6}(?:也|一并|一起|全部|都)(?:标为|标记为|算)?(?:已?完成|勾上)/u.test(
+        text,
+      )
+    )
+      return false;
+    if (
+      /(?:只|仅)(?:把|完成|勾选|标记|处理)*(?:这[个项条]|该)?(?:父(?:项|任务|待办)|〔目标〕本身)|子(?:待办|任务|项)(?:先|都|暂时)?(?:保持|保留|别|不(?:用|要|动|变|勾|完成))|(?:保留|不动|不勾|不要(?:完成|勾选))子(?:项|任务|待办)|下面的.{0,5}(?:别动|不动|留着)/u.test(
+        text,
+      )
+    )
+      return singleCompletion || command.value === "self";
+    if (
+      command.value === "self" &&
+      /只|仅|排除|除了|保留|本身|别动/u.test(text)
+    )
+      return true;
+  }
+  return false;
 }
 
 function locateOutside(state, boardId, pageId, op, name) {
@@ -253,10 +311,28 @@ export function prepareOperations(
       (p) => p.id === pageId,
     );
   const page = requireValue(project(state), "原项目已不在清单中。");
+  const projectScope = projectSearchScope(job.entries);
+  const outsideOnly =
+    !job.scopeExplicit &&
+    projectScope === "others" &&
+    plan.commands.length === 1 &&
+    !plan.tasks.length &&
+    (isTaskField(plan.commands[0].op) ||
+      ["rename", "find"].includes(plan.commands[0].op));
+  if (
+    outsideOnly &&
+    /^(?:selected|pending|done|(?:openChildren|children|tree):.+)$/.test(
+      plan.commands[0].target,
+    )
+  )
+    throw Object.assign(Error("要处理哪个项目里的待办？"), {
+      clarification: true,
+    });
   const fresh = snapshotTasks(page);
   const latest = new Map(fresh.map((t) => [t.id, t]));
   const existing = new Map(snapshot.map((t) => [t.ref, t]));
   const refsById = new Map(snapshot.map((t) => [t.id, t]));
+  let approximate = false;
   const newRefs = plan.tasks.map((item, i) => ({
     ref: "n" + (i + 1),
     title: item.title,
@@ -298,15 +374,97 @@ export function prepareOperations(
         "新待办的引用无效。",
       );
     const ref = existing.get(token);
+    if (/^t\d+$/.test(token))
+      requireValue(ref, "待办引用无效，请重新指定目标。");
     const name = ref?.title ?? token.replace(/^name:/, "");
-    const matches = snapshot.filter((t) => t.title === name);
-    if (!matches.length)
-      throw Error("没找到" + quote(name) + "，请使用当前项目的完整待办名称。");
+    const command = plan.commands.find((_, index) => slot === "target" + index);
+    const eligible = (rows) =>
+      rows.filter((t) =>
+        command?.op === "complete"
+          ? !t.done
+          : command?.op === "reopen"
+            ? t.done
+            : true,
+      );
+    let matches = outsideOnly ? [] : snapshot.filter((t) => t.title === name);
+    if (!outsideOnly && !matches.length) {
+      matches = matchingTaskTitles(eligible(snapshot), name);
+      approximate = true;
+    }
+    if (!matches.length) {
+      const elsewhere =
+        !job.scopeExplicit &&
+        projectScope !== "current" &&
+        !plan.tasks.length &&
+        plan.commands.length === 1 &&
+        command &&
+        (isTaskField(command.op) ||
+          command.op === "rename" ||
+          command.op === "find");
+      if (elsewhere) {
+        const options = pages
+          .filter((p) => p.id !== pageId)
+          .flatMap((p) => {
+            const rows = snapshotTasks(p);
+            const candidates = eligible(rows);
+            const primary = matchingTaskTitles(candidates, name);
+            const found = primary.length
+              ? primary
+              : [
+                  ...new Set(
+                    (plan.lookupTerms || []).flatMap((term) =>
+                      matchingTaskTitles(candidates, term),
+                    ),
+                  ),
+                ];
+            return found.map((t) => ({
+              id: JSON.stringify([p.id, t.id]),
+              taskId: t.id,
+              pageId: p.id,
+              stamp: t.stamp,
+              label:
+                p.title +
+                " · " +
+                t.title +
+                " · " +
+                (rows.find((r) => r.ref === t.parent)?.title || "独立待办") +
+                " · 第 " +
+                (rows.indexOf(t) + 1) +
+                " 条",
+            }));
+          });
+        if (options.length)
+          throw Object.assign(Error("请选择目标项目和待办"), {
+            choice: {
+              slot,
+              name: outsideOnly
+                ? "其他项目中匹配" + quote(name) + "的待办："
+                : "「" +
+                  page.title +
+                  "」里没找到" +
+                  quote(name) +
+                  "。其他项目有以下候选：",
+              options,
+            },
+          });
+      }
+      throw Object.assign(
+        Error(
+          (outsideOnly ? "在其他项目" : "在" + quote(page.title)) +
+            "没找到" +
+            quote(name) +
+            (projectScope === "current" || job.scopeExplicit
+              ? "。能再说一个待办关键词吗？"
+              : "。能再说一个关键词或说明它属于哪个项目吗？"),
+        ),
+        { clarification: true },
+      );
+    }
     if (matches.length === 1) return check(matches[0]);
     const chosen = matches.find((t) => t.id === answers[slot]);
     if (chosen) return check(chosen);
     const selected = matches.filter((t) => t.selected);
-    if (selected.length === 1 && selected[0].id === ref?.id)
+    if (selected.length === 1 && (!ref || selected[0].id === ref.id))
       return check(selected[0]);
     const choice = {
       slot,
@@ -314,6 +472,8 @@ export function prepareOperations(
       options: matches.map((t) => ({
         id: t.id,
         label:
+          t.title +
+          " · " +
           (t.done ? "已完成" : "未完成") +
           "第 " +
           (snapshot.filter((r) => r.done === t.done).indexOf(t) + 1) +
@@ -329,7 +489,15 @@ export function prepareOperations(
           (t.locked ? " · 已锁定" : ""),
       })),
     };
-    throw Object.assign(Error("请选择同名待办"), { choice });
+    if (
+      ref &&
+      plan.local === false &&
+      job.questions?.length &&
+      job.questions.at(-1).after === job.entries.length - 1 &&
+      choiceFromText(choice, job.entries.at(-1).text)?.id === ref.id
+    )
+      return check(ref);
+    throw Object.assign(Error("请选择目标待办"), { choice });
   }
   function targets(token, slot) {
     if (["pending", "done", "selected"].includes(token)) {
@@ -351,13 +519,7 @@ export function prepareOperations(
             t.parent === root.ref && (match[1] !== "openChildren" || !t.done),
         )
         .map(check);
-    const branch = new Set([root.ref]);
-    for (let n = 0; n < branch.size; n++) {
-      const before = branch.size;
-      for (const t of snapshot) if (branch.has(t.parent)) branch.add(t.ref);
-      if (before === branch.size) break;
-    }
-    return snapshot.filter((t) => branch.has(t.ref)).map(check);
+    return taskBranch(snapshot, [root.ref], "ref", "parent").map(check);
   }
   if (plan.commands.some((c) => isWorkspaceOp(c.op))) {
     requireValue(
@@ -505,11 +667,47 @@ export function prepareOperations(
       independent.has(op) ||
       external.has(op) ||
       (op === "saveQuick" && !target);
-    const items = noTarget ? [] : targets(target, "target" + index);
+    let items = noTarget ? [] : targets(target, "target" + index);
     requireValue(
       noTarget || items.length,
       "没有符合条件的待办，清单保持原样。",
     );
+    if (
+      op === "complete" &&
+      !completeOnlyParents(
+        job.entries,
+        c,
+        commands.filter((cmd) => cmd.op === "complete").length === 1,
+      )
+    ) {
+      const roots = items.map((t) => t.id);
+      const originalBranch = taskBranch(
+        snapshot,
+        items.map((t) => t.ref),
+        "ref",
+        "parent",
+      );
+      const liveBranch = taskBranch(page.tasks, roots, "key", "parentKey");
+      requireValue(liveBranch.length === originalBranch.length, stale);
+      const originalIds = new Set(originalBranch.map((t) => check(t).id));
+      requireValue(
+        liveBranch.every((t) => originalIds.has(t.key)),
+        stale,
+      );
+      const branch =
+        next === state
+          ? liveBranch
+          : taskBranch(project(next).tasks, roots, "key", "parentKey");
+      const direct = new Set(roots);
+      const childCount = branch.filter(
+        (t) => !direct.has(t.key) && !t.block.done,
+      ).length;
+      if (childCount) {
+        approve = true;
+        lines.push("同时完成 " + childCount + " 项下级待办");
+      }
+      items = branch.filter((t) => !t.block.done).map((t) => ({ id: t.key }));
+    }
     steps += Math.max(1, items.length);
     requireValue(steps <= 200, "一次最多操作 200 项，请分批处理。");
     if (protectedOps.has(op) || (!simple.has(op) && (!plan.local || steps > 1)))
@@ -639,6 +837,19 @@ export function prepareOperations(
         );
       }
       if (op === "moveProject") {
+        if (plan.local === false && !createdProject)
+          requireValue(
+            projectScope !== "current" &&
+              job.entries.some(
+                (e) =>
+                  e.text.includes(value) ||
+                  (value === "未分组" &&
+                    /板外|项目外|移出项目|(?:移|搬|挪)回(?:主)?画布/u.test(
+                      e.text,
+                    )),
+              ),
+            "请说明要移到哪个项目。",
+          );
         const matches = panePages(next, boardId).pages.filter(
           (p) => p.title === value,
         );
@@ -776,7 +987,7 @@ export function prepareOperations(
     next,
     lines,
     ui,
-    approve,
+    approve: approve || approximate,
     created,
     createdProject,
     effects,

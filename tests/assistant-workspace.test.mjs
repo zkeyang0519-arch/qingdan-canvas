@@ -199,6 +199,46 @@ test("全局搜索和跨项目批量修改只覆盖明确的匹配范围并整�
   );
 });
 
+test("普通搜索先返回本项目结果，本地缺失才扩大；限定当前项目时停止", () => {
+  const { run, state } = fixture();
+  const search = (keyword) => ({
+    text: "搜索",
+    tasks: [],
+    commands: [{ op: "searchAll", target: "", value: keyword }],
+  });
+  assert.deepEqual(
+    run("查一下合同", state, "a", { model: search("合同") }).ui.hits.map(
+      (h) => h.project,
+    ),
+    ["一组"],
+  );
+  assert.deepEqual(
+    run("查一下审核", state, "a", { model: search("审核") }).ui.hits.map(
+      (h) => h.project,
+    ),
+    ["二组"],
+  );
+  assert.deepEqual(
+    run("只在本项目查审核", state, "a", { model: search("审核") }).ui.hits,
+    [],
+  );
+  const batch = {
+    text: "批量",
+    tasks: [],
+    commands: [
+      {
+        op: "batchUpdate",
+        target: "*",
+        value: JSON.stringify({ op: "complete", value: "", filter: "pending" }),
+      },
+    ],
+  };
+  assert.throws(
+    () => run("把这个项目的待办都完成", state, "a", { model: batch }),
+    /哪些项目/,
+  );
+});
+
 test("只抽出清单一项，原备注、截止和任务 ID 不丢，兄弟项不移动", () => {
   const { run, source, intro, read } = fixture();
   const key = source.blocks[1].id;
@@ -249,13 +289,15 @@ test("模型计划也须核对范围，拒绝未支持的批量命令、目标�
       },
     ],
   };
-  const change = run("核对两组合同", state, "a", { model });
+  assert.throws(() => run("核对两组合同", state, "a", { model }), /哪些项目/);
+  const instruction = "把「一组」和「二组」里标题包含合同的待办标为完成";
+  const change = run(instruction, state, "a", { model });
   assert.ok(change.approve);
   assert.equal(change.scope, "一组、二组");
   assert.equal(source.blocks[1].done, false);
   source.blocks[1].remark.text = "协作者刚刚改过";
   assert.notEqual(
-    run("核对两组合同", state, "a", { model }).signature,
+    run(instruction, state, "a", { model }).signature,
     change.signature,
   );
   model.commands[0].value = JSON.stringify({

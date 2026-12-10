@@ -9,6 +9,8 @@ import {
 } from "../../shared/agent/capture-routing.js";
 import { splitRequest } from "./task-breakdown.js";
 import { workspaceRequest } from "./workspace-language.js";
+import { lookupText } from "../../shared/agent/task-matching.js";
+import { otherProjectLookup, singleTaskLookup } from "./task-lookup.js";
 
 // Only send short, round-local references. Object IDs, the recycle bin,
 // personal reviews, clipboard and full remarks stay on the device.
@@ -51,13 +53,15 @@ export function snapshotTasks(page, selected = []) {
   }));
 }
 
-export function modelTargets(job) {
+export function modelTargets(job, lookupTerms = [], seenRefs) {
   const route = captureRoute(job.entries);
   const picked = relevantTargets(
     job.snapshot,
     job.entries,
     route,
     route.split ? splitRequest(job)?.target?.ref : null,
+    lookupTerms,
+    seenRefs,
   );
   const date = (at) =>
     at
@@ -194,7 +198,13 @@ export function projectCreationInput(job) {
 }
 
 function createProjectRequest(raw, named) {
-  if (!raw) return { tasks: [], commands: [], text: boardNameQuestion };
+  if (!raw)
+    return {
+      tasks: [],
+      commands: [],
+      text: boardNameQuestion,
+      needsClarification: true,
+    };
   const parts = raw.match(
     /^([「“『"][^」”』"]+[」”』"]|[^「“『"」”』，,、；;\n]+?)(?:[，,；;\n]\s*|\s*(?=并(?:且)?(?:把|将|添加|新增|新建))|$)([\s\S]*)$/u,
   );
@@ -260,8 +270,25 @@ function specifiedTime(text, job) {
 // Use local commands only for fully specified instructions. Open-ended
 // planning, dates in prose and multi-turn instructions go through BYOK.
 export function directRequest(job) {
+  if (
+    job.entries.length === 2 &&
+    job.questions?.[0]?.text === boardNameQuestion &&
+    projectCreationInput({ ...job, entries: job.entries.slice(0, 1) }) === ""
+  ) {
+    const name = job.entries[1].text
+      .trim()
+      .replace(/^(?:叫做?|取名为?|命名为|名字叫|名称为)/u, "");
+    if (
+      name &&
+      name.length <= 80 &&
+      !/[，,；;\n？?。]|(?:取消|不要|不建|算了|改为|换成|等等|先别)|^(?:请|帮我|新增待办|新建|添加待办|删除|完成|把|将)/u.test(
+        name,
+      )
+    )
+      return createProjectRequest(name, () => null);
+  }
   if (job.entries.length !== 1 || !job.snapshot) return null;
-  const text = commandText(job.entries[0].text);
+  const text = commandText(job.scopedText ?? job.entries[0].text);
   if (asksAboutBoardRecovery(text))
     return { tasks: [], commands: [], text: boardRecoveryHelp };
   if (
@@ -274,6 +301,9 @@ export function directRequest(job) {
     /[?？]|^(能否|怎么|如何|不要|别|如果|可不可以|可否|是否|为什么)/.test(text)
   )
     return null;
+  const outside = !job.scopeExplicit && otherProjectLookup(text);
+  if (outside)
+    return { ...command(outside.op, "name:" + outside.query), confirm: true };
   const named = (value) => {
     const title = unquote(value);
     if (/^(这条|这个|当前|它|该)(待办|任务|事项|便签|清单)?$/.test(title)) {
@@ -531,6 +561,23 @@ export function directRequest(job) {
     return op === "saveQuick"
       ? command(op, "", unquote(m[1]))
       : command(op, unquote(m[1]));
+  }
+  const lookup = singleTaskLookup(text);
+  if (lookup) {
+    const eligible = job.snapshot.filter(
+      (row) => lookup.op === "find" || row.done === (lookup.op === "reopen"),
+    );
+    const query = lookupText(lookup.query);
+    if (
+      lookup.quoted ||
+      !eligible.length ||
+      (query.length >= 2 &&
+        eligible.some((t) => lookupText(t.title).includes(query)))
+    )
+      return {
+        ...command(lookup.op, "name:" + lookup.query),
+        confirm: lookup.op !== "find",
+      };
   }
   return null;
 }

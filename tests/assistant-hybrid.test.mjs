@@ -149,8 +149,8 @@ test("普通聊天、单一跟进、复合修改与确实无法分类的指令�
   const examples = [
     ["刚刚去跑步了。", "capture", 0],
     ["明天下午催我把预算交上来", "focused", 7],
-    ["给「报价」换个标题并把截止日期调整到明晚", "balanced", 30],
-    ["上次那条记录能不能改一下", "full", 73],
+    ["给「报价」换个标题并把截止日期调整到明晚", "balanced", 29],
+    ["上次那条记录能不能改一下", "full", 58],
   ];
   for (const [text, mode, n] of examples) {
     const route = captureRoute(entries(text));

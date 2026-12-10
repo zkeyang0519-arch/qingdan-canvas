@@ -15,6 +15,15 @@ import { directRequest, modelTargets, snapshotTasks } from "./todo-language.js";
 import { normalizeAnswer, prepareOperations } from "./todo-actions.js";
 import { runTodoUI } from "./todo-ui.js";
 import { checkAssistantConnection } from "./assistant-connection.js";
+import {
+  choiceFromText,
+  namedTaskProject,
+  singleTaskLookup,
+} from "./task-lookup.js";
+import {
+  matchingTaskTitles,
+  projectSearchScope,
+} from "../../shared/agent/task-matching.js";
 
 export function localDay(at = new Date()) {
   const d = new Date(at);
@@ -51,10 +60,48 @@ function dayKey(account, canvas, project, day) {
   );
 }
 
+const originOf = (round) => round?.originId ?? round?.pageId;
+function withQuestion(round, text) {
+  const after = round.entries.length;
+  return [
+    ...(round.questions || []).filter((q) => q.after !== after),
+    { after, text: text.slice(0, 1500) },
+  ].slice(-12);
+}
+
+function recentHistory(account, canvas, project, today, cache) {
+  const prefix =
+    "qingdan.capture.day:" +
+    JSON.stringify([account, canvas, project]).slice(0, -1) +
+    ',"';
+  const latestKey = dayKey(account, canvas, project, today);
+  const rowsFor = (key) =>
+    (cache.get(key) ?? readStored("localStorage", key, [])).filter(
+      (row) => !row.localOnly,
+    );
+  let rows = rowsFor(latestKey).slice(-12);
+  if (rows.length < 12) {
+    const keys = new Set(cache.keys());
+    try {
+      for (let i = 0; i < localStorage.length; i++)
+        keys.add(localStorage.key(i));
+    } catch {}
+    for (const key of [...keys]
+      .filter((key) => key?.startsWith(prefix) && key < latestKey)
+      .sort()
+      .reverse()) {
+      rows = [...rowsFor(key).slice(-(12 - rows.length)), ...rows];
+      if (rows.length === 12) break;
+    }
+  }
+  return rows.map(({ role, text }) => ({ role, text: text.slice(0, 2000) }));
+}
+
 export function useArrangedCapture({
   account,
   canvas,
   page,
+  pages = [],
   workspace,
   onTodosAdded,
   onProjectCreated,
@@ -68,11 +115,20 @@ export function useArrangedCapture({
   enabled = true,
   request = api,
 }) {
-  const storageKey =
-    "qingdan.capture.pending:" + JSON.stringify([account, canvas]);
-  const [job, setJob] = useState(() =>
-    readStored("sessionStorage", storageKey, null),
-  );
+  const pendingKey = (id) =>
+    "qingdan.capture.pending:" +
+    JSON.stringify(id ? [account, canvas, id] : [account, canvas]);
+  const parked = useRef(new Map());
+  function storedJob(id) {
+    if (!id) return null;
+    const saved =
+      parked.current.get(id) ??
+      readStored("sessionStorage", pendingKey(id), null);
+    if (saved && originOf(saved) === id) return saved;
+    const legacy = readStored("sessionStorage", pendingKey(), null);
+    return originOf(legacy) === id ? legacy : null;
+  }
+  const [job, setJob] = useState(() => storedJob(page?.id));
   const current = useRef(job);
   const live = useRef(null);
   live.current = {
@@ -94,8 +150,9 @@ export function useArrangedCapture({
   const [date, setDate] = useState(() => localDay());
   const [historyVersion, refreshHistory] = useState(0);
   const cache = useRef(new Map());
-  const targetId = job?.pageId ?? page?.id;
-  const targetTitle = job?.pageTitle ?? page?.title;
+  const targetId = page?.id ?? originOf(job);
+  const visibleJob = job && originOf(job) === targetId ? job : null;
+  const targetTitle = visibleJob?.pageTitle ?? page?.title;
   const logKey = dayKey(account, canvas, targetId, date);
   if (targetId && !cache.current.has(logKey))
     cache.current.set(logKey, readStored("localStorage", logKey, []));
@@ -118,7 +175,7 @@ export function useArrangedCapture({
     try {
       const report = await checkAssistantConnection(
         request,
-        { canvasId: canvas, sectionId: job.pageId },
+        { canvasId: canvas, sectionId: originOf(job) },
         {
           accountId: account,
           signal: controller.signal,
@@ -133,20 +190,32 @@ export function useArrangedCapture({
     }
   }
 
-  function persistJob(next) {
+  function persistJob(next, id = originOf(next ?? current.current)) {
+    if (!id) return;
+    if (next) parked.current.set(id, next);
+    else parked.current.delete(id);
     try {
-      if (next) sessionStorage.setItem(storageKey, JSON.stringify(next));
-      else sessionStorage.removeItem(storageKey);
+      if (next) sessionStorage.setItem(pendingKey(id), JSON.stringify(next));
+      else sessionStorage.removeItem(pendingKey(id));
+      if (originOf(readStored("sessionStorage", pendingKey(), null)) === id)
+        sessionStorage.removeItem(pendingKey());
     } catch {
       setNotice("浏览器存储不可用，请在本页完成这轮整理。");
     }
   }
 
   function saveJob(next) {
-    current.current = next;
     persistJob(next);
+    current.current = next;
     setJob(next);
   }
+
+  useEffect(() => {
+    setNotice("");
+    if (!targetId || originOf(current.current) === targetId) return;
+    const saved = storedJob(targetId);
+    if (saved) saveJob(saved);
+  }, [targetId]);
 
   function record(project, message) {
     const key = dayKey(account, canvas, project, localDay(message.at));
@@ -187,7 +256,7 @@ export function useArrangedCapture({
     localOnly = false,
     extra = {},
   ) {
-    record(round.pageId, {
+    record(originOf(round), {
       id: round.id + ":reply",
       role: "assistant",
       text,
@@ -196,9 +265,26 @@ export function useArrangedCapture({
       at: new Date().toISOString(),
       ...(noteIds.length && { noteIds, timeZone: round.timeZone, operations }),
     });
-    setNotice(text);
+    if (live.current.page?.id === originOf(round)) setNotice(text);
     saveJob(null);
     if (noteIds.length) live.current.onTodosAdded?.(round.pageId, noteIds);
+  }
+
+  function ask(round, text) {
+    record(originOf(round), {
+      id: round.id + ":question:" + round.entries.length,
+      role: "assistant",
+      text,
+      at: new Date().toISOString(),
+    });
+    saveJob({
+      ...round,
+      questions: withQuestion(round, text),
+      awaitingReply: true,
+      plan: null,
+      review: null,
+      error: null,
+    });
   }
 
   async function ratingsFor(pageId) {
@@ -212,7 +298,16 @@ export function useArrangedCapture({
     const { workspace, taskAPI } = live.current;
     if (!latest()) return;
     const commands = plan.commands ?? [];
-    if (!commands.length && !plan.tasks.some((t) => t.parent)) {
+    if (plan.needsClarification) {
+      ask(round, plan.text);
+      return;
+    }
+    const outside = originOf(round) !== round.pageId;
+    if (
+      !commands.length &&
+      !plan.tasks.some((t) => t.parent) &&
+      (!outside || !plan.tasks.length)
+    ) {
       if (
         plan.tasks.length &&
         !addArrangedTodos(workspace, canvas, round.pageId, plan.tasks, round.id)
@@ -251,6 +346,8 @@ export function useArrangedCapture({
     if (change.skipped) {
       const { reason, keepParent } = change.skipped;
       if (keepParent && !commands.length && !approved) {
+        if (outside)
+          return apply(round, { ...plan, tasks: [keepParent] }, latest);
         if (
           !addArrangedTodos(
             workspace,
@@ -264,21 +361,22 @@ export function useArrangedCapture({
         receipt(round, "已加入「" + keepParent.title + "」。", [
           captureNoteId(round.id, 0),
         ]);
-      } else receipt(round, reason, [], false, true);
+      } else if (change.skipped.question) ask(round, change.skipped.question);
+      else receipt(round, reason, [], false, true);
       return;
     }
     if (!change.ui && change.next === before) {
       receipt(round, "当前清单已经符合要求，没有重复修改。");
       return;
     }
-    if (!approved && change.approve) {
+    if (!approved && (change.approve || (outside && change.next !== before))) {
       saveJob({
         ...round,
         plan,
         review: {
           lines: change.lines,
           signature: change.signature,
-          scope: change.scope,
+          scope: change.scope ?? round.pageTitle,
         },
         error: null,
       });
@@ -335,7 +433,8 @@ export function useArrangedCapture({
     }
     receipt(
       round,
-      change.summary ?? text,
+      (outside ? "「" + round.pageTitle + "」" + "\n" : "") +
+        (change.summary ?? text),
       change.created,
       true,
       !!change.localOnly,
@@ -345,6 +444,27 @@ export function useArrangedCapture({
   }
 
   function problem(round, plan, error) {
+    if (error.clarification) {
+      // Quoted text can also be a paraphrase. If the local lookup failed,
+      // give the model the current project's candidates before asking again.
+      if (
+        plan?.local &&
+        !round.useModel &&
+        round.snapshot?.length &&
+        singleTaskLookup(round.scopedText ?? round.entries[0].text)
+      ) {
+        saveJob({
+          ...round,
+          useModel: true,
+          plan: null,
+          review: null,
+          error: null,
+        });
+        return;
+      }
+      ask(round, error.message);
+      return;
+    }
     if (error.choice) {
       saveJob({
         ...round,
@@ -378,7 +498,8 @@ export function useArrangedCapture({
     }
   }
   useEffect(() => {
-    if (!enabled || !job || job.error || job.review) return;
+    if (!enabled || !job || job.error || job.review || job.awaitingReply)
+      return;
     const abort = new AbortController();
     const latest = () => !abort.signal.aborted && current.current === job;
     async function process() {
@@ -386,7 +507,7 @@ export function useArrangedCapture({
       try {
         if (!latest()) return;
         if (!plan) {
-          const local = directRequest(job);
+          const local = job.useModel ? null : directRequest(job);
           const split = !local && splitRequest(job);
           if (split?.target) {
             const { library, taskAPI } = await ratingsFor(job.pageId);
@@ -402,7 +523,7 @@ export function useArrangedCapture({
                   t.note.id === split.target.noteId,
               );
             if (!parent || parent.locked || parent.block.done) {
-              receipt(job, "请指定一条未完成且可编辑的待办。");
+              ask(job, "想拆解哪一条未完成且可编辑的待办？");
               return;
             }
             const reason = splitExplanation(
@@ -419,43 +540,154 @@ export function useArrangedCapture({
               return;
             }
           }
-          const answer =
-            local ??
-            (await request("/api/agent/chat/arranged-capture", {
+          const queryModel = (targets, lookupPass = false) =>
+            request("/api/agent/chat/arranged-capture", {
               method: "POST",
               accountId: account,
               signal: abort.signal,
               isCurrentSession: latest,
               body: {
                 canvasId: canvas,
-                sectionId: job.pageId,
+                sectionId: originOf(job),
                 title: job.pageTitle,
                 roundId: job.id,
                 timeZone: job.timeZone,
                 entries: job.entries,
                 history: job.history,
-                ...(job.snapshot
-                  ? { targets: modelTargets(job) }
-                  : { pending: job.pending }),
+                ...(job.questions?.length && { questions: job.questions }),
+                ...(lookupPass && { lookupPass: true }),
+                ...(targets ? { targets } : { pending: job.pending }),
               },
-            }));
+            });
+          let visible = !local && job.snapshot ? modelTargets(job) : undefined;
+          let answer = local ?? (await queryModel(visible));
+          if (!latest()) return;
+          let terms = answer?.lookupTerms ?? [];
+          // A provider can ask for a target by description before it asks
+          // for more candidates. Search the unseen part of this project first.
+          const onlyCommand =
+            answer?.commands?.length === 1 && answer.commands[0];
+          const named =
+            onlyCommand &&
+            ["find", "complete", "reopen"].includes(onlyCommand.op) &&
+            onlyCommand.target?.startsWith("name:") &&
+            onlyCommand.target.slice(5);
+          if (
+            visible &&
+            named &&
+            !terms.length &&
+            !matchingTaskTitles(job.snapshot, named).length
+          )
+            terms = [named];
+          if (
+            visible &&
+            terms.length &&
+            !answer.tasks?.length &&
+            (!answer.commands?.length || named)
+          ) {
+            const seen = new Set(visible.map((t) => t.ref));
+            const expanded = modelTargets(job, terms, seen);
+            if (
+              expanded.length &&
+              (expanded.some((t) => !seen.has(t.ref)) ||
+                (expanded.length < visible.length &&
+                  terms.some(
+                    (term) => matchingTaskTitles(expanded, term).length,
+                  )))
+            ) {
+              visible = expanded;
+              answer = await queryModel(visible, true);
+            }
+          }
           if (!latest()) return;
           if (
             !Array.isArray(answer?.tasks) ||
             (!local && typeof answer.text !== "string")
           )
             throw Error("助手回复不完整，请重试。");
+          const refs = new Set(visible?.map((t) => t.ref));
+          if (
+            visible &&
+            [
+              ...answer.tasks.map((t) => t.parent),
+              ...(answer.commands || []).flatMap((c) => [
+                c.target?.replace(/^(?:openChildren|children|tree):/, ""),
+                ...(["before", "after", "nest", "insertReference"].includes(
+                  c.op,
+                )
+                  ? [c.value]
+                  : []),
+              ]),
+            ].some((ref) => /^t\d+$/.test(ref) && !refs.has(ref))
+          ) {
+            ask(job, "还没能定位到对应的待办。能再说一个关键词或项目名吗？");
+            return;
+          }
           plan = {
             ...normalizeAnswer(answer, job.timeZone, job),
             local: !!local,
           };
+          // A lookup that exhausted the current project can offer real
+          // project-qualified choices. Never replace an ambiguity question
+          // about candidates the assistant already found here.
+          if (
+            !local &&
+            job.snapshot &&
+            !plan.commands.length &&
+            !plan.tasks.length &&
+            (answer.lookupTerms?.length ||
+              /没(?:有)?找到|未找到|找不到|没有匹配/u.test(plan.text))
+          ) {
+            const lookup = singleTaskLookup(
+              job.scopedText ?? job.entries[0].text,
+            );
+            if (
+              lookup &&
+              job.entries.length === 1 &&
+              !job.scopeExplicit &&
+              !matchingTaskTitles(job.snapshot, lookup.query).length
+            ) {
+              plan = {
+                text: plan.text,
+                tasks: [],
+                commands: [
+                  { op: lookup.op, target: "name:" + lookup.query, value: "" },
+                ],
+                lookupTerms: answer.lookupTerms || terms,
+                local: false,
+                confirm: true,
+              };
+            } else if (answer.lookupTerms?.length) {
+              const found = [
+                ...new Set(
+                  answer.lookupTerms.flatMap((term) =>
+                    matchingTaskTitles(job.snapshot, term).map((t) => t.title),
+                  ),
+                ),
+              ];
+              const lead = "在「" + job.pageTitle + "」";
+              plan.text = found.length
+                ? lead +
+                  "找到这些相关待办：" +
+                  found
+                    .slice(0, 5)
+                    .map((t) => "「" + t + "」")
+                    .join("、") +
+                  "。你指的是哪一项？"
+                : lead +
+                  "查看的待办里没找到与「" +
+                  answer.lookupTerms[0] +
+                  "」匹配的内容。还有别的关键词吗？";
+              plan.needsClarification = true;
+            }
+          }
           if (
             split &&
             !split.target &&
             plan.tasks.length > 1 &&
             plan.tasks.every((t) => !t.parent)
           ) {
-            receipt(job, "没有明确的父待办，未添加子项。");
+            ask(job, "这些子项应该放在哪条待办下面？");
             return;
           }
           if (
@@ -481,10 +713,8 @@ export function useArrangedCapture({
                   plan.tasks.some((n) => n.title === t.title),
               )
             ) {
-              plan = null;
-              throw Error(
-                "还没有明确子待办的父项。请右键目标待办，选择「交给助手」后再添加。",
-              );
+              ask(job, "要把这些子项加到哪条待办下面？可以说标题里的关键词。");
+              return;
             }
             plan.tasks = plan.tasks.map((t) => ({ ...t, parent }));
           }
@@ -499,15 +729,59 @@ export function useArrangedCapture({
     return () => abort.abort();
   }, [job, account, canvas, enabled, request]);
 
+  function chooseOption(round, option, entries = round.entries) {
+    const choice = round.review.choice;
+    if (!option.pageId) {
+      saveJob({
+        ...round,
+        entries,
+        review: null,
+        answers: { ...round.answers, [choice.slot]: option.id },
+      });
+      return;
+    }
+    const dest = panePages(
+      live.current.workspace.current.current,
+      canvas,
+    ).pages.find((p) => p.id === option.pageId);
+    const snapshot = dest && snapshotTasks(dest, [option.taskId]);
+    const row = snapshot?.find((t) => t.id === option.taskId);
+    if (!row || row.stamp !== option.stamp) {
+      ask(round, "候选待办已发生变化，请重新说明要处理哪一项。");
+      return;
+    }
+    const command = round.plan.commands[0];
+    saveJob({
+      ...round,
+      entries,
+      originId: originOf(round),
+      pageId: dest.id,
+      pageTitle: dest.title,
+      snapshot,
+      focus: row.ref,
+      scopeExplicit: true,
+      review: null,
+      answers: { [choice.slot]: row.id },
+      plan: {
+        ...round.plan,
+        confirm: true,
+        commands: [{ ...command, target: row.ref }],
+      },
+    });
+  }
+
   function submit(input) {
     const text = input.trim();
-    const prior = current.current;
-    if (!enabled || !text || applying.current || (!page && !prior))
-      return false;
+    if (!enabled || !text || applying.current || !page) return false;
+    const prior =
+      originOf(current.current) === page.id
+        ? current.current
+        : storedJob(page.id);
     if (
       prior &&
       /^(?:取消|取消操作|算了|停止整理|不要执行)[。！!]*$/.test(text)
     ) {
+      if (current.current !== prior) saveJob(prior);
       receipt(prior, "已取消，本轮没有修改清单。");
       return true;
     }
@@ -521,50 +795,104 @@ export function useArrangedCapture({
       return false;
     }
     const today = localDay(at);
-    const key = dayKey(account, canvas, page?.id, today);
-    const previous =
-      cache.current.get(key) ?? readStored("localStorage", key, []);
-    const focus = target?.pageId === page?.id ? target?.id : null;
-    const snapshot =
-      prior?.snapshot ??
-      (page &&
-        snapshotTasks(
-          page,
-          focus ? [focus] : (taskAPI?.current?.selectedTasks?.() ?? []),
-        ));
+    const scope = namedTaskProject(text, pages, page);
+    let source = scope?.page;
+    if (
+      prior?.awaitingReply &&
+      !scope &&
+      (prior.missingScope || /项目|灵感板/.test(prior.questions?.at(-1)?.text))
+    ) {
+      const name = text
+        .replace(/^(?:我指的是|是|在|属于)/u, "")
+        .replace(/(?:这[个块]|那[个块])?(?:项目|灵感板)(?:里|中)?$/u, "")
+        .replace(/^[「“『"](.+)[」”』"]$/u, "$1")
+        .trim();
+      const matches = pages.filter((p) => p.title === text || p.title === name);
+      if (matches.length === 1) source = matches[0];
+    }
+    const focus = target?.pageId === (source || page).id ? target.id : null;
     const next = prior || {
       id: crypto.randomUUID(),
-      pageId: page.id,
-      pageTitle: page.title,
+      originId: page.id,
+      pageId: (source || page).id,
+      pageTitle: (source || page).title,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      history: previous
-        .filter((message) => !message.localOnly)
-        .slice(-12)
-        .map(({ role, text: value }) => ({ role, text: value.slice(0, 2000) })),
-      snapshot,
-      focus: snapshot?.find((t) => t.id === focus)?.ref,
+      history: recentHistory(account, canvas, page.id, today, cache.current),
     };
     setNotice("");
     setDate(today);
-    record(next.pageId, {
+    record(originOf(next), {
       id: next.id + ":" + entries.length,
       role: "user",
       text,
       at,
     });
-    saveJob({
+    const round = {
       ...next,
       entries,
+      awaitingReply: false,
       error: null,
       plan: null,
       review: null,
       answers: {},
-    });
+    };
+    if (prior?.review?.choice) {
+      const choice = prior.review.choice;
+      const picked = choiceFromText(choice, text);
+      if (picked) {
+        chooseOption(prior, picked, entries);
+        return true;
+      }
+      round.questions = withQuestion(
+        prior,
+        [
+          choice.name,
+          ...choice.options.map((o, i) => i + 1 + ". " + o.label),
+        ].join("\n"),
+      );
+    }
+    if (!source && (scope || prior?.missingScope)) {
+      round.missingScope = true;
+      ask(round, scope?.problem || "请指定要操作的项目名称。");
+      return true;
+    }
+    if (source) {
+      round.pageId = source.id;
+      round.pageTitle = source.title;
+      round.scopeExplicit = true;
+      round.scopedText = scope?.text;
+      round.missingScope = false;
+    } else if (["all", "others"].includes(projectSearchScope([{ text }]))) {
+      round.scopeExplicit = false;
+    }
+    if (!round.snapshot || (source && source.id !== prior?.pageId)) {
+      const dest = source || page;
+      round.snapshot = snapshotTasks(
+        dest,
+        focus
+          ? [focus]
+          : dest.id === page.id
+            ? (taskAPI?.current?.selectedTasks?.() ?? [])
+            : [],
+      );
+      round.focus = round.snapshot.find((t) => t.id === focus)?.ref;
+    } else if (
+      focus &&
+      round.pageId === page.id &&
+      round.snapshot.some((t) => t.id === focus)
+    ) {
+      round.snapshot = round.snapshot.map((t) => ({
+        ...t,
+        selected: t.id === focus,
+      }));
+      round.focus = round.snapshot.find((t) => t.selected).ref;
+    }
+    saveJob(round);
     return true;
   }
 
   return {
-    job,
+    job: visibleJob,
     history,
     historyVersion,
     date,
@@ -580,15 +908,14 @@ export function useArrangedCapture({
     choose: (id) => {
       const round = current.current;
       const choice = round?.review?.choice;
-      if (choice?.options.some((t) => t.id === id))
-        saveJob({
-          ...round,
-          review: null,
-          answers: { ...round.answers, [choice.slot]: id },
-        });
+      const option = choice?.options.find((t) => t.id === id);
+      if (option) chooseOption(round, option);
     },
     cancel: () => {
-      if (current.current?.review && !applying.current)
+      if (
+        (current.current?.review || current.current?.awaitingReply) &&
+        !applying.current
+      )
         receipt(current.current, "已取消，本轮没有修改清单。");
     },
     retry: () => {

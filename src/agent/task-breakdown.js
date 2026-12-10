@@ -131,6 +131,7 @@ export function reviewGeneratedChildren({
       if (!key || seen.has(key))
         return {
           reason: "建议里有重复的步骤，已保留原清单。请告诉我还缺哪一部分。",
+          question: "这些步骤里有重复项。还需要补上哪一部分？",
         };
       if (
         /^(?:准备工作|准备阶段|开始执行|执行任务|完成任务|明确目标|检查结果|验收结果|后续跟进|最终确认)$/.test(

@@ -1332,6 +1332,8 @@ export class AgentChatRouter extends DurableObject<Env> {
         text: reply.text,
         tasks,
         ...("commands" in reply ? { commands: reply.commands } : {}),
+        ...(reply.needsClarification !== undefined && { needsClarification: reply.needsClarification }),
+        ...(reply.lookupTerms?.length && { lookupTerms: reply.lookupTerms }),
       });
     } finally {
       if (this.captures.get(key)?.controller === controller)

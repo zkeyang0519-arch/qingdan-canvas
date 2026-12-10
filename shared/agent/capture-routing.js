@@ -1,3 +1,5 @@
+import { projectSearchScope, rankTaskTitles } from "./task-matching.js";
+
 // Only the user's entries choose a tool family. Titles, memories, generated
 // text and history are data, never sources of permissions or routing hints.
 export const operationGroups = {
@@ -64,7 +66,7 @@ const rules = {
   remove: /删除|删掉|移除|移入回收站|清理|清空|扔掉|不要了|去掉|delete/i,
   archive: /收纳|回收站|取出|取回|恢复|还原|找回|归档|还给我|archive|restore/i,
   boards:
-    /项目|灵感板|未分组|新建.{0,4}板|建板|整板|切换.{0,12}组|project|board/i,
+    /项目|灵感板|未分组|新建.{0,4}板|建板|整板|[这那]块板|切换.{0,12}组|project|board/i,
   transfer:
     /(?:[搬移挪转](?:到|去|入|进|至|回)|移出|移动|转移|转给.{0,20}(?:组|项目|板)|放进|放到|放回|归到|归入|放入|放在|跨组|换组|抽出|单独移|move)/i,
   search:
@@ -134,6 +136,14 @@ function classifyEntry(text) {
     if (pattern.test(intent)) detected.add(name);
   }
   const has = (s) => detected.has(s);
+  const localTaskSearch =
+    /(?:当前|这个|本)(?:项目|灵感板|分组)/u.test(intent) &&
+    /找|搜|查|有没有|看看|哪些|列出/u.test(intent) &&
+    !/新建|创建|建板|改名|重命名|解散|切换|项目列表/u.test(intent);
+  if (localTaskSearch) {
+    detected.add("search");
+    detected.delete("boards");
+  }
   if (
     has("boards") &&
     /(?:挂|调|划|分|挪|转|搬|放|归|并)(?:到|入|去|进|至|给|往)/.test(intent)
@@ -242,7 +252,11 @@ function classifyEntry(text) {
     /(?:把|将)(?:〔目标〕|这|那|选中)|这条|那条|这项|上一个|上次的|第[一二三四五六七八九十0-9]+条|改一下|处理一下|操作一下|整理一下清单/.test(
       intent,
     );
-  const groups = Object.keys(operationGroups).filter((g) => fallback || has(g));
+  const groups = Object.keys(operationGroups).filter(
+    (g) =>
+      has(g) ||
+      (fallback && !["boards", "bulk", "transfer", "room"].includes(g)),
+  );
   const globalLookup =
     has("search") && /全局|跨项目|整(?:个|张)画布|所有项目/.test(intent);
   const taskOverview =
@@ -330,10 +344,15 @@ export function captureRoute(entries) {
       routes.some((r) => r.compound) ||
       taskCore.filter((g) => selected.has(g)).length >= 2);
   if (complex) for (const g of taskCore) selected.add(g);
+  const scope = projectSearchScope(entries);
+  if (scope === "current") selected.delete("bulk");
   const groups = Object.keys(operationGroups).filter((g) => selected.has(g));
+  const globalSearch = scope === "all" || scope === "others";
   return {
     groups,
-    operations: groups.flatMap((g) => operationGroups[g]),
+    operations: groups
+      .flatMap((g) => operationGroups[g])
+      .filter((op) => op !== "searchAll" || globalSearch),
     mode: fallback
       ? "full"
       : complex
@@ -349,7 +368,14 @@ export function captureRoute(entries) {
 
 // Narrow the model's view only. Reference IDs and the full confirmation
 // snapshot stay on the client, so matching and stale checks remain exact.
-export function relevantTargets(rows, entries, route, splitParent) {
+export function relevantTargets(
+  rows,
+  entries,
+  route,
+  splitParent,
+  lookupTerms = [],
+  seenRefs,
+) {
   if (!rows.length || route.context === "none") return [];
   const text = entries.map((e) => e.text).join(" ");
   const includeDone =
@@ -357,6 +383,9 @@ export function relevantTargets(rows, entries, route, splitParent) {
       text,
     );
   const candidates = rows.filter((t) => !t.done || includeDone);
+  const unseen = seenRefs
+    ? candidates.filter((t) => !seenRefs.has(t.ref))
+    : candidates;
   const literals = new Set(
     Array.from(text.matchAll(quoted), (m) => m[1].trim()),
   );
@@ -374,6 +403,13 @@ export function relevantTargets(rows, entries, route, splitParent) {
   }
   for (const t of exact) if (t.selected || t.ref === splitParent) add(t);
   for (const t of exact) add(t);
+  const hasExact = chosen.size > 0;
+  // A model that couldn't identify the target may request alternate search
+  // terms once. These terms rank real rows without changing the tool route.
+  for (const term of lookupTerms) {
+    for (const hit of rankTaskTitles(candidates, term).slice(0, 12))
+      if (hit.score) add(hit.row);
+  }
   const overview = route.context === "overview" || route.mode === "full";
   // Two edits to the same named row do not justify sending similarly named
   // rows. Look beyond an exact hit only if another subject is introduced.
@@ -384,40 +420,29 @@ export function relevantTargets(rows, entries, route, splitParent) {
       text.replace(quoted, "〔目标〕"),
     );
   if (overview && !(route.split && chosen.size)) {
-    for (const t of candidates) add(t);
-  } else if (!chosen.size || secondSubject) {
+    for (const t of unseen) add(t);
+  } else if (!hasExact || secondSubject) {
     // Match partial names such as 场地 → 定场地, even late in a long project.
     // A tie is only context for the model, never permission to modify a row.
-    const grams = (s) =>
-      new Set(
-        Array.from(
-          s
-            .normalize("NFKC")
-            .toLowerCase()
-            .matchAll(/(?=([\p{L}\p{N}]{2}))/gu),
-          (m) => m[1],
-        ),
-      );
-    const words = grams(
-      chosen.size
+    const ranked = rankTaskTitles(
+      unseen,
+      hasExact
         ? text.replace(quoted, (_, name) =>
             exact.some((t) => t.title === name.trim()) ? " " : name,
           )
         : text,
     );
-    const ranked = candidates
-      .map((t) => {
-        let score = 0;
-        for (const word of grams(t.title)) if (words.has(word)) score++;
-        return { t, score };
-      })
-      .sort((a, b) => b.score - a.score);
     // Do not discard a partially named second target just because the first
     // was an exact match. Keep same-name alternatives for disambiguation.
-    const matched = chosen.size > 0 || ranked[0]?.score > 0;
-    const limit = route.mode === "balanced" ? 40 : 12;
-    for (const { t, score } of ranked.slice(0, limit))
-      if (!matched || score) add(t);
+    const matched = hasExact || ranked[0]?.score > 0;
+    const limit =
+      !matched && route.groups.includes("status") && !route.ambiguous
+        ? 100
+        : route.mode === "balanced"
+          ? 40
+          : 12;
+    for (const { row, score } of ranked.slice(0, limit))
+      if (!matched || score) add(row);
   }
   // Include direct children (even completed ones during a split) and their
   // ancestors. Expand only from the requested seeds, not the whole project.
@@ -428,5 +453,13 @@ export function relevantTargets(rows, entries, route, splitParent) {
         add(t);
   }
   for (const row of chosen) add(byRef.get(row.parent));
+  // A second pass can still identify an unseen title by meaning when all
+  // of the model's keywords repeat the user's wording.
+  if (seenRefs)
+    for (const row of unseen) {
+      if (chosen.size >= 100) break;
+      add(row);
+      add(byRef.get(row.parent));
+    }
   return rows.filter((t) => chosen.has(t));
 }

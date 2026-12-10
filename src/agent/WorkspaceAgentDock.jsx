@@ -297,6 +297,7 @@ export default function WorkspaceAgentDock({
     account,
     canvas,
     page,
+    pages,
     workspace,
     onTodosAdded,
     onProjectCreated,
@@ -331,7 +332,9 @@ export default function WorkspaceAgentDock({
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [examplesOpen, setExamplesOpen] = useState(false);
   const review = enabled && capture.job?.review;
-  const busy = enabled && !!capture.job && !capture.job.error && !review;
+  const waiting = enabled && capture.job?.awaitingReply;
+  const busy =
+    enabled && !!capture.job && !capture.job.error && !review && !waiting;
   const focusTask =
     target?.pageId === page?.id && target
       ? page?.tasks.find((t) => t.key === target.id)
@@ -566,9 +569,9 @@ export default function WorkspaceAgentDock({
       writer.current?.focus({ preventScroll: true });
     }
   }
-  const sendLabel = busy || error ? "引导本轮" : "发送";
+  const sendLabel = waiting ? "回复助手" : busy || error ? "引导本轮" : "发送";
   const showReminders = () => onOpen("reminders");
-  const attention = busy || review || error;
+  const attention = busy || review || error || waiting;
   const entry = (
     <div className="workspace-agent-dock agent-top-entry">
       <button
@@ -589,7 +592,7 @@ export default function WorkspaceAgentDock({
         aria-controls={open ? panelId : undefined}
         data-busy={busy || undefined}
         data-unread={unread || undefined}
-        data-attention={error || review ? "true" : undefined}
+        data-attention={error || review || waiting ? "true" : undefined}
         onPointerEnter={(event) => {
           if (
             open ||
@@ -623,7 +626,15 @@ export default function WorkspaceAgentDock({
       >
         <PaperMark busy={busy} />
         <span className="ar-brand">
-          {busy ? "整理中" : review ? "待确认" : error ? "待处理" : "轻单助手"}
+          {busy
+            ? "整理中"
+            : review
+              ? "待确认"
+              : waiting
+                ? "待补充"
+                : error
+                  ? "待处理"
+                  : "轻单助手"}
         </span>
         {!!unread && (
           <span className="ar-unread">
@@ -792,6 +803,7 @@ export default function WorkspaceAgentDock({
                   >
                     {!capture.history.length &&
                       !busy &&
+                      !waiting &&
                       !error &&
                       !review &&
                       !examplesOpen && (
@@ -874,6 +886,22 @@ export default function WorkspaceAgentDock({
                         正在整理，可以继续补充
                       </div>
                     )}
+                    {waiting && (
+                      <section className="capture-review" aria-label="等待补充">
+                        {!capture.history.some(
+                          (item) =>
+                            item.id ===
+                            capture.job.id +
+                              ":question:" +
+                              capture.job.entries.length,
+                        ) && <p>{capture.job.questions.at(-1)?.text}</p>}
+                        <div className="capture-review-actions">
+                          <button type="button" onClick={capture.cancel}>
+                            取消本轮
+                          </button>
+                        </div>
+                      </section>
+                    )}
                     {review && (
                       <section
                         className="capture-review"
@@ -883,7 +911,7 @@ export default function WorkspaceAgentDock({
                           <ListChecks size={16} />
                           <strong>
                             {review.choice
-                              ? "请选择同名待办"
+                              ? "请选择目标待办"
                               : "请核对操作范围"}
                           </strong>
                         </div>
@@ -893,14 +921,14 @@ export default function WorkspaceAgentDock({
                         {review.choice ? (
                           <>
                             <p>{review.choice.name}</p>
-                            {review.choice.options.map((t) => (
+                            {review.choice.options.map((t, i) => (
                               <button
                                 type="button"
                                 key={t.id}
                                 onClick={() => capture.choose(t.id)}
                                 className="capture-choice"
                               >
-                                {t.label}
+                                {i + 1}. {t.label}
                               </button>
                             ))}
                           </>
@@ -994,7 +1022,9 @@ export default function WorkspaceAgentDock({
                     )}
                     <textarea
                       ref={writer}
-                      aria-label={busy ? "补充本轮要求" : "今天的事或问题"}
+                      aria-label={
+                        busy || waiting ? "补充本轮要求" : "今天的事或问题"
+                      }
                       rows={2}
                       maxLength={12000}
                       value={draft}
@@ -1002,11 +1032,13 @@ export default function WorkspaceAgentDock({
                       placeholder={
                         focusTask && !capture.job
                           ? "比如：添加子待办：核对附件、发送邮件"
-                          : review
-                            ? "继续补充，或在上方确认…"
-                            : busy || error
-                              ? "继续补充，或改一下截止时间…"
-                              : "记一件事，或问个问题…"
+                          : waiting
+                            ? "直接回答上面的问题…"
+                            : review
+                              ? "继续补充，或在上方确认…"
+                              : busy || error
+                                ? "继续补充，或改一下截止时间…"
+                                : "记一件事，或问个问题…"
                       }
                       onChange={(event) => setDraft(event.target.value)}
                       onKeyDown={(event) => {

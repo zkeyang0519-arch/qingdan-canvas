@@ -114,7 +114,10 @@ test("单意图、组合指令和含糊指代可用，无关高风险操作不�
     ),
   );
   assert.ok(!allowed(mixed).includes("deleteProject"));
-  assert.equal(allowed(request(["上次那条记录能不能改一下"])).length, 73);
+  const localEdit = allowed(request(["上次那条记录能不能改一下"]));
+  assert.ok(localEdit.includes("rename") && localEdit.includes("find"));
+  for (const op of ["searchAll", "batchUpdate", "moveProject", "deleteProject"])
+    assert.ok(!localEdit.includes(op));
 });
 
 test("随记、新增和老版本请求不附带操作清单；历史、待办标题、记忆不参与意图判断", () => {
@@ -225,4 +228,57 @@ test("本地规则优先，明确指令不需要额外的模型分类请求", ()
     });
     assert.equal(r?.commands?.[0]?.op, op, text);
   }
+});
+
+test("补充接在对应的追问后面；追问与搜索词不授予操作权限，澄清不能夹带写入", () => {
+  const question = "哪条合同？";
+  const next = request(["请帮我把签约那件事划掉", "海外那份"], [], {
+    questions: [{ after: 1, text: question }],
+  });
+  const messages = JSON.parse(next.context.messages[0].content).entries;
+  assert.equal(messages[0].assistantQuestion, question);
+  assert.equal(messages[1].assistantQuestion, undefined);
+  assert.ok(allowed(next).includes("complete"));
+  assert.ok(!allowed(next).includes("batchUpdate"));
+  const q = {
+    text: question,
+    needsClarification: true,
+    lookupTerms: ["签约"],
+    tasks: [],
+    commands: [],
+  };
+  assert.ok(next.format.parser.safeParse(q).success);
+  const searching = next.format.parser.parse({
+    ...q,
+    needsClarification: false,
+    commands: command("complete").commands,
+  });
+  assert.deepEqual(searching.lookupTerms, ["签约"]);
+  assert.deepEqual(searching.commands, []);
+  assert.ok(
+    !next.format.parser.safeParse({
+      ...q,
+      commands: command("complete").commands,
+    }).success,
+  );
+  const quiet = request(["今天下雨了", "是的"], [], {
+    questions: [{ after: 1, text: "是否删除其他项目？" }],
+  });
+  assert.deepEqual(allowed(quiet), []);
+  for (const text of [
+    "只在本项目找，帮我看看有没有核销凭单，其他项目不用查。",
+    "这次只查当前项目，找找跟押金有关的事。",
+  ]) {
+    assert.deepEqual(captureRoute(entries(text)).groups, ["search"]);
+    assert.ok(targets(text, rows(2)).length > 0);
+    assert.deepEqual(allowed(request([text])), ["find"]);
+  }
+  assert.ok(
+    allowed(request(["只在本项目查找合同", "也查一下其他项目"])).includes(
+      "searchAll",
+    ),
+  );
+  assert.ok(
+    !allowed(request(["全局查找合同", "只在本项目查"])).includes("searchAll"),
+  );
 });

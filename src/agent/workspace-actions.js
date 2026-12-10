@@ -28,6 +28,7 @@ import {
 } from "../canvas/model.js";
 import { fingerprint, taskStamp } from "./todo-language.js";
 import { isTaskField, taskFieldBatch } from "./task-fields.js";
+import { projectSearchScope } from "../../shared/agent/task-matching.js";
 
 const check = (ok, message) => {
   if (!ok) throw Error(message);
@@ -274,6 +275,26 @@ function crossProject(state, pages, command, job, guard, lines) {
       ),
     "不支持这种批量操作。",
   );
+  const explicit = job.entries.map((e) => e.text).join("\n");
+  if (command.target === "*") {
+    check(
+      projectSearchScope(job.entries) === "all" &&
+        /(?:所有|全部|各个?|每个|每一个)(?:的)?(?:项目|灵感板|分组)|整(?:个|张)画布|跨(?:项目|组).{0,8}(?:批量|统一|全部|所有)/u.test(
+          explicit,
+        ),
+      "请明确要批量修改哪些项目。",
+    );
+  } else {
+    check(
+      names(command.target).every(
+        (n) =>
+          n === pages.find((p) => p.id === job.pageId)?.title ||
+          (projectSearchScope(job.entries) !== "current" &&
+            explicit.includes(n)),
+      ),
+      "请明确要批量修改哪些项目。",
+    );
+  }
   const range =
     command.target === "*"
       ? pages
@@ -366,13 +387,22 @@ export function prepareWorkspaceChange({
   const label = workspaceOperations[op];
   const guard = [],
     lines = [];
-  const project = (name) =>
-    name === "current"
-      ? page
-      : unique(
-          pages.filter((p) => p.title === name),
-          name,
-        );
+  const project = (name) => {
+    const result =
+      name === "current"
+        ? page
+        : unique(
+            pages.filter((p) => p.title === name),
+            name,
+          );
+    if (result.id !== page.id)
+      check(
+        projectSearchScope(job.entries) !== "current" &&
+          job.entries.some((e) => e.text.includes(name)),
+        "请说明要操作的目标项目。",
+      );
+    return result;
+  };
   const items = taskOps.has(op) ? resolveItems(target, "target0") : [];
   if (taskOps.has(op))
     check(items.length && items.length <= 200, "请指定 1 至 200 条待办。");
@@ -409,7 +439,19 @@ export function prepareWorkspaceChange({
     const hits = [];
     const matches = (s) =>
       s.toLocaleLowerCase().includes(value.toLocaleLowerCase());
-    for (const p of pages) {
+    const scope = projectSearchScope(job.entries);
+    const localFirst = !key && (scope === "localFirst" || scope === "current");
+    const searchPages = localFirst
+      ? [
+          page,
+          ...(job.scopeExplicit || scope === "current"
+            ? []
+            : pages.filter((p) => p.id !== page.id)),
+        ]
+      : !key && scope === "others"
+        ? pages.filter((p) => p.id !== page.id)
+        : pages;
+    for (const p of searchPages) {
       if (!key)
         for (const obj of [p.group, ...p.objects]) {
           if (!obj || obj.type === "note") continue;
@@ -438,6 +480,7 @@ export function prepareWorkspaceChange({
             done: t.block.done,
           });
       }
+      if (localFirst && p === page && hits.length) break;
     }
     response(
       hits.length

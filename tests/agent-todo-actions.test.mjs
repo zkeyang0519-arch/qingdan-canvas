@@ -493,3 +493,100 @@ test("选中范围只能引用本轮的任务。只读操作与剪贴板都不�
   assert.equal(run(state, [op("paste")]).approve, true);
   assert.equal(run(state, [op("undo")]).approve, true);
 });
+
+test("完成父项会穿过已完成的子项，原子完成所有未完成后代；可显式只完成父项", () => {
+  const { state, job, run, task } = sample([
+    "筹备展览",
+    "制作海报",
+    "校对尺寸",
+    "联系场馆",
+    "另一个项目",
+  ]);
+  const [root, child, grandchild, sibling, unrelated] = state.objects.filter(
+    (o) => o.type === "note",
+  );
+  child.blocks[0].parentTaskId = root.blocks[0].id;
+  child.blocks[0].done = true;
+  child.blocks[0].completedAt = "2026-12-01T00:00:00.000Z";
+  grandchild.blocks[0].parentTaskId = child.blocks[0].id;
+  sibling.blocks[0].parentTaskId = root.blocks[0].id;
+  unrelated.locked = true;
+  const round = job(state, "完成筹备展览");
+  const preview = prepareOperations(state, state.boards[0].id, round, {
+    ...directRequest(round),
+    local: true,
+  });
+  assert.ok(preview.approve);
+  assert.deepEqual(
+    new Set(preview.effects.map((e) => e.id)),
+    new Set(["k0", "k2", "k3"]),
+  );
+  for (const id of ["k0", "k2", "k3"]) {
+    assert.ok(task(preview.next, id).block.done);
+    assert.equal(task(state, id).block.done, false);
+  }
+  assert.equal(
+    task(preview.next, "k1").block.completedAt,
+    child.blocks[0].completedAt,
+  );
+  assert.equal(task(preview.next, "k4").block.done, false);
+  const self = run(
+    state,
+    [op("complete", "筹备展览", "self")],
+    [],
+    job(state, "只完成父项，子待办保留"),
+  );
+  assert.deepEqual(
+    self.effects.map((e) => e.id),
+    ["k0"],
+  );
+  const reopened = run(preview.next, [op("reopen", "筹备展览")]);
+  assert.deepEqual(
+    reopened.effects.map((e) => e.id),
+    ["k0"],
+  );
+  assert.equal(task(reopened.next, "k2").block.done, true);
+  const newer = run(state, [], [item("刚加入的步骤", "name:筹备展览")]).next;
+  assert.throws(
+    () => run(newer, [op("complete", "筹备展览")], [], round),
+    /变化/,
+  );
+  grandchild.locked = true;
+  assert.throws(() => run(state, [op("complete", "筹备展览")]), /锁定/);
+  assert.equal(task(state, "k0").block.done, false);
+});
+
+test("按核心词定位需要核对，多个候选列出真实标题；引用失效不会猜另一条", () => {
+  const { state, job, run } = sample([
+    "整理差旅报销单",
+    "核对差旅报销凭证",
+    "提交海报设计稿",
+  ]);
+  const round = job(state, "把关于海报的那件事标为完成");
+  const plan = { ...directRequest(round), local: true };
+  const preview = prepareOperations(state, state.boards[0].id, round, plan);
+  assert.ok(preview.approve);
+  assert.deepEqual(
+    preview.effects.map((e) => e.id),
+    ["k2"],
+  );
+  const ambiguous = job(state, "把报销那件事标为完成");
+  assert.throws(
+    () =>
+      prepareOperations(
+        state,
+        state.boards[0].id,
+        ambiguous,
+        directRequest(ambiguous),
+      ),
+    (e) => {
+      assert.deepEqual(
+        new Set(e.choice.options.map((row) => row.id)),
+        new Set(["k0", "k1"]),
+      );
+      assert.match(e.choice.options[1].label, /差旅报销/);
+      return true;
+    },
+  );
+  assert.throws(() => run(state, [op("complete", "t9999")]), /引用无效/);
+});
