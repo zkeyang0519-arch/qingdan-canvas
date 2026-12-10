@@ -43,6 +43,7 @@ test(
     const calls = [];
     const catalogCalls = [];
     let weekExample = false;
+    let progressAnswer = null;
     let catalogStatus = 401;
     const options = convertV4MiniflareOptions({
       name: "byok-full",
@@ -92,7 +93,7 @@ test(
             releaseModel = resolve;
           });
         }
-        const content = body.text?.format?.schema?.properties?.commands
+        const content = progressAnswer ?? (body.text?.format?.schema?.properties?.commands
           ? JSON.stringify({
               text: "核对变更",
               tasks: [{title:"核对附件",detail:"",parent:"t1",dueSource:null,dueLocal:null,startLocal:null}],
@@ -132,7 +133,7 @@ test(
                 text: "独立连接回复",
                 tasks: [],
                 memories: [],
-              });
+              }));
         return Response.json(
           request.url.endsWith("/responses")
             ? {
@@ -547,6 +548,7 @@ test(
     catalogStatus = 200;
     const verified = await call("arranged-connection", target);
     assert.equal(verified.listed, true);
+    assert.equal(verified.source, "当前项目对话");
     assert.equal(verified.model, "byok-three");
     assert.equal(verified.host, "revised.example.com");
     assert.equal(calls.length, callsAfterCapture);
@@ -566,6 +568,7 @@ test(
     assert.equal((await state()).thread.modelProfileId, updated.updated);
     const assistantCheck = await call("arranged-connection", target);
     assert.equal(assistantCheck.model, "byok-one");
+    assert.equal(assistantCheck.source, "助手设置");
     assert.equal(
       catalogCalls.at(-1).url,
       "https://models.example.com/v1/models",
@@ -578,6 +581,25 @@ test(
     assert.equal(calls.at(-1).key, "Bearer fake-byok-key-one");
     const follow = await call("models", { action: "assistant", id: null });
     assert.equal(follow.assistantId, null);
+    const progress = {
+      ...capture, entries: [{ text: "我已经修改过轻单的bug了", at: "2026-12-10T10:30:00Z" }],
+      targets: [],
+    };
+    await call("models", { action: "default", id: added.added });
+    progressAnswer = "收到，轻单的 bug 已修复。";
+    for (const [sectionId, model] of [["ungrouped", "byok-three"], ["another-project", "byok-one"]]) {
+      const result = await call("arranged-capture", { ...progress, roundId: crypto.randomUUID(), sectionId });
+      assert.deepEqual(result, { status: 200, text: progressAnswer, tasks: [] });
+      assert.equal(calls.at(-1).body.model, model);
+      assert.equal(calls.at(-1).body.text.format.type, "text");
+    }
+    progressAnswer = "{";
+    const malformed = await call("arranged-capture", { ...progress, roundId: crypto.randomUUID() });
+    assert.equal(malformed.status, 502);
+    assert.equal(malformed.code, "MODEL_INVALID_RESPONSE");
+    assert.match(malformed.error, /byok-three（当前项目对话）/);
+    progressAnswer = null;
+    await call("models", { action: "default", id: updated.updated });
     assert.equal(
       (await call("arranged-connection", target)).model,
       "byok-three",

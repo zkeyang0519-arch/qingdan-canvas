@@ -161,6 +161,23 @@ export default {
       check(match, "接口不存在。", 404);
       const [, roomId, action, assetId] = match;
       check(validId(roomId), "画布编号无效。");
+      if (!action && request.method === "DELETE") {
+        const role = await env.DB.prepare(
+          `SELECT role FROM members WHERE room_id=?1 AND user_id=?2
+           UNION ALL SELECT 'deleted' FROM deleted_rooms WHERE room_id=?1 AND owner_id=?2`,
+        )
+          .bind(roomId, user.id)
+          .first<string>("role");
+        if (role === "deleted") return json({ deleted: true });
+        check(role === "owner", "只有创建者可以删除整个项目。", 403);
+        return await env.ROOMS.get(env.ROOMS.idFromName(roomId)).fetch(
+          "https://room/internal/delete",
+          {
+            method: "DELETE",
+            headers: { "X-QD-Room": roomId, "X-QD-User": user.id },
+          },
+        );
+      }
       if (action === "join") {
         check(request.method === "POST", "方法不支持。", 405);
         const input = await body(request);

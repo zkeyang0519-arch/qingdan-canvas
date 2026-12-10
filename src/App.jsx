@@ -10,6 +10,7 @@ import {
   X,
   LoaderCircle,
   Pencil,
+  Trash2,
 } from "lucide-react";
 import {
   api,
@@ -27,6 +28,7 @@ import AuthScreen from "./auth/AuthScreen.jsx";
 import ProfileSettings from "./auth/ProfileSettings.jsx";
 import McpConsent from "./auth/McpConsent.jsx";
 import RoomNameDialog from "./RoomNameDialog.jsx";
+import RoomDeleteDialog from "./RoomDeleteDialog.jsx";
 import OpeningPreparation from "./opening/OpeningPreparation.jsx";
 import {
   APP_PATH,
@@ -70,6 +72,7 @@ function AppContent({ desktop, onDesktopMode }) {
   const roomWrites = useRef(new Map());
   const [invite, setInvite] = useState("");
   const [renameTarget, setRenameTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [desktopOpening, setDesktopOpening] = useState(
     !!desktop && !!consentUrl.searchParams.get("room"),
   );
@@ -91,6 +94,7 @@ function AppContent({ desktop, onDesktopMode }) {
   }, [room?.id, session?.user?.id, initializing, desktopOpening, desktop, onDesktopMode]);
   const mergeRoomRead = (item, before) => {
     const written = roomWrites.current.get(item.id);
+    if (written?.deleted) return null;
     // Only supersede reads that were already running when a save completed.
     return written && written !== before.get(item.id)
       ? { ...item, name: written.name }
@@ -103,7 +107,9 @@ function AppContent({ desktop, onDesktopMode }) {
       isCurrentSession: () => started === epoch.current,
     });
     if (started === epoch.current)
-      setRooms(result.rooms.map((item) => mergeRoomRead(item, before)));
+      setRooms(
+        result.rooms.map((item) => mergeRoomRead(item, before)).filter(Boolean),
+      );
   };
   const enter = async (id, { replace = false } = {}) => {
     const started = epoch.current;
@@ -112,8 +118,22 @@ function AppContent({ desktop, onDesktopMode }) {
       isCurrentSession: () => started === epoch.current,
     });
     if (started !== epoch.current) return;
-    setRoom(mergeRoomRead(result.room, before));
+    const next = mergeRoomRead(result.room, before);
+    if (!next) return;
+    setRoom(next);
     history[replace ? "replaceState" : "pushState"](null, "", appRoomPath(id));
+  };
+  const forgetRoom = (id) => {
+    roomWrites.current.set(id, { deleted: true });
+    setRooms((items) => items.filter((item) => item.id !== id));
+    setDeleteTarget((item) => (item?.id === id ? null : item));
+    setRenameTarget((item) => (item?.id === id ? null : item));
+    if (new URL(location.href).searchParams.get("room") === id) {
+      setDesktopOpening(false);
+      setRoom(null);
+      setInvite("");
+      history.replaceState(null, "", APP_PATH);
+    }
   };
   const authenticated = async (result) => {
     const started = ++epoch.current;
@@ -182,12 +202,17 @@ function AppContent({ desktop, onDesktopMode }) {
       setDialog(null);
       setInvite("");
       setRenameTarget(null);
+      setDeleteTarget(null);
     };
     const switched = (event) => {
       if (event.key === "qingdan.account-change") {
         expired();
         location.reload();
       }
+    };
+    const roomDeleted = (event) => {
+      if (event.detail?.account === identity.current)
+        forgetRoom(event.detail.room);
     };
     const focus = async () => {
       if (cancelled || preparing) return;
@@ -215,12 +240,14 @@ function AppContent({ desktop, onDesktopMode }) {
     };
     window.addEventListener("storage", switched);
     window.addEventListener("qingdan-session-expired", expired);
+    window.addEventListener("qingdan-room-deleted", roomDeleted);
     window.addEventListener("focus", focus);
     return () => {
       cancelled = true;
       epoch.current++;
       window.removeEventListener("storage", switched);
       window.removeEventListener("qingdan-session-expired", expired);
+      window.removeEventListener("qingdan-room-deleted", roomDeleted);
       window.removeEventListener("focus", focus);
     };
   }, []);
@@ -241,6 +268,7 @@ function AppContent({ desktop, onDesktopMode }) {
     setDialog(null);
     setInvite("");
     setRenameTarget(null);
+    setDeleteTarget(null);
     setError("");
     history.replaceState(null, "", APP_PATH);
     announceAccountChange();
@@ -311,7 +339,8 @@ function AppContent({ desktop, onDesktopMode }) {
   const roomRenamed = (renamed) => {
     if (
       epoch.current !== renderedEpoch ||
-      identity.current !== session?.user.id
+      identity.current !== session?.user.id ||
+      roomWrites.current.get(renamed.id)?.deleted
     )
       return;
     roomWrites.current.set(renamed.id, { name: renamed.name });
@@ -529,16 +558,29 @@ function AppContent({ desktop, onDesktopMode }) {
                   </div>
                 </button>
                 {item.role === "owner" && (
-                  <button
-                    className="room-rename-button icon-button"
-                    aria-label={`修改项目名称：${item.name}`}
-                    title="修改项目名称"
-                    aria-haspopup="dialog"
-                    disabled={busy}
-                    onClick={() => setRenameTarget(item)}
-                  >
-                    <Pencil size={16} />
-                  </button>
+                  <div className="room-card-actions">
+                    <button
+                      className="room-rename-button icon-button"
+                      aria-label={`修改项目名称：${item.name}`}
+                      title="修改项目名称"
+                      aria-haspopup="dialog"
+                      disabled={busy}
+                      onClick={() => setRenameTarget(item)}
+                    >
+                      <Pencil size={16} />
+                    </button>
+                    <button
+                      type="button"
+                      className="room-delete-button"
+                      aria-label={`删除项目：${item.name}`}
+                      aria-haspopup="dialog"
+                      disabled={busy}
+                      onClick={() => setDeleteTarget(item)}
+                    >
+                      <Trash2 size={15} aria-hidden="true" />
+                      删除
+                    </button>
+                  </div>
                 )}
               </div>
             ))}
@@ -563,6 +605,21 @@ function AppContent({ desktop, onDesktopMode }) {
           accountId={session.user.id}
           onRenamed={roomRenamed}
           onClose={() => setRenameTarget(null)}
+        />
+      )}
+      {deleteTarget && (
+        <RoomDeleteDialog
+          key={deleteTarget.id}
+          room={deleteTarget}
+          onClose={() => setDeleteTarget(null)}
+          onConfirm={async () => {
+            await api(`/api/rooms/${encodeURIComponent(deleteTarget.id)}`, {
+              method: "DELETE",
+              accountId: session.user.id,
+              isCurrentSession,
+            });
+            if (isCurrentSession()) forgetRoom(deleteTarget.id);
+          }}
         />
       )}
       {dialog && dialog !== "appearance" && (

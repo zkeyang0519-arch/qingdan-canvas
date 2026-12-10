@@ -38,6 +38,54 @@ const command = (op) => ({
   tasks: [],
   commands: [{ op, target: "t1", value: "" }],
 });
+
+test("独立的问候和进度用纯对话回复；澄清及附带的待办指令仍走操作流程", () => {
+  for (const text of [
+    "你好",
+    "我已经修改过轻单的bug了",
+    "我刚修好了",
+    "我们已经提交报告了。",
+  ]) {
+    const plan = request([text]);
+    assert.equal(plan.format.textOnly, true, text);
+    assert.deepEqual(plan.format.parser.parse("收到，修复完成了。"), {
+      text: "收到，修复完成了。",
+      tasks: [],
+    });
+    assert.deepEqual(plan.format.parser.parse('{"text":"收到。"}'), {
+      text: "收到。",
+      tasks: [],
+    });
+    assert.deepEqual(
+      plan.format.parser.parse('```json\n{"text":"收到。"}\n```'),
+      { text: "收到。", tasks: [] },
+    );
+    for (const invalid of [" ", "{", "[]", JSON.stringify(command("complete"))])
+      assert.equal(plan.format.parser.safeParse(invalid).success, false);
+  }
+  for (const entries of [
+    ["我已经修改过轻单的bug了，请帮我标记完成"],
+    ["我已经想好明天要做什么了"],
+    ["把修改轻单的bug标记为完成"],
+    ["把修复的那条标为完成", "我已经修改过轻单的bug了"],
+  ])
+    assert.ok(!request(entries).format.textOnly, entries.join(" / "));
+  const { format } = request(["把报价标记为完成"]);
+  const document = "```json\n" + JSON.stringify(command("complete")) + "\n```";
+  assert.equal(
+    format.parser.safeParse(format.decodeContent(document)).success,
+    true,
+  );
+  for (const invalid of [
+    document + "\n附加文字",
+    document.replace("complete", "deleteProject"),
+    "收到",
+  ])
+    assert.equal(
+      format.parser.safeParse(format.decodeContent(invalid)).success,
+      false,
+    );
+});
 const rows = (n) =>
   Array.from({ length: n }, (_, i) => ({
     ref: "t" + (i + 1),

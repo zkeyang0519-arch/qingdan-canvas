@@ -12,7 +12,6 @@ import {
   Mail,
   MailOpen,
   MessageCircleQuestion,
-  NotebookPen,
   PenLine,
   RefreshCw,
   SlidersHorizontal,
@@ -22,7 +21,7 @@ import { addArrangedTodos, captureNoteId } from "../canvas/arranged-model.js";
 import { blockText } from "../canvas/model.js";
 import { AssistantReviewContext } from "./useAssistantReview.js";
 import AgentPanelFrame from "./AgentPanelFrame.jsx";
-import ReviewSettings, { clockLabel } from "./ReviewSettings.jsx";
+import { clockLabel } from "./ReviewSettings.jsx";
 import { reviewAdvice } from "./review-advice.js";
 import { taskEstimate, stepKey } from "./task-breakdown.js";
 import { useLibrary } from "../assessment/useAssessment.js";
@@ -51,8 +50,8 @@ export default function ReviewPanel({
   focusTask,
   onClose,
   onLocate,
-  onOpenJournal,
-  fullConversation,
+  onOpenSettings,
+  settingsButton,
   conversation,
   composer,
   scrollRef,
@@ -360,7 +359,6 @@ export default function ReviewPanel({
     );
   }
   const titles = {
-    settings: "检查与提醒",
     history: "提醒收件箱",
     split: "智能拆解",
     draft: "发送说明草稿",
@@ -418,23 +416,16 @@ export default function ReviewPanel({
             </ReviewIcon>
           )}
           {listing && (
-            <ReviewIcon
-              label="检查与提醒设置"
-              onClick={() => {
-                setNotice("");
-                setView("settings");
-              }}
+            <button
+              type="button"
+              className="ar-settings-entry"
+              ref={settingsButton}
+              aria-label="助手设置"
+              onClick={onOpenSettings}
             >
               <SlidersHorizontal />
-            </ReviewIcon>
-          )}
-          {listing && (
-            <div className="ar-workspace-tools" data-home={fresh || undefined}>
-              <ReviewIcon label="查看随记" onClick={onOpenJournal}>
-                <NotebookPen />
-              </ReviewIcon>
-              {fullConversation}
-            </div>
+              设置
+            </button>
           )}
         </>
       }
@@ -505,7 +496,7 @@ export default function ReviewPanel({
         key={view}
         ref={listing ? scrollRef : undefined}
       >
-        {view !== "settings" && error && (
+        {error && (
           <div className="ar-problem" role="alert">
             {error}
             <button type="button" onClick={() => request()}>
@@ -552,7 +543,6 @@ export default function ReviewPanel({
           </div>
         )}
         {listing && conversation}
-        {view === "settings" && <ReviewSettings compact onDone={home} />}
         {view === "follow" && focusTask && (
           <div className="ar-detail">
             <strong>{blockText(focusTask.block)}</strong>

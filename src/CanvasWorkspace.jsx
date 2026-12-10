@@ -203,7 +203,7 @@ export default function CanvasWorkspace({
   const legacyAgent = view.surface === "agent";
   const arranged = view.surface === "arranged" || legacyAgent;
   const visibleAgent = legacyAgent ? "workspace" : agentPanel;
-  const agentMode = visibleAgent === "workspace" || visibleAgent === "settings";
+  const agentMode = visibleAgent === "workspace";
   const dockPages = useMemo(() => {
     if (!agentEnabled || !visibleAgent || !state) return null;
     // Both entry points share the current project's draft, history and task targets.
@@ -1057,7 +1057,6 @@ export default function CanvasWorkspace({
                 userId={user.id}
                 pages={dockPages?.pages ?? []}
                 initialPageId={dockPages?.page?.id}
-                startInSettings={visibleAgent === "settings"}
                 initialBatchTarget={observedBatch}
                 startAtBatch={agentStartAtBatch}
                 onBatchTargetChange={setObservedBatch}

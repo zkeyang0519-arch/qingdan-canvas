@@ -268,6 +268,12 @@ export function useRoomWorkspace(room, user, { draftIdentity } = {}) {
         engine.current.ready = false;
         setMembers([]);
         setStatus("offline");
+        if (event.code === 4004) {
+          window.dispatchEvent(new CustomEvent("qingdan-room-deleted", {
+            detail: { account: user.id, room: room.id },
+          }));
+          return;
+        }
         if (event.code === 1008) {
           setError("登录已失效，请重新登录。草稿已保留在当前账号。");
           window.dispatchEvent(new Event("qingdan-session-expired"));

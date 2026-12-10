@@ -15,6 +15,7 @@ import { directRequest, modelTargets, snapshotTasks } from "./todo-language.js";
 import { normalizeAnswer, prepareOperations } from "./todo-actions.js";
 import { runTodoUI } from "./todo-ui.js";
 import { checkAssistantConnection } from "./assistant-connection.js";
+import { isConversationStatement } from "../../shared/agent/capture-routing.js";
 import {
   choiceFromText,
   namedTaskProject,
@@ -773,10 +774,19 @@ export function useArrangedCapture({
   function submit(input) {
     const text = input.trim();
     if (!enabled || !text || applying.current || !page) return false;
-    const prior =
+    const previous =
       originOf(current.current) === page.id
         ? current.current
         : storedJob(page.id);
+    // An unrelated greeting or progress report must not retry an earlier failed
+    // instruction. Its original words remain in history; real clarifications resume.
+    const prior =
+      previous?.error &&
+      !previous.plan &&
+      !previous.questions?.length &&
+      isConversationStatement(text)
+        ? null
+        : previous;
     if (
       prior &&
       /^(?:取消|取消操作|算了|停止整理|不要执行)[。！!]*$/.test(text)

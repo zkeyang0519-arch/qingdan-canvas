@@ -86,6 +86,29 @@ const rules = {
 const noRows = new Set(["boards", "bulk", "room", "history"]);
 const quoted = /[「“『"]([^」”』"\n]+)[」”』"]/gu;
 
+// Recognize only standalone conversation. Mixed requests must keep their task route.
+export function isConversationStatement(raw) {
+  const text = raw
+    .normalize("NFKC")
+    .trim()
+    .replace(/[。!.]+$/u, "");
+  if (
+    /^(?:你好[呀啊]?|您好|嗨|哈喽|早上好|下午好|晚上好|辛苦了|谢谢[你啦]?|hello|hi)$/iu.test(
+      text,
+    )
+  )
+    return true;
+  return (
+    /^(?:我们?)(?:今天|昨天|之前|刚才)?(?:已经|已|刚刚|刚)[^，,；;。!?\n]+了$/u.test(
+      text,
+    ) &&
+    /过|完|好了|解决|修复|提交|发出|收到|搞定/u.test(text) &&
+    !/请|帮我|帮忙|麻烦|提醒|记一下|记下|标记|勾掉|勾选|还要|需要|要去|要做|打算|准备|计划|然后|顺便|接下来|再把|再将|并把|并将|但|所以/u.test(
+      text,
+    )
+  );
+}
+
 // Shared by the local help reply and the provider's stable product rules.
 export const boardRecoveryHelp =
   "删除灵感板时，整块板和其中的内容会一起移入本机回收站。只要记录还在，就能在原设备、原浏览器的回收站里整板恢复。";

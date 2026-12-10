@@ -176,13 +176,34 @@
   width: 100%;
   height: 100%;
 }
-.room-rename-button {
+.room-card-actions {
   position: absolute;
   right: 12px;
   top: 12px;
+  display: flex;
+  gap: 6px;
+}
+.room-rename-button,
+.room-delete-button {
   background: #fffffff0;
   border: 1px solid #dce3d5;
   box-shadow: 0 2px 8px #4256380a;
+}
+.room-delete-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  border-radius: 8px;
+  color: #8d5044;
+  font-size: 12px;
+}
+.room-delete-button:hover {
+  background: #fff2ed;
+}
+.room-delete-description {
+  line-height: 1.7;
+  overflow-wrap: anywhere;
 }
 .project-rename-button {
   flex-shrink: 0;

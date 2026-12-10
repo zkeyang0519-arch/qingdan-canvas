@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { Asset, CanvasData, Change, Commit, Env, Row } from "./types";
 import { body, check, failure, HttpError, json, validId } from "./http";
 import { membership } from "./auth";
+import { deleteOwnedRoom } from "./room-deletion";
 import { agentEnabled } from "./agent-availability";
 import {
   initReviews,
@@ -159,6 +160,19 @@ export class CanvasRoom extends DurableObject<Env> {
       const room = request.headers.get("X-QD-Room")!,
         user = request.headers.get("X-QD-User")!;
       check(validId(room) && validId(user), "无效的内部路由。", 403);
+      if (path === "/internal/delete") {
+        check(
+          request.method === "DELETE" &&
+            this.ctx.id.equals(this.env.ROOMS.idFromName(room)),
+          "无效的内部路由。",
+          403,
+        );
+        return await this.ctx.blockConcurrencyWhile(() =>
+          this.deleteRoom(room, user),
+        );
+      }
+      // A forwarded read or socket upgrade may have been authorized before deletion.
+      await membership(this.env, room, user);
       if (path === "/internal/assistant-review") {
         check(
           request.method === "POST" &&
@@ -705,7 +719,32 @@ export class CanvasRoom extends DurableObject<Env> {
         this.send(socket, { type: "assistant-review", revision });
     }
   }
+  private async deleteRoom(room: string, owner: string) {
+    // Arm recovery before the cross-store commit. A failed D1 write leaves the
+    // room intact and the alarm resumes its usual reminder schedule.
+    await this.ctx.storage.transaction(async (tx) => {
+      await tx.put("roomToPurge", room);
+      await tx.setAlarm(Date.now() + 1000);
+    });
+    if (!(await deleteOwnedRoom(this.env.DB, room, owner))) {
+      const member = await membership(this.env, room, owner);
+      check(
+        member.role === "owner" && member.owner_id === owner,
+        "只有创建者可以删除整个项目。",
+        403,
+      );
+      return json(
+        { error: "项目还有设备任务在运行，请结束任务后再删除。" },
+        409,
+      );
+    }
+    for (const socket of this.ctx.getWebSockets())
+      socket.close(4004, "项目已删除");
+    return json({ deleted: true });
+  }
   private async scheduleRoomAlarm() {
+    // Pending deletion takes priority over reminders, including a late reschedule.
+    if (await this.ctx.storage.get("roomToPurge")) return;
     // A room has a single alarm shared by recovery and personal reminders.
     const next = this.ctx.storage.sql
       .exec<{ wake: number | null }>(
@@ -715,6 +754,8 @@ export class CanvasRoom extends DurableObject<Env> {
     if (next !== null) await this.ctx.storage.setAlarm(next);
   }
   async alarm() {
+    const purge = await this.ctx.storage.get<string>("roomToPurge");
+    if (purge && (await this.purgeDeletedRoom(purge))) return;
     this.ctx.storage.sql.exec(
       "DELETE FROM mcp_deleted_blocks WHERE expires_at<=?",
       Date.now(),
@@ -757,6 +798,45 @@ export class CanvasRoom extends DurableObject<Env> {
       }
     } else if (room) sql.exec("UPDATE assistant_reviews SET wake=NULL");
     await this.scheduleRoomAlarm();
+  }
+  private async purgeDeletedRoom(room: string) {
+    // A previously blocked attempt can wake just as the owner retries.
+    // Serialize the decision to discard its marker with the delete transaction.
+    const committed = await this.ctx.blockConcurrencyWhile(async () => {
+      await this.ctx.storage.setAlarm(Date.now() + 60_000);
+      const receipt = await this.env.DB.prepare(
+        "SELECT 1 FROM deleted_rooms WHERE room_id=?",
+      )
+        .bind(room)
+        .first();
+      if (receipt) return true;
+      await this.ctx.storage.delete("roomToPurge");
+      await this.ctx.storage.deleteAlarm();
+      return false;
+    });
+    if (!committed) return false;
+    for (const socket of this.ctx.getWebSockets()) {
+      if (socket.readyState === WebSocket.OPEN)
+        socket.close(4004, "项目已删除");
+    }
+    // Advance only after a successful batch. Canvas attachments are direct children.
+    const cursor = await this.ctx.storage.get<string>("roomPurgeCursor");
+    const page = await this.env.FILES.list({
+      prefix: room + "/",
+      delimiter: "/",
+      limit: 1000,
+      cursor,
+    });
+    if (page.objects.length)
+      await this.env.FILES.delete(page.objects.map((item) => item.key));
+    if (page.truncated) {
+      await this.ctx.storage.put("roomPurgeCursor", page.cursor);
+      await this.ctx.storage.setAlarm(Date.now() + 1000);
+    } else {
+      await this.ctx.storage.deleteAll();
+      await this.ctx.storage.deleteAlarm();
+    }
+    return true;
   }
   rememberAuthors(data: CanvasData | null) {
     if (data?.type !== "note") return;

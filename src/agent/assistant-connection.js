@@ -1,11 +1,11 @@
 // The server resolves the same account preference and project fallback as capture.
 // Only the scope is needed to check access, even when retrying a failed note.
 export async function checkAssistantConnection(request, target, options = {}) {
-  const { model, host, status, listed, editable } = await request(
+  const { model, host, source, status, listed, editable } = await request(
     "/api/agent/chat/arranged-connection",
     { ...options, method: "POST", body: target },
   );
-  const name = model + " · " + host;
+  const name = model + " · " + host + (source ? "（" + source + "）" : "");
   if (status === 401) {
     const help = editable
       ? "请在「管理连接」中更新对应的 API 密钥，或新建助手连接。"

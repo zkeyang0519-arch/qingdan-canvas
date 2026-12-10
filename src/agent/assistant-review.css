@@ -202,16 +202,7 @@
 .ar-sun svg {
   width: 18px;
 }
-.ar-workspace-tools {
-  display: contents;
-}
-@container capture (max-width: 440px) {
-  /* The inbox keeps these actions available when the greeting needs room. */
-  .ar-workspace-tools[data-home] {
-    display: none;
-  }
-}
-.ar-window button:where(:not(.capture-log *, .ar-chat *)),
+.ar-window button:where(:not(.capture-log *, .ar-chat *, .qd-model-settings *, .capture-calendar *, .capture-examples *)),
 .ar-settings button {
   font-family: inherit;
   display: inline-flex;
@@ -226,7 +217,7 @@
   cursor: pointer;
   line-height: 1.5;
 }
-.ar-window button:where(:not(.capture-log *, .ar-chat *)):disabled,
+.ar-window button:where(:not(.capture-log *, .ar-chat *, .qd-model-settings *)):disabled,
 .ar-settings button:disabled {
   opacity: 0.45;
   cursor: default;
@@ -243,6 +234,114 @@
   border-radius: 9px;
   color: #6a766d;
   flex: none;
+}
+.workspace-agent-panel.ar-window .workspace-agent-actions .ar-settings-entry {
+  width: auto;
+  padding-inline: 8px;
+  gap: 5px;
+}
+.ar-settings-tabs {
+  flex: none;
+  display: flex;
+  gap: 3px;
+  margin: 1px 16px 12px;
+  padding: 3px;
+  background: var(--dock-base);
+  border: 1px solid var(--dock-line);
+  border-radius: 12px;
+}
+.ar-settings-tabs button {
+  flex: 1;
+  min-height: 32px;
+  border-radius: 9px;
+  white-space: nowrap;
+}
+.ar-settings-tabs button[aria-pressed="true"] {
+  background: var(--dock-paper);
+  color: var(--dock-green);
+  font-weight: 600;
+  box-shadow: 0 1px 4px #213a2a20;
+}
+.ar-window .ar-settings-body {
+  padding-bottom: 16px;
+}
+.ar-settings-body .capture-log {
+  padding: 12px 0;
+  overflow: visible;
+}
+.ar-settings-body .capture-day {
+  min-height: 34px;
+  color: var(--dock-green);
+}
+.ar-settings-body .qd-model-settings {
+  --primary: var(--dock-green);
+  --primary-foreground: var(--dock-paper);
+  --foreground: var(--dock-ink);
+  --background: var(--dock-paper);
+  --muted: var(--dock-soft);
+  --border: var(--dock-line);
+  --ring: var(--dock-green);
+  --agent-line: var(--dock-line);
+  --agent-text: var(--dock-ink);
+  --agent-ink: var(--dock-ink);
+  --agent-muted: var(--dock-muted);
+  --agent-accent: var(--dock-green);
+  --studio-panel: var(--dock-paper);
+  --studio-paper: var(--dock-base);
+  font-size: 13px;
+}
+.ar-settings-body .qd-model-settings [hidden] {
+  display: none !important;
+}
+.ar-settings-body .qd-model-setting-row {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 14px 16px;
+  gap: 10px;
+}
+.ar-settings-body .qd-model-inline-editor h4 {
+  margin: 0 0 10px;
+  color: var(--dock-ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+.ar-settings-body .qd-model-form :is(input:not([type="checkbox"]), select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 7px 10px;
+  border: 1px solid var(--dock-line);
+  border-radius: 9px;
+  background: var(--dock-paper);
+  color: var(--dock-ink);
+  font: inherit;
+}
+.ar-settings-body .qd-model-form .agent-actions {
+  display: flex;
+  gap: 8px;
+}
+.ar-settings-body .qd-model-form :is(input, select):focus-visible {
+  outline: 2px solid var(--dock-green);
+  outline-offset: 1px;
+}
+.ar-settings-body .qd-model-settings .primary {
+  padding: 7px 12px;
+  border-radius: 9px;
+  background: var(--dock-green);
+  color: var(--dock-paper);
+}
+.ar-settings-body .agent-error {
+  color: var(--dock-warning);
+}
+@container capture (max-width: 389px) {
+  .ar-settings-tabs {
+    margin-inline: 10px;
+  }
+}
+@media (max-width: 640px) {
+  .ar-preferences .ar-settings-body .qd-model-settings :is(input:not([type="checkbox"]), select),
+  .ar-preferences .ar-option :is(input[type="number"], select) {
+    font-size: 16px;
+  }
 }
 .ar-window .ar-icon:hover,
 .ar-window .ar-text:hover,

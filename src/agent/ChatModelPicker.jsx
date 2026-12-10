@@ -14,8 +14,10 @@ function AssistantModelSetting({
   locked,
   onSave,
   onAdd,
+  inPanel = false,
 }) {
   const fieldId = useId();
+  const label = inPanel ? "助手模型" : "排列助手模型";
   const saved = catalog.assistantId ?? "";
   const [choice, setChoice] = useState(saved);
   const [report, setReport] = useState(null);
@@ -47,17 +49,21 @@ function AssistantModelSetting({
     <div
       className="qd-model-setting-row qd-assistant-model"
       role="group"
-      aria-label="排列助手 BYOK"
+      aria-label={inPanel ? "轻单助手模型" : "排列助手 BYOK"}
     >
       <label className="qd-model-field-label" htmlFor={fieldId}>
-        <strong>排列助手模型</strong>
-        <small>用于所有画布的随记和待办整理</small>
+        <strong>{label}</strong>
+        <small>
+          {choice
+            ? "所有项目的助手都使用所选模型"
+            : "优先使用当前项目的对话模型，项目未选时使用账号默认模型"}
+        </small>
       </label>
       <div className="qd-assistant-options">
         <div className="qd-model-field-control">
           <select
             id={fieldId}
-            aria-label="排列助手模型"
+            aria-label={label}
             value={choice}
             disabled={locked || report?.pending}
             onChange={(event) => {
@@ -84,7 +90,7 @@ function AssistantModelSetting({
               <Button
                 type="button"
                 className="primary"
-                aria-label="保存排列助手模型"
+                aria-label={"保存" + label}
                 disabled={locked || !!missing}
                 onClick={() => onSave(choice || null)}
               >
@@ -101,7 +107,7 @@ function AssistantModelSetting({
         <div className="qd-assistant-actions">
           <button
             type="button"
-            aria-haspopup="dialog"
+            aria-haspopup={inPanel ? undefined : "dialog"}
             onClick={onAdd}
             disabled={locked || report?.pending}
           >
@@ -151,6 +157,33 @@ export function ModelErrorDetails({ diagnostic, previousError }) {
   );
 }
 
+function InPanelEditor({ title, onClose, children }) {
+  const heading = useRef(null);
+  useEffect(() => heading.current?.focus({ preventScroll: true }), []);
+  return (
+    <section
+      className="qd-model-inline-editor"
+      aria-label={title}
+      onKeyDown={(event) => {
+        if (
+          event.key === "Escape" &&
+          !event.nativeEvent.isComposing &&
+          event.keyCode !== 229
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+        }
+      }}
+    >
+      <h4 ref={heading} tabIndex={-1}>
+        {title}
+      </h4>
+      {children}
+    </section>
+  );
+}
+
 export default function ChatModelPicker({
   catalog,
   assistantTarget,
@@ -162,6 +195,7 @@ export default function ChatModelPicker({
   onChoose,
   onClose,
   inline = false,
+  assistantPanel = false,
   selectionError,
 }) {
   const choices = catalog.profiles.filter(
@@ -187,6 +221,8 @@ export default function ChatModelPicker({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const savingRef = useRef(false);
+  const editorOpener = useRef(null);
+  const container = useRef(null);
   const active = useRef(true);
   useEffect(() => {
     setPending(
@@ -202,13 +238,33 @@ export default function ChatModelPicker({
   const deepseek = preset === "deepseek";
   const formOpen = !!adding || !!editing;
   const creatingAssistant = adding === "assistant";
-  function startAdding(mode) {
+  const Editor = assistantPanel ? InPanelEditor : WorkspaceDrawer;
+  const FieldInput = assistantPanel ? "input" : Input;
+  const editingInPanel = assistantPanel && formOpen;
+  function startAdding(mode, opener) {
+    editorOpener.current = opener;
     setPreset("custom");
     setEditing(null);
     setDeleting(null);
     setAdding(mode);
     setError("");
     setNotice("");
+  }
+  function closeEditor() {
+    if (savingRef.current) return;
+    setAdding(null);
+    setEditing(null);
+    setError("");
+    restoreEditorFocus();
+  }
+  function restoreEditorFocus() {
+    if (!assistantPanel) return;
+    requestAnimationFrame(() => {
+      const target = editorOpener.current?.isConnected
+        ? editorOpener.current
+        : container.current?.querySelector(".qd-assistant-model select");
+      target?.focus({ preventScroll: true });
+    });
   }
   let destinationChanged = false;
   if (editing) {
@@ -249,10 +305,14 @@ export default function ChatModelPicker({
     setError("");
     setNotice("");
     try {
-      const next = await call(catalog.modelsEndpoint || "/local/models", {
-        method: "POST",
-        body,
-      });
+      const next = await call(
+        catalog.modelsEndpoint ||
+          (assistantPanel ? "/api/agent/chat/models" : "/local/models"),
+        {
+          method: "POST",
+          body,
+        },
+      );
       if (!active.current) return;
       onCatalog(next);
       if (next.added) {
@@ -264,6 +324,7 @@ export default function ChatModelPicker({
           setPending(next.updated);
         setEditing(null);
       }
+      if (next.added || next.updated) restoreEditorFocus();
       if (next.deleted) {
         if (pending === next.deleted) setPending("");
         setDeleting(null);
@@ -293,167 +354,181 @@ export default function ChatModelPicker({
   }
 
   const content = (
-    <div className="qd-model-settings qd-model-settings--compact">
-      <section className="qd-model-main" role="region" aria-label="主模型设置">
-        <div className="qd-model-setting-row">
-          <label
-            className="qd-model-field-label"
-            htmlFor={fieldId + "-current"}
-          >
-            <strong>{failedId ? "更换模型重试" : "当前对话模型"}</strong>
-            <small>
-              {failedId ? "沿用原消息进行重试" : "切换后保留聊天记录"}
-            </small>
-          </label>
-          <div className="qd-model-field-control">
-            <span
-              id={fieldId + "-current-description"}
-              className="qd-model-sr-only"
-              aria-label="当前使用的主模型"
-            >
-              {current
-                ? `${current.service} · ${current.model}`
-                : "尚未选择主模型"}
-            </span>
-            <select
-              id={fieldId + "-current"}
-              aria-label={failedId ? "重试主模型" : "当前对话主模型"}
-              aria-describedby={fieldId + "-current-description"}
-              value={pending}
-              disabled={locked || !choices.length}
-              onChange={(event) => {
-                setNotice("");
-                setPending(event.target.value);
-              }}
-            >
-              {!catalog.profiles.some((p) => p.id === pending) && !failedId && (
-                <option value={pending} disabled>
-                  请选择模型连接
-                </option>
-              )}
-              {failedId && !choices.length && (
-                <option value="">请先添加备用模型</option>
-              )}
-              {catalog.profiles.map((profile) => (
-                <option
-                  key={profile.id}
-                  value={profile.id}
-                  disabled={!profile.configured || profile.id === failedId}
+    <div
+      ref={container}
+      className="qd-model-settings qd-model-settings--compact"
+    >
+      <section
+        className="qd-model-main"
+        role="region"
+        aria-label={assistantPanel ? "助手模型设置" : "主模型设置"}
+        hidden={editingInPanel}
+      >
+        {!assistantPanel && (
+          <>
+            <div className="qd-model-setting-row">
+              <label
+                className="qd-model-field-label"
+                htmlFor={fieldId + "-current"}
+              >
+                <strong>{failedId ? "更换模型重试" : "当前对话模型"}</strong>
+                <small>
+                  {failedId ? "沿用原消息进行重试" : "切换后保留聊天记录"}
+                </small>
+              </label>
+              <div className="qd-model-field-control">
+                <span
+                  id={fieldId + "-current-description"}
+                  className="qd-model-sr-only"
+                  aria-label="当前使用的主模型"
                 >
-                  {profile.model} · {profile.service}
-                  {!profile.configured && " · 待配置"}
-                  {profile.id === failedId && " · 本次失败"}
-                </option>
-              ))}
-            </select>
-            <div className="qd-model-row-action">
-              {failedId ? (
-                <Button
-                  type="button"
-                  className="primary"
-                  disabled={
-                    locked || !choices.some((profile) => profile.id === pending)
-                  }
-                  onClick={applySelection}
-                >
-                  切换并重试
-                </Button>
-              ) : pending !== selected ? (
-                <Button
-                  type="button"
-                  className="primary"
-                  aria-label="应用到当前对话"
-                  disabled={locked || !proposed?.configured}
-                  onClick={applySelection}
-                >
-                  {applying ? "应用中…" : "应用"}
-                </Button>
-              ) : (
-                <span className="qd-model-saved">
-                  {current?.configured && (
-                    <Check size={13} aria-hidden="true" />
-                  )}
-                  {current?.configured ? "已应用" : "待配置"}
+                  {current
+                    ? `${current.service} · ${current.model}`
+                    : "尚未选择主模型"}
                 </span>
-              )}
-            </div>
-          </div>
-        </div>
-        <div className="qd-model-setting-row">
-          <label
-            className="qd-model-field-label"
-            htmlFor={fieldId + "-default"}
-          >
-            <strong>新对话默认模型</strong>
-            <small>仅用于之后新建的对话</small>
-          </label>
-          <div className="qd-model-field-control">
-            <select
-              id={fieldId + "-default"}
-              aria-label="新对话默认模型"
-              value={defaultChoice}
-              disabled={
-                locked ||
-                !catalog.profiles.some((profile) => profile.configured)
-              }
-              onChange={(event) => {
-                setDefaultChoice(event.target.value);
-                setNotice("");
-              }}
-            >
-              {!catalog.profiles.some((p) => p.id === defaultChoice) && (
-                <option value={defaultChoice} disabled>
-                  请选择默认模型
-                </option>
-              )}
-              {catalog.profiles.map((profile) => (
-                <option
-                  key={profile.id}
-                  value={profile.id}
-                  disabled={!profile.configured}
+                <select
+                  id={fieldId + "-current"}
+                  aria-label={failedId ? "重试主模型" : "当前对话主模型"}
+                  aria-describedby={fieldId + "-current-description"}
+                  value={pending}
+                  disabled={locked || !choices.length}
+                  onChange={(event) => {
+                    setNotice("");
+                    setPending(event.target.value);
+                  }}
                 >
-                  {profile.model} · {profile.service}
-                  {!profile.configured && " · 待配置"}
-                </option>
-              ))}
-            </select>
-            <div className="qd-model-row-action">
-              {defaultChoice !== catalog.defaultId ? (
-                <Button
-                  className="primary"
-                  type="button"
-                  aria-label="保存默认模型"
+                  {!catalog.profiles.some((p) => p.id === pending) &&
+                    !failedId && (
+                      <option value={pending} disabled>
+                        请选择模型连接
+                      </option>
+                    )}
+                  {failedId && !choices.length && (
+                    <option value="">请先添加备用模型</option>
+                  )}
+                  {catalog.profiles.map((profile) => (
+                    <option
+                      key={profile.id}
+                      value={profile.id}
+                      disabled={!profile.configured || profile.id === failedId}
+                    >
+                      {profile.model} · {profile.service}
+                      {!profile.configured && " · 待配置"}
+                      {profile.id === failedId && " · 本次失败"}
+                    </option>
+                  ))}
+                </select>
+                <div className="qd-model-row-action">
+                  {failedId ? (
+                    <Button
+                      type="button"
+                      className="primary"
+                      disabled={
+                        locked ||
+                        !choices.some((profile) => profile.id === pending)
+                      }
+                      onClick={applySelection}
+                    >
+                      切换并重试
+                    </Button>
+                  ) : pending !== selected ? (
+                    <Button
+                      type="button"
+                      className="primary"
+                      aria-label="应用到当前对话"
+                      disabled={locked || !proposed?.configured}
+                      onClick={applySelection}
+                    >
+                      {applying ? "应用中…" : "应用"}
+                    </Button>
+                  ) : (
+                    <span className="qd-model-saved">
+                      {current?.configured && (
+                        <Check size={13} aria-hidden="true" />
+                      )}
+                      {current?.configured ? "已应用" : "待配置"}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="qd-model-setting-row">
+              <label
+                className="qd-model-field-label"
+                htmlFor={fieldId + "-default"}
+              >
+                <strong>新对话默认模型</strong>
+                <small>仅用于之后新建的对话</small>
+              </label>
+              <div className="qd-model-field-control">
+                <select
+                  id={fieldId + "-default"}
+                  aria-label="新对话默认模型"
+                  value={defaultChoice}
                   disabled={
                     locked ||
-                    !catalog.profiles.some(
-                      (profile) =>
-                        profile.id === defaultChoice && profile.configured,
-                    )
+                    !catalog.profiles.some((profile) => profile.configured)
                   }
-                  onClick={() =>
-                    change({ action: "default", id: defaultChoice })
-                  }
+                  onChange={(event) => {
+                    setDefaultChoice(event.target.value);
+                    setNotice("");
+                  }}
                 >
-                  {saving ? "保存中…" : "保存"}
-                </Button>
-              ) : (
-                <span className="qd-model-saved">
-                  {catalog.profiles.some(
-                    (profile) =>
-                      profile.id === defaultChoice && profile.configured,
-                  ) ? (
-                    <>
-                      <Check size={13} aria-hidden="true" />
-                      已保存
-                    </>
-                  ) : (
-                    "待配置"
+                  {!catalog.profiles.some((p) => p.id === defaultChoice) && (
+                    <option value={defaultChoice} disabled>
+                      请选择默认模型
+                    </option>
                   )}
-                </span>
-              )}
+                  {catalog.profiles.map((profile) => (
+                    <option
+                      key={profile.id}
+                      value={profile.id}
+                      disabled={!profile.configured}
+                    >
+                      {profile.model} · {profile.service}
+                      {!profile.configured && " · 待配置"}
+                    </option>
+                  ))}
+                </select>
+                <div className="qd-model-row-action">
+                  {defaultChoice !== catalog.defaultId ? (
+                    <Button
+                      className="primary"
+                      type="button"
+                      aria-label="保存默认模型"
+                      disabled={
+                        locked ||
+                        !catalog.profiles.some(
+                          (profile) =>
+                            profile.id === defaultChoice && profile.configured,
+                        )
+                      }
+                      onClick={() =>
+                        change({ action: "default", id: defaultChoice })
+                      }
+                    >
+                      {saving ? "保存中…" : "保存"}
+                    </Button>
+                  ) : (
+                    <span className="qd-model-saved">
+                      {catalog.profiles.some(
+                        (profile) =>
+                          profile.id === defaultChoice && profile.configured,
+                      ) ? (
+                        <>
+                          <Check size={13} aria-hidden="true" />
+                          已保存
+                        </>
+                      ) : (
+                        "待配置"
+                      )}
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
+          </>
+        )}
         {!failedId && Object.hasOwn(catalog, "assistantId") && (
           <AssistantModelSetting
             key={JSON.stringify([
@@ -466,7 +541,8 @@ export default function ChatModelPicker({
             locked={locked || formOpen}
             call={call}
             onSave={(id) => change({ action: "assistant", id })}
-            onAdd={() => startAdding("assistant")}
+            onAdd={(event) => startAdding("assistant", event.currentTarget)}
+            inPanel={assistantPanel}
           />
         )}
         {!catalog.profiles.some((profile) => profile.configured) && (
@@ -480,7 +556,7 @@ export default function ChatModelPicker({
         role="region"
         aria-label="BYOK 模型连接"
       >
-        <div className="qd-model-management-bar">
+        <div className="qd-model-management-bar" hidden={editingInPanel}>
           <button
             type="button"
             className="qd-model-manage-toggle"
@@ -493,20 +569,26 @@ export default function ChatModelPicker({
             <span className="qd-model-count">{catalog.profiles.length}</span>
             <ChevronDown size={14} aria-hidden="true" />
           </button>
-          <Button
-            variant="outline"
-            type="button"
-            className="qd-model-add"
-            disabled={locked || formOpen}
-            aria-haspopup="dialog"
-            onClick={() => startAdding("chat")}
-          >
-            <Plus size={14} aria-hidden="true" />
-            新建模型连接
-          </Button>
+          {!assistantPanel && (
+            <Button
+              variant="outline"
+              type="button"
+              className="qd-model-add"
+              disabled={locked || formOpen}
+              aria-haspopup="dialog"
+              onClick={(event) => startAdding("chat", event.currentTarget)}
+            >
+              <Plus size={14} aria-hidden="true" />
+              新建模型连接
+            </Button>
+          )}
         </div>
         {managing && (
-          <ul className="qd-model-connections" id={fieldId + "-connections"}>
+          <ul
+            className="qd-model-connections"
+            id={fieldId + "-connections"}
+            hidden={editingInPanel}
+          >
             {catalog.profiles.map((profile) => (
               <li key={profile.id}>
                 <span className="qd-connection-icon">
@@ -539,7 +621,8 @@ export default function ChatModelPicker({
                       variant="ghost"
                       disabled={locked || formOpen}
                       aria-label={`编辑 ${profile.service} ${profile.model}`}
-                      onClick={() => {
+                      onClick={(event) => {
+                        editorOpener.current = event.currentTarget;
                         setEditing(profile);
                         setAdding(null);
                         setEditUrl(profile.baseUrl || "");
@@ -614,23 +697,19 @@ export default function ChatModelPicker({
           </ul>
         )}
         {formOpen && (
-          <WorkspaceDrawer
+          <Editor
             title={
               editing
                 ? "编辑模型连接"
                 : creatingAssistant
-                  ? "新建助手连接 · BYOK"
+                  ? assistantPanel
+                    ? "新建助手连接"
+                    : "新建助手连接 · BYOK"
                   : deepseek
                     ? "添加 DeepSeek 官方连接"
                     : "新建模型连接"
             }
-            onClose={() => {
-              if (!saving) {
-                setAdding(null);
-                setEditing(null);
-                setError("");
-              }
-            }}
+            onClose={closeEditor}
           >
             <form
               key={editing?.id || preset}
@@ -661,7 +740,7 @@ export default function ChatModelPicker({
             >
               {creatingAssistant && (
                 <p className="qd-model-preset-note">
-                  保存后，右侧排列助手会使用这条连接。
+                  保存后，轻单助手会使用这条连接。
                 </p>
               )}
               {!editing && (
@@ -688,7 +767,7 @@ export default function ChatModelPicker({
               )}
               <label>
                 服务商
-                <Input
+                <FieldInput
                   name="service"
                   disabled={locked}
                   defaultValue={
@@ -701,7 +780,7 @@ export default function ChatModelPicker({
               </label>
               <label>
                 API 接口地址
-                <Input
+                <FieldInput
                   name="baseUrl"
                   disabled={locked}
                   {...(editing
@@ -755,7 +834,7 @@ export default function ChatModelPicker({
                     </option>
                   </select>
                 ) : (
-                  <Input
+                  <FieldInput
                     name="model"
                     disabled={locked}
                     defaultValue={editing?.model || ""}
@@ -767,7 +846,7 @@ export default function ChatModelPicker({
               </label>
               <label>
                 API 密钥
-                <Input
+                <FieldInput
                   name="apiKey"
                   disabled={locked}
                   type="password"
@@ -820,17 +899,13 @@ export default function ChatModelPicker({
                   variant="ghost"
                   type="button"
                   disabled={saving}
-                  onClick={() => {
-                    setAdding(null);
-                    setEditing(null);
-                    setError("");
-                  }}
+                  onClick={closeEditor}
                 >
                   取消
                 </Button>
               </div>
             </form>
-          </WorkspaceDrawer>
+          </Editor>
         )}
       </section>
       {((error && !formOpen) || selectionError) && (
@@ -845,7 +920,7 @@ export default function ChatModelPicker({
       )}
     </div>
   );
-  return inline ? (
+  return inline || assistantPanel ? (
     content
   ) : (
     <WorkspaceDrawer title="设置" onClose={onClose}>

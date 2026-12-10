@@ -143,6 +143,11 @@ function apiFixture(t, patch, read) {
     }
     const delayedRead = read?.(url, options);
     if (delayedRead) return delayedRead;
+    if (url === "/api/agent/chat/models" && !options.method)
+      return response({
+        assistantId: null, defaultId: "unselected", profiles: [],
+        apiFormats: ["responses", "chat_completions"], modelsEndpoint: url,
+      });
     if (url === "/api/session")
       return response({ user, features: { agent: true } });
     if (url === "/api/rooms")
@@ -206,6 +211,65 @@ async function fill(host, value) {
   });
 }
 const openRename = (host) => click(button(host, "修改项目名称：原项目"));
+
+test("首页只允许创建者删除项目，取消不发请求，失败后可以重试", async (t) => {
+  let attempts = 0;
+  const requests = apiFixture(t, undefined, (url, options) => {
+    if (options.method !== "DELETE") return;
+    assert.equal(url, "/api/rooms/project-a");
+    return ++attempts === 1
+      ? response({ error: "删除暂时失败" }, 503)
+      : response({ deleted: true });
+  });
+  const { host } = await mount(t);
+  assert.equal(host.querySelector('[aria-label="删除项目：成员项目"]'), null);
+  const open = () => click(button(host, "删除项目：原项目"));
+  await open();
+  assert.match(
+    host.querySelector('[role="dialog"]').textContent,
+    /原项目.*永久删除.*所有成员/,
+  );
+  await click(button(host, "取消"));
+  assert.equal(attempts, 0);
+  await open();
+  await click(button(host, "删除整个项目"));
+  assert.match(
+    host.querySelector('[role="alert"]').textContent,
+    /删除暂时失败/,
+  );
+  await click(button(host, "删除整个项目"));
+  assert.equal(attempts, 2);
+  assert.equal(host.querySelector('[role="dialog"]'), null);
+  assert.deepEqual(
+    [...host.querySelectorAll(".room-card-body h2")].map(
+      (el) => el.textContent,
+    ),
+    ["成员项目"],
+  );
+  assert.equal(
+    requests.find((r) => r.method === "DELETE").headers["X-QD-Account"],
+    user.id,
+  );
+  assert.ok(
+    !requests.some((r) => r.url === "/api/rooms/project-a" && !r.method),
+  );
+});
+
+test("已打开的项目被创建者删除时返回首页，其他项目仍能进入", async (t) => {
+  apiFixture(t);
+  const { host } = await mount(t);
+  await click(host.querySelector(".room-card"));
+  await act(async () => sockets.at(-1).onclose({ code: 4004 }));
+  assert.equal(location.search, "");
+  assert.deepEqual(
+    [...host.querySelectorAll(".room-card-body h2")].map(
+      (el) => el.textContent,
+    ),
+    ["成员项目"],
+  );
+  await click(host.querySelector(".room-card"));
+  assert.equal(new URL(location.href).searchParams.get("room"), "joined");
+});
 
 async function sendCapture(host, text) {
   if (!host.querySelector(".capture-composer textarea"))
@@ -512,6 +576,150 @@ test("连接检查只发送项目标识，验证失败保留原话且不会自�
   assert.equal(host.querySelectorAll(".pending-panel .todo-row").length, 0);
 });
 
+test("项目的上次整理失败后，新的进度消息独立回复，原话仍在历史里", async (t) => {
+  localStorage.clear();
+  sessionStorage.clear();
+  const requests = [];
+  apiFixture(t, undefined, (url, options) => {
+    if (!url.endsWith("/arranged-capture")) return;
+    requests.push(JSON.parse(options.body));
+    return requests.length === 1
+      ? response({ error: "模型回复格式无效，未生成建议。" }, 502)
+      : response({ text: "收到，轻单的 bug 已修复。", tasks: [] });
+  });
+  const { host } = await mount(t);
+  await click(host.querySelector(".room-card"));
+  await sendCapture(host, "核对测试草稿");
+  assert.ok(host.querySelector(".capture-error"));
+  await sendCapture(host, "我已经修改过轻单的bug了");
+  assert.equal(requests.length, 2);
+  assert.notEqual(requests[0].roundId, requests[1].roundId);
+  assert.deepEqual(
+    requests[1].entries.map((e) => e.text),
+    ["我已经修改过轻单的bug了"],
+  );
+  assert.ok(requests[1].history.some((e) => e.text === "核对测试草稿"));
+  assert.match(
+    host.querySelector(".capture-log").textContent,
+    /轻单的 bug 已修复/,
+  );
+  assert.equal(host.querySelector(".capture-error"), null);
+});
+
+test("从报错或首页进入同一助手设置，新建和编辑连接都在面板内", async (t) => {
+  localStorage.clear();
+  sessionStorage.clear();
+  const originalFormData = globalThis.FormData;
+  globalThis.FormData = window.FormData;
+  t.after(() => {
+    globalThis.FormData = originalFormData;
+  });
+  const endpoint = "/api/agent/chat/models";
+  const catalog = {
+    defaultId: "unselected",
+    assistantId: null,
+    profiles: [],
+    modelsEndpoint: endpoint,
+    apiFormats: ["responses", "chat_completions"],
+  };
+  const requests = apiFixture(t, undefined, (url, options) => {
+    if (url.endsWith("/arranged-capture"))
+      return response({ error: "模型回复格式无效，未生成建议。" }, 502);
+    if (url.endsWith("/arranged-connection"))
+      return response({
+        status: 200,
+        listed: true,
+        model: "layout-model",
+        host: "models.example.com",
+      });
+    if (url !== endpoint) return;
+    if (options.method !== "POST") return response(catalog);
+    const body = JSON.parse(options.body);
+    assert.equal(body.action, "add");
+    assert.equal(body.useForAssistant, true);
+    catalog.assistantId = "layout";
+    catalog.profiles = [
+      {
+        id: "layout",
+        model: body.model,
+        service: body.service,
+        baseUrl: body.baseUrl,
+        configured: true,
+        editable: true,
+      },
+    ];
+    return response({ ...catalog, added: "layout" });
+  });
+  const { host } = await mount(t);
+  await click(host.querySelector(".room-card"));
+  await sendCapture(host, "你好");
+  await click(button(host.querySelector(".capture-error"), "模型设置"));
+  const settings = host.querySelector(
+    '.ar-preferences[role="dialog"][data-capture]',
+  );
+  assert.ok(settings);
+  assert.equal(host.querySelector(".agent-workspace"), null);
+  assert.equal(settings.querySelector('[aria-label="当前对话主模型"]'), null);
+  assert.equal(
+    button(settings, "模型连接").getAttribute("aria-pressed"),
+    "true",
+  );
+  await click(button(settings, "新建助手连接"));
+  const form = settings.querySelector(".qd-model-inline-editor form");
+  assert.ok(form);
+  assert.equal(document.querySelector(".agent-workspace-drawer"), null);
+  for (const [key, value] of Object.entries({
+    service: "测试连接",
+    baseUrl: "https://models.example.com/v1",
+    apiFormat: "responses",
+    model: "layout-model",
+    apiKey: "test-only",
+  }))
+    form.elements.namedItem(key).value = value;
+  await act(async () =>
+    form.dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    ),
+  );
+  assert.equal(
+    settings.querySelector('[aria-label="助手模型"]').value,
+    "layout",
+  );
+  await click(button(settings, "检查助手连接"));
+  assert.match(settings.textContent, /通过连接检查/);
+  assert.deepEqual(
+    JSON.parse(
+      requests.find((r) => r.url.endsWith("/arranged-connection")).body,
+    ),
+    { canvasId: original.id, sectionId: "ungrouped" },
+  );
+  await click(settings.querySelector(".qd-model-manage-toggle"));
+  await click(button(settings, "编辑 测试连接 layout-model"));
+  const keyField = settings.querySelector('input[name="apiKey"]');
+  assert.equal(keyField.value, "");
+  await act(async () =>
+    keyField.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    ),
+  );
+  assert.ok(settings.isConnected);
+  assert.equal(settings.querySelector(".qd-model-form"), null);
+  assert.equal(document.querySelector(".agent-workspace-drawer"), null);
+  await click(button(settings, "返回轻单助手"));
+  assert.match(host.querySelector(".capture-user-message").textContent, /你好/);
+  assert.ok(host.querySelector(".capture-error"));
+  await click(button(host, "助手设置"));
+  assert.equal(host.querySelector('[aria-label="助手模型"]').value, "layout");
+  assert.equal(
+    requests.filter((r) => r.url.endsWith("/arranged-capture")).length,
+    1,
+  );
+});
+
 test("排列助手关闭后可继续引导，过时回复不会写入，标题、备注和截止字段一起加入未完成", async (t) => {
   localStorage.clear();
   sessionStorage.clear();
@@ -595,11 +803,13 @@ test("排列助手关闭后可继续引导，过时回复不会写入，标题�
   assert.equal(host.querySelector(".workspace-agent-panel"), null);
   assert.ok(host.querySelector(".pending-panel .todo-row.located"));
   await click(handle);
-  await click(button(host, "查看随记"));
+  await click(button(host, "助手设置"));
+  await click(button(host, "历史记录"));
   await click(host.querySelector(".capture-day"));
   assert.ok(host.querySelector(".capture-calendar .rdp-month_grid"));
   await click(button(host, "回到今天"));
   assert.match(host.querySelector(".capture-log").textContent, /给小林两版封面/);
+  await click(button(host, "返回轻单助手"));
   await write("今天剪得很顺。");
   await act(async () =>
     calls[2].resolve(response({ text: "记下了。", tasks: [] })),
@@ -807,6 +1017,11 @@ async function sharedTodoWorkspace(t, { bound = false } = {}) {
     runnerId: "shared-runner",
     workspaceId: "shared-workspace",
   };
+  const noticeTarget = {
+    bindingId: "notice-binding", bindingRevision: 1, sectionId: "ungrouped", runId: "pending-batch",
+  };
+  localStorage.setItem("qingdan.observed-batch:" + JSON.stringify([user.id, original.id]),
+    JSON.stringify({version: 1, value: noticeTarget}));
   let remoteTasks = [
     {
       noteId: note.id,
@@ -824,6 +1039,10 @@ async function sharedTodoWorkspace(t, { bound = false } = {}) {
     },
   ];
   const requests = apiFixture(t, undefined, (url, options) => {
+    if (url.startsWith("/api/agent/bindings?") && new URL(url, "http://localhost").searchParams.get("sectionId") === noticeTarget.sectionId)
+      return response({ binding: {...binding, bindingId: noticeTarget.bindingId} });
+    if (url === "/api/agent/execution/tools" && JSON.parse(options.body).name === "codex_get_run")
+      return response({result:{run:{...noticeTarget, queue:{phase:"waiting_human"}}}});
     if (url.startsWith("/api/agent/bindings?"))
       return response({ binding: bound ? binding : null });
     if (url === "/api/agent/devices") return response({ devices: [] });
@@ -885,11 +1104,9 @@ async function sharedTodoWorkspace(t, { bound = false } = {}) {
     }),
   );
   const openAgent = async () => {
-    await click(button(host, "Agent"));
-    const fullChat = [...host.querySelectorAll("button")].find(
-      (b) => b.textContent.trim() === "完整对话",
-    );
-    if (fullChat) await click(fullChat);
+    await click(button(host, "查看并处理请求"));
+    await click(host.querySelector('summary[aria-label="切换当前项目"]'));
+    await click(button(host, "选择项目：" + board.title));
     const closeBinding = document.querySelector(
       '[aria-label="关闭绑定 agent"]',
     );
@@ -1048,7 +1265,7 @@ for (const features of [undefined, { agent: false }])
     );
   });
 
-test("官网用户从轻单助手打开完整对话，无需连接本机服务", async (t) => {
+test("官网用户恢复旧工作区的项目对话，无需连接本机服务", async (t) => {
   localStorage.clear();
   sessionStorage.clear();
   const requests = apiFixture(t, undefined, (url) => {
@@ -1069,12 +1286,10 @@ test("官网用户从轻单助手打开完整对话，无需连接本机服务",
         memoryEpoch: 0,
       });
   });
+  globalThis.projectRenameDraftRead = () => ({ view: { surface: "agent" } });
+  t.after(() => { delete globalThis.projectRenameDraftRead; });
   const { host } = await mount(t);
   await click(host.querySelector(".room-card"));
-  await click(button(host, "Agent"));
-  assert.ok(host.querySelector(".capture-composer textarea"));
-  assert.equal(host.querySelector(".agent-workspace"), null);
-  await click(button(host, "完整对话"));
   assert.ok(host.querySelector(".agent-workspace"));
   assert.equal(document.querySelector('[aria-label="关闭绑定 agent"]'), null);
   assert.ok(
@@ -1099,10 +1314,10 @@ test("同账号重新校验后停用 Agent 会立即卸载操作区", async (t) 
       ? response({ user, features: { agent: enabled } })
       : undefined,
   );
+  globalThis.projectRenameDraftRead = () => ({ view: { surface: "agent" } });
+  t.after(() => { delete globalThis.projectRenameDraftRead; });
   const { host } = await mount(t);
   await click(host.querySelector(".room-card"));
-  await click(button(host, "Agent"));
-  await click(button(host, "完整对话"));
   assert.ok(host.querySelector(".agent-workspace"));
   enabled = false;
   await act(async () => window.dispatchEvent(new Event("focus")));
@@ -1251,18 +1466,18 @@ test("默认助手切换操作示例、日历和提醒时保持同一尺寸", as
     ).getPropertyValue("--panel-width"),
     /\b520px\b/,
   );
-  await click(button(host, "查看随记"));
+  await click(button(host, "助手设置"));
   await click(button(host, "操作示例"));
   assert.ok(host.querySelector(".capture-examples"));
   assert.deepEqual(size(), expected);
-  await click(button(host, "收起示例"));
+  await click(button(host, "历史记录"));
   await click(host.querySelector(".capture-day"));
   assert.ok(host.querySelector(".capture-calendar"));
   assert.deepEqual(size(), expected);
-  await click(button(host, "待办提醒"));
+  await click(button(host, "提醒设置"));
   assert.ok(host.querySelector(".ar-scroll"));
   assert.deepEqual(size(), expected);
-  await click(button(host, "检查与提醒设置"));
+  await click(button(host, "返回轻单助手"));
   assert.deepEqual(size(), expected);
 });
 
@@ -1333,46 +1548,66 @@ test("旧的助手布局和拖动、双击、方向键都不能改变固定窗�
   const inbox = frame();
   await click(inbox.querySelector(".ar-chat textarea"));
   assert.equal(frame(), inbox);
-  await click(button(host, "完整对话"));
+  await click(button(host, "助手设置"));
   await checkFixed();
-  await click(button(host, "写待办"));
+  await click(button(host, "返回轻单助手"));
   await click(button(host, "收起助手"));
   await click(button(host, "排列"));
   await click(button(host, "Agent"));
   await checkFixed();
 });
 
-test("画布与排列默认打开同一个轻单助手，完整对话可单独展开和返回", async (t) => {
+test("画布和排列的助手就地打开设置，返回后保留草稿", async (t) => {
   apiFixture(t);
   const { host } = await mount(t);
   await click(host.querySelector(".room-card"));
   assert.ok(host.querySelector(".topbar .workspace-agent-handle"));
   await click(button(host, "Agent"));
-  assert.ok(host.querySelector(".workspace-agent-panel.ar-window[data-capture] .ar-chat textarea"));
+  assert.ok(
+    host.querySelector(
+      ".workspace-agent-panel.ar-window[data-capture] .ar-chat textarea",
+    ),
+  );
   assert.equal(host.querySelector(".agent-workspace"), null);
   assert.equal(button(host, "画布").getAttribute("aria-pressed"), "true");
-  const input=host.querySelector(".capture-composer textarea");
-  assert.ok(input&&!input.disabled);
+  const input = host.querySelector(".capture-composer textarea");
+  assert.ok(input && !input.disabled);
   await act(async () => {
-    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,"value").set.call(input,"保留我的画布草稿");
-    input.dispatchEvent(new Event("input",{bubbles:true}));
+    Object.getOwnPropertyDescriptor(
+      window.HTMLTextAreaElement.prototype,
+      "value",
+    ).set.call(input, "保留我的画布草稿");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await click(button(host, "完整对话"));
-  const agent = host.querySelector(".agent-workspace");
-  assert.ok(agent);
+  assert.equal(
+    host.querySelector(
+      '[title="打开完整对话"],[aria-label="完整对话"],[aria-label="查看随记"]',
+    ),
+    null,
+  );
+  await click(button(host, "助手设置"));
+  const panel = host.querySelector(
+    '.workspace-agent-panel[data-capture][aria-label="助手设置"]',
+  );
+  assert.ok(panel);
+  assert.equal(host.querySelector(".agent-workspace"), null);
+  assert.equal(document.querySelector(".agent-workspace-drawer"), null);
   assert.equal(button(host, "Agent").getAttribute("aria-expanded"), "true");
-  assert.equal(host.querySelector('[aria-label="画布工具"]'), null);
+  assert.ok(host.querySelector('[aria-label="画布工具"]'));
   assert.equal(host.querySelector('[aria-label="Agent 验证"]'), null);
   assert.equal(host.querySelector(".topbar .lucide-bot"), null);
   await click(button(host, "外观与壁纸"));
   assert.ok(host.querySelector(".qd-skin-editor"));
   await click(button(host, "关闭外观设置"));
   assert.equal(host.querySelector(".qd-skin-editor"), null);
-  assert.equal(host.querySelector(".agent-workspace"), agent);
+  assert.equal(host.querySelector(".ar-preferences"), panel);
   assert.equal(button(host, "Agent").getAttribute("aria-expanded"), "true");
-  await click(button(host, "写待办"));
+  await click(button(host, "返回轻单助手"));
   assert.equal(button(host, "画布").getAttribute("aria-pressed"), "true");
-  assert.equal(host.querySelector(".capture-composer textarea").value,"保留我的画布草稿");
+  assert.equal(
+    host.querySelector(".capture-composer textarea").value,
+    "保留我的画布草稿",
+  );
   await click(button(host, "排列"));
   assert.equal(host.querySelector(".agent-workspace"), null);
   assert.equal(button(host, "排列").getAttribute("aria-pressed"), "true");
@@ -1384,9 +1619,13 @@ test("画布与排列默认打开同一个轻单助手，完整对话可单独�
     ),
   );
   await click(button(host, "Agent"));
-  assert.equal(host.querySelector('[aria-label="今天的事或问题"]').value,"保留我的画布草稿");
-  await click(button(host, "完整对话"));
-  assert.ok(host.querySelector(".agent-workspace"));
+  assert.equal(
+    host.querySelector('[aria-label="今天的事或问题"]').value,
+    "保留我的画布草稿",
+  );
+  await click(button(host, "助手设置"));
+  assert.ok(host.querySelector(".ar-preferences"));
+  assert.equal(host.querySelector(".agent-workspace"), null);
   await click(button(host, "画布"));
   assert.equal(host.querySelector(".agent-workspace"), null);
   assert.ok(host.querySelector(".topbar .workspace-agent-handle"));

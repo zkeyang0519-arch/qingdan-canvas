@@ -648,12 +648,12 @@ export class AgentChatRouter extends DurableObject<Env> {
       if (action === "arranged-capture")
         return await this.captureArranged(identity, input, request.signal);
       if (action === "arranged-connection") {
-        const { profile, principal } = await this.captureConnection(identity, input);
+        const { profile, principal, source } = await this.captureConnection(identity, input);
         const report = await checkModelAccess(this.models.configuration(profile), request.signal);
         await this.identity(identity);
         await membership(this.env, input.canvasId, identity.accountId);
         if (principal) await authorizeChat(this.env, principal);
-        return json({ ...report, editable: profile !== "xingchi" });
+        return json({ ...report, source, editable: profile !== "xingchi" });
       }
       if (action === "models") {
         check(
@@ -1262,24 +1262,33 @@ export class AgentChatRouter extends DurableObject<Env> {
     const conversation =
       principal?.bindingId ||
       "web:" + capture.canvasId + ":" + capture.sectionId;
-    const profile =
-      this.models.assistantId ??
-      this.store.listThreads(conversation)[0]?.modelProfileId ??
-      this.models.defaultId;
+    const assistant = this.models.assistantId;
+    const thread =
+      assistant == null
+        ? this.store.listThreads(conversation)[0]?.modelProfileId
+        : null;
+    const profile = assistant ?? thread ?? this.models.defaultId;
+    const source =
+      assistant != null
+        ? "助手设置"
+        : thread != null
+          ? "当前项目对话"
+          : "账号默认";
     check(
       profile !== "unselected",
-      "请在「设置 → 对话模型」中重新选择排列助手模型。",
+      "请在「设置 → 模型连接」中重新选择助手模型。",
       409,
     );
     this.models.requireConfigured(profile);
-    return { profile, principal, conversation };
+    return { profile, principal, conversation, source };
   }
   private async captureArranged(
     identity: Identity,
     capture: CaptureInput,
     signal: AbortSignal,
   ) {
-    const { profile, principal, conversation } = await this.captureConnection(identity, capture);
+    const { profile, principal, conversation, source } = await this.captureConnection(identity, capture);
+    const config = this.models.configuration(profile);
     const epoch = this.store.getMemoryEpoch();
     const { context, format } = captureModelRequest(
       capture,
@@ -1302,7 +1311,6 @@ export class AgentChatRouter extends DurableObject<Env> {
     const controller = new AbortController();
     this.captures.set(key, { revision, controller });
     try {
-      const config = this.models.configuration(profile);
       const options = { signal: AbortSignal.any([signal, controller.signal]) };
       const { reply } = await generateStructuredReply<CaptureModelReply>(
         config,
@@ -1335,6 +1343,18 @@ export class AgentChatRouter extends DurableObject<Env> {
         ...(reply.needsClarification !== undefined && { needsClarification: reply.needsClarification }),
         ...(reply.lookupTerms?.length && { lookupTerms: reply.lookupTerms }),
       });
+    } catch (error) {
+      if (error instanceof ChatModelError) {
+        const { model } = chatModelStatus(config);
+        return json(
+          {
+            error: `${error.message} 本次模型为 ${model}（${source}）。`,
+            code: error.code,
+          },
+          502,
+        );
+      }
+      throw error;
     } finally {
       if (this.captures.get(key)?.controller === controller)
         this.captures.delete(key);

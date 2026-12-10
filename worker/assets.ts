@@ -77,10 +77,18 @@ export async function assetEndpoint(
     "图片编号已使用，请重新添加图片。",
     409,
   );
-  await env.DB.prepare(
-    "INSERT OR IGNORE INTO assets(room_id,id,mime,byte_length,name,created_at) VALUES(?,?,?,?,?,?)",
+  const saved = await env.DB.prepare(
+    "INSERT OR IGNORE INTO assets(room_id,id,mime,byte_length,name,created_at) SELECT id,?,?,?,?,? FROM rooms WHERE id=?",
   )
-    .bind(room, id, mime, bytes.length, name, new Date().toISOString())
+    .bind(id, mime, bytes.length, name, new Date().toISOString(), room)
     .run();
+  if (
+    !saved.meta.changes &&
+    !(await env.DB.prepare("SELECT 1 FROM rooms WHERE id=?").bind(room).first())
+  ) {
+    // The upload may have entered R2 after the room's deletion sweep.
+    await env.FILES.delete(key);
+    return json({ error: "项目已删除。" }, 404);
+  }
   return json({ id, mime, byteLength: bytes.length, name }, 201);
 }

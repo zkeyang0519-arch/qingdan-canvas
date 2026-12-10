@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   boardRecoveryHelp,
   captureRoute,
+  isConversationStatement,
   operationGroups,
 } from "../../shared/agent/capture-routing.js";
 import { captureWeekDates } from "../../shared/agent/capture-time";
@@ -91,8 +92,22 @@ export const captureReply = z.strictObject({
 });
 export type CaptureInput = z.infer<typeof captureInput>;
 
+// A single fenced JSON document is common with compatible providers.
+// Parse the entire document and leave all action validation to the route schema.
+function parseCaptureJson(content: string): unknown {
+  const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/iu.exec(
+    content.trim(),
+  );
+  try {
+    return JSON.parse(fenced?.[1] ?? content);
+  } catch {
+    return undefined;
+  }
+}
+
 export const captureReplyFormat = {
   name: "arranged_tasks",
+  decodeContent: parseCaptureJson,
   schema: z.toJSONSchema(captureReply, {
     target: "draft-7",
     unrepresentable: "throw",
@@ -136,6 +151,7 @@ function buildFormat(operations: string[]) {
   delete schema.$schema;
   return {
     name: "arranged_tasks",
+    decodeContent: parseCaptureJson,
     schema,
     parser: taskReply
       .partial({ needsClarification: true, lookupTerms: true })
@@ -167,6 +183,39 @@ function buildFormat(operations: string[]) {
 export type CaptureModelReply = z.infer<
   ReturnType<typeof buildFormat>["parser"]
 >;
+
+const conversationParser = z
+  .preprocess(
+    (value) => {
+      if (typeof value !== "string") return value;
+      const text = value.trim();
+      // Some compatible providers still wrap a text-mode answer in a JSON object.
+      // Never surface a malformed envelope or accept operations from this branch.
+      if (
+        text.startsWith("{") ||
+        text.startsWith("[") ||
+        text.startsWith("```")
+      )
+        return parseCaptureJson(text);
+      return { text };
+    },
+    z.strictObject({
+      text: captureReply.shape.text,
+      tasks: z.tuple([]).optional(),
+      commands: z.tuple([]).optional(),
+      needsClarification: z.literal(false).optional(),
+      lookupTerms: z.tuple([]).optional(),
+    }),
+  )
+  .transform(({ text }) => ({ text, tasks: [] }));
+
+const conversationFormat = {
+  textOnly: true,
+  name: "conversation",
+  schema: { type: "object", properties: { text: { type: "string" } } },
+  example: '{"text":"收到。"}',
+  parser: conversationParser,
+};
 
 // Many requests share the same small number of routes. Do not cache any
 // message, account data, model response or unbounded set of combinations.
@@ -265,6 +314,31 @@ export function captureModelRequest(
   input: CaptureInput,
   memories: { key: string; value: string }[] = [],
 ) {
+  if (
+    input.entries.length === 1 &&
+    !input.questions?.length &&
+    !input.lookupPass &&
+    isConversationStatement(input.entries[0].text)
+  )
+    return {
+      context: {
+        instructions:
+          "你是轻单助手。用自然、简短的中文回应问候或进度，直接输出对话正文。只确认本条消息明确报告的进展；历史和记忆只作背景，不能推断其他事情也完成了。不要安排新待办，也不要声称更改了清单。",
+        messages: [
+          {
+            role: "user" as const,
+            content: JSON.stringify({
+              project: input.title,
+              history: input.history,
+              memories,
+              targets: [],
+              entries: input.entries,
+            }),
+          },
+        ],
+      },
+      format: conversationFormat,
+    };
   const route = input.targets ? captureRoute(input.entries) : null;
   const questions = new Map(input.questions?.map((q) => [q.after, q.text]));
   const frame = new Intl.DateTimeFormat("zh-CN", {

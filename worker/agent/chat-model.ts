@@ -384,11 +384,12 @@ async function readStream(
     usage: unknown;
   let completed: Record<string, unknown> | undefined;
   const emit = async () => {
+    if (!onPartialText) return;
     const text = partialReplyText(content);
     if (text && text !== partial) {
       signal.throwIfAborted();
       partial = text;
-      await onPartialText?.(text);
+      await onPartialText(text);
     }
   };
   const dispatch = async () => {
@@ -614,6 +615,8 @@ export async function generateStructuredReply<T>(
   env: ChatModelEnv,
   context: ChatContext,
   format: {
+    textOnly?: boolean;
+    decodeContent?: (content: string) => unknown;
     name: string;
     schema: object;
     example: string;
@@ -646,14 +649,16 @@ export async function generateStructuredReply<T>(
         instructions: context.instructions,
         input: context.messages,
         max_output_tokens: outputBudget,
-        text: {
-          format: {
-            type: "json_schema",
-            name: format.name,
-            strict: true,
-            schema: format.schema,
-          },
-        },
+        text: format.textOnly
+          ? { format: { type: "text" } }
+          : {
+              format: {
+                type: "json_schema",
+                name: format.name,
+                strict: true,
+                schema: format.schema,
+              },
+            },
       }
     : {
         model: config.model,
@@ -662,19 +667,21 @@ export async function generateStructuredReply<T>(
         messages: [
           {
             role: "system",
-            content: [
-              context.instructions,
-              "只返回一个符合以下结构的 JSON 对象，Markdown 仅放在 text 字段，整个对象不加代码围栏。",
-              JSON.stringify(format.schema),
-              "无建议时的 JSON 示例：\n" + format.example,
-            ].join("\n\n"),
+            content: format.textOnly
+              ? context.instructions
+              : [
+                  context.instructions,
+                  "只返回一个符合以下结构的 JSON 对象，Markdown 仅放在 text 字段，整个对象不加代码围栏。",
+                  JSON.stringify(format.schema),
+                  "无建议时的 JSON 示例：\n" + format.example,
+                ].join("\n\n"),
           },
           ...context.messages,
         ],
         ...(deepseek
           ? { max_tokens: outputBudget, thinking: { type: "disabled" } }
           : { max_completion_tokens: outputBudget }),
-        response_format: { type: "json_object" },
+        ...(!format.textOnly && { response_format: { type: "json_object" } }),
       };
   if (options.signal?.aborted) throw new ChatModelError("MODEL_CANCELLED");
   const controller = new AbortController();
@@ -724,13 +731,14 @@ export async function generateStructuredReply<T>(
             response,
             controller.signal,
             responses,
-            options.onPartialText,
+            format.textOnly ? undefined : options.onPartialText,
           )
         : await readJson(response, controller.signal),
     );
     if (!body) throw new ChatModelError("MODEL_INVALID_RESPONSE");
     const content = responses ? responsesText(body) : completionsText(body);
-    const reply = format.parser.safeParse(parseJson(content));
+    const value = format.textOnly ? content : (format.decodeContent ?? parseJson)(content);
+    const reply = format.parser.safeParse(value);
     if (!reply.success) throw new ChatModelError("MODEL_INVALID_RESPONSE");
     const usage = responseUsage(body.usage, responses);
     return { reply: reply.data, ...(usage ? { usage } : {}) };
