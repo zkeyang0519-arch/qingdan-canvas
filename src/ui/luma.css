@@ -491,9 +491,45 @@ select {
   .checklist-list
   .todo-row[data-deadline="urgent"]
   .todo-deadline-glow {
-  background: #fbf8ef;
-  border-left: 2px solid #d3b980;
+  background: linear-gradient(
+    100deg,
+    rgb(255 244 218 / 53%),
+    rgb(255 249 237 / 33%) 56%,
+    transparent
+  );
+  box-shadow: inset 2px 0 rgb(187 139 67 / 58%);
   opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cloud-canvas
+    .checklist-list
+    .todo-row[data-deadline="urgent"]
+    .todo-deadline-button::after {
+    content: "";
+    position: absolute;
+    inset: 3px;
+    border: 1.5px solid #bd7b28;
+    border-radius: 50%;
+    opacity: 0;
+    pointer-events: none;
+    animation: task-deadline-ripple 4.8s infinite;
+  }
+}
+@keyframes task-deadline-ripple {
+  0% {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  5% {
+    opacity: 0.84;
+    transform: scale(1);
+    animation-timing-function: cubic-bezier(0.2, 0.64, 0.3, 1);
+  }
+  43%,
+  100% {
+    opacity: 0;
+    transform: scale(1.53);
+  }
 }
 .cloud-canvas
   .checklist-list

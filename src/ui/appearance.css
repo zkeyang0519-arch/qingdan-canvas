@@ -159,12 +159,6 @@
 }
 .cloud-canvas[data-qd-skin="glass"]
   .checklist-list
-  .todo-row[data-deadline="urgent"]
-  .todo-deadline-glow {
-  background: #fff8e6eb;
-}
-.cloud-canvas[data-qd-skin="glass"]
-  .checklist-list
   .todo-row[data-deadline="late"]
   .todo-deadline-glow {
   background: #fff0e9ed;

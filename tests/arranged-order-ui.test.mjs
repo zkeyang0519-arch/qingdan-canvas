@@ -1,6 +1,6 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { build } from "esbuild";
@@ -1793,6 +1793,55 @@ test("锁定的其他便签仍禁止排序，可完成未锁定项；只读、�
     .objects[0].blocks.find((b) => b.id === "none");
   assert.ok(remote.done);
   assert.equal(remote.completedAt, completedAt);
+});
+
+test("网页仅在允许动态效果时给临期倒计时加涟漪，行底色保持稳定", async (t) => {
+  t.mock.method(Date, "now", () => Date.parse("2026-10-24T07:00:00Z"));
+  const { host } = await mount(t);
+  host.classList.add("cloud-canvas");
+  const sheet = document.createElement("style");
+  const layers = ["canvas/taskDeadline.css", "ui/appearance.css", "ui/luma.css"];
+  sheet.textContent = (
+    await Promise.all(
+      layers.map((file) =>
+        readFile(new URL("../src/" + file, import.meta.url), "utf8"),
+      ),
+    )
+  ).join("\n");
+  document.head.append(sheet);
+  t.after(() => sheet.remove());
+
+  const urgent = row(host, "early");
+  const later = row(host, "late");
+  assert.equal(urgent.dataset.deadline, "urgent");
+  assert.equal(later.dataset.deadline, "normal");
+
+  // jsdom doesn't compute pseudo-element styles. Match the actual rendered
+  // buttons against the ripple rule in the motion-enabled media query.
+  const ripple = Array.from(sheet.sheet.cssRules)
+    .filter(
+      (rule) =>
+        rule.media?.mediaText === "(prefers-reduced-motion: no-preference)",
+    )
+    .flatMap((rule) => Array.from(rule.cssRules))
+    .find((rule) =>
+      rule.style?.getPropertyValue("animation").includes("task-deadline-ripple"),
+    );
+  assert.ok(ripple);
+  assert.match(ripple.selectorText, /::after$/);
+  assert.match(ripple.style.getPropertyValue("animation"), /4\.8s/);
+  assert.equal(ripple.style.getPropertyValue("pointer-events"), "none");
+  const target = ripple.selectorText.replace(/::after$/, "");
+  const countdown = urgent.querySelector(".todo-deadline-button");
+  for (const skin of ["classic", "tinted", "glass"]) {
+    host.dataset.qdSkin = skin;
+    const glow = getComputedStyle(urgent.querySelector(".todo-deadline-glow"));
+    assert.equal(glow.animation, "none", skin);
+    assert.equal(glow.opacity, "1", skin);
+    assert.deepEqual([...host.querySelectorAll(target)], [countdown], skin);
+  }
+  host.classList.remove("cloud-canvas");
+  assert.ok(!countdown.matches(target));
 });
 
 test("点击截止时间排序后可向上、向下拖动，无自动锁序，完成栏保持原状", async (t) => {
