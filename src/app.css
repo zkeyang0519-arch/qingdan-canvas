@@ -3,6 +3,13 @@
   background: #f7f8f5;
   color: #343a36;
 }
+.home[data-room-directory] {
+  height: 100dvh;
+  overflow-y: auto;
+}
+.home[data-room-directory]:has([aria-modal="true"]) {
+  overflow-y: hidden;
+}
 .home-nav {
   height: 86px;
   display: flex;

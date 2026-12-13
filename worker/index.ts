@@ -23,6 +23,7 @@ import { readAvatar, updateAvatar } from "./avatars";
 import { emailProfileEndpoint, passwordResetEndpoint } from "./email-recovery";
 import { registrationRequest } from "./registration";
 import { quickTasksEndpoint } from "./quick-tasks";
+import { webUpdatesEndpoint } from "./web-updates";
 import { desktopHandoffRoute } from "./desktop-handoff";
 import {
   agentEnabled,
@@ -97,6 +98,8 @@ export default {
       );
       if (path === "/api/profile/avatar")
         return await updateAvatar(request, env, user, ctx);
+      if (path === "/api/profile/web-updates")
+        return await webUpdatesEndpoint(request, env, user.id);
       const quickTasks = path.match(
         /^\/api\/profile\/quick-tasks(?:\/([a-zA-Z0-9_-]{1,100}))?$/,
       );

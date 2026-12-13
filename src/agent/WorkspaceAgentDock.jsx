@@ -263,6 +263,7 @@ function JournalEntry({
 
 export default function WorkspaceAgentDock({
   anchor,
+  switchPointer,
   pages,
   onComplete,
   onToast,
@@ -340,6 +341,16 @@ export default function WorkspaceAgentDock({
     target?.pageId === page?.id && target
       ? page?.tasks.find((t) => t.key === target.id)
       : null;
+  const handoff = target?.ids;
+  const selectedText = useMemo(() => {
+    if (!handoff) return focusTask ? "已选 · " + blockText(focusTask.block) : "";
+    const tasks = new Map(page?.tasks.map((task) => [task.key, task]));
+    const titles = handoff.map((id) => {
+      const task = tasks.get(id);
+      return task ? blockText(task.block) || "空白待办" : "待办已变化";
+    });
+    return "已选 " + titles.length + " 项 · " + titles.join("、");
+  }, [focusTask, handoff, page]);
   const error = enabled && capture.job?.error;
   const openedByHover = useRef(false);
   const unread = inbox.unread.length;
@@ -349,9 +360,9 @@ export default function WorkspaceAgentDock({
     if (home) capture.setDate(today);
   }, [home, today, capture.setDate]);
   useEffect(() => {
-    if (home && focusTask && !capture.job)
+    if (home && selectedText && !capture.job)
       writer.current?.focus({ preventScroll: true });
-  }, [home, target?.id]);
+  }, [home, target]);
   const taskIndex = useMemo(() => {
     const index = new Map();
     if (compact && onLocate) {
@@ -428,7 +439,7 @@ export default function WorkspaceAgentDock({
   useEffect(() => {
     clearTimeout(timer.current);
     return () => clearTimeout(timer.current);
-  }, [blocked, open]);
+  }, [blocked, open, anchor]);
   useLayoutEffect(() => {
     const viewport = window.visualViewport;
     const dock = host.current;
@@ -687,9 +698,9 @@ export default function WorkspaceAgentDock({
         send();
       }}
     >
-      {focusTask && !capture.job && (
+      {selectedText && !capture.job && (
         <div className="capture-focus">
-          <span>已选 · {blockText(focusTask.block)}</span>
+          <span title={handoff ? selectedText : undefined}>{selectedText}</span>
           <button type="button" aria-label="取消引用待办" onClick={clearTarget}>
             <X size={14} />
           </button>
@@ -703,7 +714,7 @@ export default function WorkspaceAgentDock({
         value={draft}
         disabled={!capture.targetId || capture.committing}
         placeholder={
-          focusTask && !capture.job
+          selectedText && !capture.job
             ? "比如：添加子待办：核对附件、发送邮件"
             : waiting
               ? "直接回答上面的问题…"
@@ -762,6 +773,16 @@ export default function WorkspaceAgentDock({
         data-unread={unread || undefined}
         data-attention={error || review || waiting ? "true" : undefined}
         onPointerEnter={(event) => {
+          // Moving the portal under a stationary pointer generates pointerenter
+          // without the user ever moving onto the assistant.
+          const point = switchPointer?.current;
+          if (point) {
+            switchPointer.current = null;
+            if (
+              Math.hypot(event.clientX - point.x, event.clientY - point.y) < 2
+            )
+              return;
+          }
           if (
             open ||
             unread ||
@@ -879,7 +900,7 @@ export default function WorkspaceAgentDock({
             date={capture.date}
             onDate={capture.setDate}
             history={historyEntries}
-            focused={!!focusTask}
+            focused={!!selectedText}
             onBack={backToAssistant}
             onClose={() => close(true)}
             onExample={(text) => {

@@ -1519,12 +1519,20 @@ test("单击已选待办会取消选中，Shift 多选和右键不会误取消",
   assert.deepEqual(controls.api().selectedTasks(), ["early"]);
   await tap("late", { shiftKey: true });
   assert.deepEqual(controls.api().selectedTasks(), ["early", "late"]);
+  await tap("early", { button: 2 });
+  assert.deepEqual(controls.api().selectedTasks(), ["early", "late"]);
+  assert.deepEqual(controls.api().selectedHandoff().ids, ["early", "late"]);
   await tap("late", { shiftKey: true });
   await tap("early");
   assert.deepEqual(controls.api().selectedTasks(), []);
   await tap("done");
   await tap("done");
   assert.equal(host.querySelectorAll(".todo-row.is-selected").length, 0);
+  await tap("early");
+  await tap("late", { shiftKey: true });
+  await tap("none", { button: 2 });
+  assert.deepEqual(controls.api().selectedTasks(), ["none"]);
+  assert.equal(controls.api().selectedHandoff(), null);
 });
 
 test("点击项目名只收起视图，优先最早截止，完成后递补和空态可恢复", async (t) => {
@@ -2262,6 +2270,26 @@ test("待办右键提供添加子待办、复制和删除，删除后只移除�
   assert.deepEqual(order(host), ["none", "early"]);
   assert.equal(controls.state().trash[0].task.block.id, "late");
   assert.equal(document.querySelector('[role="menu"]'), null);
+});
+
+test("首次触摸选中行后，不能将同一次点击转给刚显现的删除按钮", async (t) => {
+  const { host, controls } = await mount(t);
+  const task = row(host, "late");
+  const remove = task.querySelector(".todo-delete-trigger");
+  const touch = (element, type) => act(async () => {
+    const event = new MouseEvent(type, {
+      bubbles: true, cancelable: true, button: 0, detail: 1,
+    });
+    Object.defineProperty(event, "pointerType", { value: "touch" });
+    element.dispatchEvent(event);
+  });
+  await touch(task, "pointerdown");
+  await touch(remove, "click");
+  assert.deepEqual(controls.api().selectedTasks(), ["late"]);
+  assert.equal(controls.state().trash.length, 0);
+  await touch(remove, "pointerdown");
+  await touch(remove, "click");
+  assert.equal(controls.state().trash[0].task.block.id, "late");
 });
 
 test("排列模式每条待办的删除按钮只移除当前待办", async (t) => {

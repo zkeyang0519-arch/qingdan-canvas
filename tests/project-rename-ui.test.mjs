@@ -212,6 +212,33 @@ async function fill(host, value) {
 }
 const openRename = (host) => click(button(host, "修改项目名称：原项目"));
 
+test("首页按首张可见画布恢复位置，重新排序后仍使用同一张卡片", async (t) => {
+  sessionStorage.clear();
+  let visits = 0;
+  apiFixture(t, undefined, (url) => {
+    if (url !== "/api/rooms") return;
+    const rooms = [original, { ...original, id: "joined" }];
+    if (visits++) rooms.unshift({ ...original, id: "new" });
+    return response({ rooms });
+  });
+  const bounds = HTMLElement.prototype.getBoundingClientRect;
+  t.mock.method(HTMLElement.prototype, "getBoundingClientRect", function () {
+    if (!this.matches(".room-card-item")) return bounds.call(this);
+    const index = [...this.parentElement.children].indexOf(this);
+    const top = 100 + index * 200 - this.closest(".home").scrollTop;
+    return { top, bottom: top + 180 };
+  });
+  const { host } = await mount(t);
+  host.querySelector(".home").scrollTop = 205;
+  await click(host.querySelector(".room-card"));
+  await click(button(host, "返回画布列表"));
+  assert.equal(host.querySelector(".home").scrollTop, 405);
+  assert.equal(
+    host.querySelector('[data-room-id="project-a"]').getBoundingClientRect().top,
+    -105,
+  );
+});
+
 test("首页只允许创建者删除项目，取消不发请求，失败后可以重试", async (t) => {
   let attempts = 0;
   const requests = apiFixture(t, undefined, (url, options) => {
@@ -284,6 +311,93 @@ async function sendCapture(host, text) {
   });
   await submit(host);
 }
+
+test("多选交给助手：右键和顶部入口保留三项，提交整组，确认前不写入", async (t) => {
+  localStorage.clear();
+  sessionStorage.clear();
+  const calls = [];
+  apiFixture(t, undefined, (path, options) => {
+    if (path !== "/api/agent/chat/arranged-capture") return;
+    calls.push(JSON.parse(options.body));
+    return response({ text: "收到三项", tasks: [], commands: [] });
+  });
+  const { host } = await mount(t);
+  await click(host.querySelector(".room-card"));
+  await click(button(host, "排列"));
+  const titles = ["核对通告", "试音", "音乐授权", "其他待办"];
+  const note = {
+    ...createObject(original.id, "note"),
+    noteKind: "checklist",
+    blocks: titles.map((title) => makeBlock(title)),
+  };
+  const sync = (revision, data) =>
+    act(async () => {
+      sockets.at(-1).onmessage({
+        data: JSON.stringify({
+          type: "snapshot",
+          rows: [{ id: note.id, revision, deleted: false, data }],
+        }),
+      });
+    });
+  await sync(1, note);
+  const dispatch = (index, type, options) =>
+    act(async () => {
+      host.querySelectorAll(".pending-panel .todo-copy")[index].dispatchEvent(
+        new MouseEvent(type, { bubbles: true, cancelable: true, ...options }),
+      );
+    });
+  const select = async () => {
+    for (const index of [0, 1, 2])
+      await dispatch(index, "pointerdown", { shiftKey: index > 0 });
+  };
+  await select();
+  await dispatch(1, "pointerdown", { button: 2 });
+  await dispatch(1, "contextmenu", { button: 2 });
+  await click(button(document.querySelector('[role="menu"]'), "交给助手"));
+  assert.equal(host.querySelectorAll(".todo-row.is-selected").length, 3);
+  assert.match(
+    host.querySelector(".capture-focus").textContent,
+    /3 项.*核对通告.*试音.*音乐授权/,
+  );
+  await sendCapture(host, "帮我梳理这些事情的先后顺序");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].handoff, true);
+  assert.deepEqual(calls[0].targets.map((t) => t.title), titles.slice(0, 3));
+  assert.ok(calls[0].targets.every((t) => t.selected));
+  await click(button(host, "收起助手"));
+  await select();
+  await click(button(host, "Agent"));
+  assert.match(host.querySelector(".capture-focus").textContent, /3 项/);
+  await sendCapture(host, "完成");
+  assert.equal(host.querySelectorAll(".capture-review li").length, 3);
+  assert.equal(host.querySelectorAll(".pending-panel .todo-row").length, 4);
+  await click(button(host.querySelector(".capture-review"), "取消"));
+  assert.equal(host.querySelectorAll(".pending-panel .todo-row").length, 4);
+  await click(button(host, "收起助手"));
+  await select();
+  await click(button(host, "Agent"));
+  await sendCapture(host, "完成");
+  const changed = {
+    ...note,
+    blocks: note.blocks.filter((_, index) => index !== 1),
+  };
+  await sync(2, changed);
+  await click(button(host, "确认执行"));
+  assert.match(host.textContent, /所选待办已变化/);
+  assert.equal(host.querySelectorAll(".pending-panel .todo-row").length, 3);
+  assert.equal(host.querySelectorAll(".done-panel .todo-row").length, 0);
+
+  await click(button(host, "收起助手"));
+  await select();
+  await click(button(host, "Agent"));
+  await sync(3, { ...changed, locked: true });
+  await sendCapture(host, "帮我梳理这三条");
+  assert.equal(calls.length, 1, "锁定后不能发送缩减的交接范围");
+  assert.equal(
+    host.querySelector(".capture-composer textarea").value,
+    "帮我梳理这三条",
+  );
+});
 
 test("追问跨开关、项目切换和重载接续原轮，回复包含真实问题且最后只执行一次", async (t) => {
   localStorage.clear();
@@ -1555,6 +1669,30 @@ test("旧的助手布局和拖动、双击、方向键都不能改变固定窗�
   await click(button(host, "排列"));
   await click(button(host, "Agent"));
   await checkFixed();
+});
+
+test("切换画布时静止指针不会打开助手，离开后重新悬停仍可打开", async (t) => {
+  localStorage.clear();
+  sessionStorage.clear();
+  apiFixture(t);
+  const { host } = await mount(t);
+  await click(host.querySelector(".room-card"));
+  await click(button(host, "排列"));
+  const point = { bubbles: true, clientX: 648, clientY: 31, detail: 1 };
+  await act(async () => {
+    button(host, "画布").dispatchEvent(new MouseEvent("click", point));
+  });
+  const handle = host.querySelector(".topbar .workspace-agent-handle");
+  for (const expected of ["false", "true"]) {
+    await act(async () => {
+      handle.dispatchEvent(new MouseEvent("pointerover", point));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    assert.equal(handle.getAttribute("aria-expanded"), expected);
+    await act(async () => {
+      handle.dispatchEvent(new MouseEvent("pointerout", point));
+    });
+  }
 });
 
 test("画布和排列的助手就地打开设置，返回后保留草稿", async (t) => {

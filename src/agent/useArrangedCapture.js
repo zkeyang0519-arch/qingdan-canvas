@@ -62,6 +62,23 @@ function dayKey(account, canvas, project, day) {
 }
 
 const originOf = (round) => round?.originId ?? round?.pageId;
+const selectionChanged =
+  "所选待办已变化或暂不可编辑，请重新选择。未执行本轮操作。";
+
+function handoffStillValid(workspace, canvas, round) {
+  if (workspace.readOnly) return false;
+  const page = panePages(workspace.current.current, canvas).pages.find(
+    (p) => p.id === round.pageId,
+  );
+  if (!page) return false;
+  const latest = new Map(snapshotTasks(page).map((t) => [t.id, t]));
+  return round.snapshot.every((t) => {
+    if (!t.selected) return true;
+    const task = latest.get(t.id);
+    return task && !task.locked && task.stamp === t.stamp;
+  });
+}
+
 function withQuestion(round, text) {
   const after = round.entries.length;
   return [
@@ -298,6 +315,10 @@ export function useArrangedCapture({
   async function apply(round, plan, latest, approved = false) {
     const { workspace, taskAPI } = live.current;
     if (!latest()) return;
+    if (round.handoff && !handoffStillValid(workspace, canvas, round)) {
+      receipt(round, selectionChanged, [], false, true);
+      return;
+    }
     const commands = plan.commands ?? [];
     if (plan.needsClarification) {
       ask(round, plan.text);
@@ -307,7 +328,7 @@ export function useArrangedCapture({
     if (
       !commands.length &&
       !plan.tasks.some((t) => t.parent) &&
-      (!outside || !plan.tasks.length)
+      ((!outside && !round.handoff) || !plan.tasks.length)
     ) {
       if (
         plan.tasks.length &&
@@ -346,7 +367,7 @@ export function useArrangedCapture({
     );
     if (change.skipped) {
       const { reason, keepParent } = change.skipped;
-      if (keepParent && !commands.length && !approved) {
+      if (keepParent && !commands.length && !approved && !round.handoff) {
         if (outside)
           return apply(round, { ...plan, tasks: [keepParent] }, latest);
         if (
@@ -370,7 +391,10 @@ export function useArrangedCapture({
       receipt(round, "当前清单已经符合要求，没有重复修改。");
       return;
     }
-    if (!approved && (change.approve || (outside && change.next !== before))) {
+    if (
+      !approved &&
+      (change.approve || ((outside || round.handoff) && change.next !== before))
+    ) {
       saveJob({
         ...round,
         plan,
@@ -507,6 +531,13 @@ export function useArrangedCapture({
       let plan = job.plan;
       try {
         if (!latest()) return;
+        if (
+          job.handoff &&
+          !handoffStillValid(live.current.workspace, canvas, job)
+        ) {
+          receipt(job, selectionChanged, [], false, true);
+          return;
+        }
         if (!plan) {
           const local = job.useModel ? null : directRequest(job);
           const split = !local && splitRequest(job);
@@ -556,6 +587,7 @@ export function useArrangedCapture({
                 entries: job.entries,
                 history: job.history,
                 ...(job.questions?.length && { questions: job.questions }),
+                ...(job.handoff && { handoff: true }),
                 ...(lookupPass && { lookupPass: true }),
                 ...(targets ? { targets } : { pending: job.pending }),
               },
@@ -820,7 +852,50 @@ export function useArrangedCapture({
       const matches = pages.filter((p) => p.title === text || p.title === name);
       if (matches.length === 1) source = matches[0];
     }
-    const focus = target?.pageId === (source || page).id ? target.id : null;
+    const destination = source || page;
+    const focus = target?.pageId === destination.id ? target.id : null;
+    // A group is a single explicit handoff. Never drop a missing task or
+    // quietly redirect this selection to another project or pending job.
+    let handoff;
+    if (target?.ids) {
+      if (prior) {
+        setNotice("请先完成或取消上一轮，再提交所选待办。");
+        return false;
+      }
+      if (target.ids.length > 100) {
+        setNotice("一次最多交给助手 100 项待办，请分批选择。");
+        return false;
+      }
+      const livePage = panePages(workspace.current.current, canvas).pages.find(
+        (p) => p.id === target.pageId,
+      );
+      if (
+        !livePage ||
+        target.pageId !== page.id ||
+        destination.id !== page.id ||
+        scope?.problem ||
+        workspace.readOnly
+      ) {
+        setNotice(selectionChanged);
+        return false;
+      }
+      handoff = snapshotTasks(livePage, target.ids);
+      const selected = handoff.filter((t) => t.selected);
+      if (
+        selected.length !== target.ids.length ||
+        selected.some((t) => t.locked || t.done !== target.done)
+      ) {
+        setNotice(selectionChanged);
+        return false;
+      }
+    }
+    if (
+      prior?.handoff &&
+      ((source && source.id !== prior.pageId) || scope?.problem)
+    ) {
+      setNotice("这批待办属于原项目，请先取消本轮再切换目标。");
+      return false;
+    }
     const next = prior || {
       id: crypto.randomUUID(),
       originId: page.id,
@@ -875,7 +950,10 @@ export function useArrangedCapture({
     } else if (["all", "others"].includes(projectSearchScope([{ text }]))) {
       round.scopeExplicit = false;
     }
-    if (!round.snapshot || (source && source.id !== prior?.pageId)) {
+    if (handoff) {
+      round.snapshot = handoff;
+      round.handoff = true;
+    } else if (!round.snapshot || (source && source.id !== prior?.pageId)) {
       const dest = source || page;
       round.snapshot = snapshotTasks(
         dest,

@@ -262,6 +262,7 @@ function ChecklistPane({
     [collapsed, setCollapsed] = useState(() => new Set());
   const todoTools = useTodoTools();
   const deselect = useRef(null);
+  const touchStartButton = useRef(null);
   const frozen =
     blocked ||
     !page ||
@@ -545,6 +546,25 @@ function ChecklistPane({
             );
         }}
         onDragStart={(e) => e.preventDefault()}
+        onPointerDownCapture={(e) => {
+          touchStartButton.current =
+            e.pointerType === "touch"
+              ? e.target.closest(".todo-row-tools button")
+              : null;
+        }}
+        onClickCapture={(e) => {
+          // Touch selection can reveal an action under the finger before
+          // the browser synthesizes click. Only accept an original button hit.
+          const action = e.target.closest(".todo-row-tools button");
+          if (
+            action &&
+            e.nativeEvent.pointerType === "touch" &&
+            action !== touchStartButton.current
+          ) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }}
         onPointerDown={(e) => {
           deselect.current = null;
           if (
@@ -556,6 +576,10 @@ function ChecklistPane({
               e.currentTarget
                 .closest(".todo-panel-body")
                 ?.focus({ preventScroll: true });
+            if (e.button === 2) {
+              if (!selected.includes(task.key)) onSelect(side, [task.key]);
+              return;
+            }
             // Wait for release before deselecting: a second press may start a drag.
             if (
               e.button === 0 &&
@@ -1611,6 +1635,14 @@ export default function ArrangedWorkspace({
     if (workspace.current.current.objects.some((o) => o.id === note.id))
       onToast(`已粘贴 ${blocks.length} 条内容`);
   };
+  const selectedHandoff = () =>
+    selected.keys.length > 1 && resolved.page
+      ? {
+          pageId: resolved.page.id,
+          ids: [...new Set(selected.keys)],
+          done: selected.side === "right",
+        }
+      : null;
   const clipboard = useArrangedClipboard({
     workspace,
     boardId,
@@ -1623,6 +1655,11 @@ export default function ArrangedWorkspace({
     onAskAssistant: onAskAssistant
       ? (task, follow = false) => {
           const side = task.block.done ? "right" : "left";
+          const group = !follow && selected.side === side && selectedHandoff();
+          if (group && group.ids.includes(task.key)) {
+            onAskAssistant(group);
+            return;
+          }
           setSelected({ side, keys: [task.key] });
           onAskAssistant({ pageId: resolved.page.id, id: task.key, follow });
         }
@@ -1763,6 +1800,10 @@ export default function ArrangedWorkspace({
   apiRef.current = {
     isBlocked: () => !!dialog || !!projectMenu || clipboard.isOpen || blocked,
     selectedTasks: () => selected.keys,
+    selectedHandoff,
+    showList: () => {
+      if (folded || resolved.view !== "list") changeView("list");
+    },
     switchProject: (id) => choose("left", id),
     sessionAssessment: (pageId, taskId) => {
       if (assessment.enabled || resolved.page?.id !== pageId) return null;

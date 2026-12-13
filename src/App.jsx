@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import UserAvatar from "./UserAvatar.jsx";
 import { AppearanceButton, AppearanceSurface } from "./ui/Appearance.jsx";
+import WebUpdates from "./ui/WebUpdates.jsx";
 import {
   ArrowRight,
   Plus,
@@ -77,6 +78,7 @@ function AppContent({ desktop, onDesktopMode }) {
     !!desktop && !!consentUrl.searchParams.get("room"),
   );
   const [openingRoom, setOpeningRoom] = useState(null);
+  const [updateGuide, setUpdateGuide] = useState(null);
   useEffect(() => {
     onDesktopMode?.(
       room && session?.user ? "island" : desktopOpening ? "opening" : "setup",
@@ -111,7 +113,7 @@ function AppContent({ desktop, onDesktopMode }) {
         result.rooms.map((item) => mergeRoomRead(item, before)).filter(Boolean),
       );
   };
-  const enter = async (id, { replace = false } = {}) => {
+  const enter = async (id, { replace = false, guide = null } = {}) => {
     const started = epoch.current;
     const before = new Map(roomWrites.current);
     const result = await api(`/api/rooms/${encodeURIComponent(id)}`, {
@@ -120,6 +122,7 @@ function AppContent({ desktop, onDesktopMode }) {
     if (started !== epoch.current) return;
     const next = mergeRoomRead(result.room, before);
     if (!next) return;
+    setUpdateGuide(guide && { roomId: id, postId: guide });
     setRoom(next);
     history[replace ? "replaceState" : "pushState"](null, "", appRoomPath(id));
   };
@@ -417,6 +420,7 @@ function AppContent({ desktop, onDesktopMode }) {
         room={room}
         user={session.user}
         initialInvite={invite}
+        updateGuide={updateGuide?.roomId === room.id ? updateGuide.postId : null}
         agentEnabled={session.features?.agent === true}
         webAgent={session.features?.webAgent === true}
         compactOpening={desktopOpening}
@@ -432,9 +436,11 @@ function AppContent({ desktop, onDesktopMode }) {
       />
     );
   return (
-    <AppearanceSurface
+    <RoomDirectory
       key={session.user.id}
       account={session.user.id}
+      rooms={rooms}
+      refreshing={busy}
       className="home"
       open={dialog === "appearance"}
       onClose={() => setDialog(null)}
@@ -453,6 +459,14 @@ function AppContent({ desktop, onDesktopMode }) {
           disabled={busy}
           onClick={() => setDialog("appearance")}
         />
+        {!desktop && (
+          <WebUpdates
+            account={session.user.id}
+            ready={!busy && !error && !dialog && !renameTarget && !deleteTarget}
+            rooms={rooms}
+            onEnter={(id, guide) => void act(() => enter(id, { guide }), id)}
+          />
+        )}
         <button
           className="profile-button"
           onClick={() => setDialog("profile")}
@@ -522,7 +536,11 @@ function AppContent({ desktop, onDesktopMode }) {
         ) : (
           <div className="room-grid">
             {rooms.map((item, index) => (
-              <div className="room-card-item" key={item.id}>
+              <div
+                className="room-card-item"
+                key={item.id}
+                data-room-id={item.id}
+              >
                 <button
                   className="room-card"
                   disabled={busy}
@@ -714,6 +732,63 @@ function AppContent({ desktop, onDesktopMode }) {
           </DialogSurface>
         </div>
       )}
-    </AppearanceSurface>
+    </RoomDirectory>
+  );
+}
+
+// The opening gate remounts App on browser Back. Keep the anchor per account
+// and tab, and re-resolve it after the directory refresh changes the card order.
+function RoomDirectory({ account, rooms, refreshing, ...props }) {
+  const ref = useRef(null);
+  const restoring = useRef(true);
+  const key = "qingdan.home.position:" + account;
+  useLayoutEffect(() => {
+    if (!restoring.current || !rooms.length) return;
+    restoring.current = refreshing;
+    const list = ref.current;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(key));
+      if (!saved) return;
+      const anchor = Array.from(list.querySelectorAll("[data-room-id]")).find(
+        (card) => card.dataset.roomId === saved.id,
+      );
+      if (anchor)
+        list.scrollTop += anchor.getBoundingClientRect().top - saved.top;
+      else list.scrollTop = saved.scrollTop;
+    } catch {
+      // Storage may be disabled. Scrolling still works.
+    }
+  }, [key, rooms, refreshing]);
+  // Save on departure only. A rooms update may already have reordered the
+  // DOM before React runs layout cleanup, invalidating the original offset.
+  useLayoutEffect(() => {
+    const list = ref.current;
+    return () => {
+      const card = Array.from(list.querySelectorAll("[data-room-id]")).find(
+        (item) => item.getBoundingClientRect().bottom > 0,
+      );
+      try {
+        if (!list.scrollTop || !card) sessionStorage.removeItem(key);
+        else
+          sessionStorage.setItem(
+            key,
+            JSON.stringify({
+              id: card.dataset.roomId,
+              top: card.getBoundingClientRect().top,
+              scrollTop: list.scrollTop,
+            }),
+          );
+      } catch {
+        // The directory remains usable without tab storage.
+      }
+    };
+  }, [key]);
+  return (
+    <AppearanceSurface
+      {...props}
+      ref={ref}
+      account={account}
+      data-room-directory=""
+    />
   );
 }

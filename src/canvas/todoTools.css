@@ -247,6 +247,12 @@
 }
 .todo-row-tools {
   gap: 0;
+  pointer-events: none;
+}
+.todo-row:hover .todo-row-tools,
+.todo-row:focus-within .todo-row-tools,
+.todo-row-tools .has-remark {
+  pointer-events: auto;
 }
 .todo-row-tools:has(.has-remark) {
   opacity: 1;
@@ -296,6 +302,11 @@
   }
 }
 @media (hover: none) {
+  .todo-row.is-selected .todo-row-tools,
+  .todo-row-tools:has(.has-remark) {
+    opacity: 1;
+    pointer-events: auto;
+  }
   .todo-task-actions button,
   .todo-note-menu,
   .todo-row-tools:has(.has-remark) > button {

@@ -88,6 +88,7 @@ import { fitView, screenToWorld } from "./canvas/geometry.js";
 import { exportArchive, downloadBlob } from "./canvas/backup.js";
 import { useRoomWorkspace } from "./sync/useRoomWorkspace.js";
 import { api, inviteLink } from "./api.js";
+import WebUpdates from "./ui/WebUpdates.jsx";
 import WorkspaceMore from "./ui/WorkspaceMore.jsx";
 import { todoPages } from "./canvas/todoPages.js";
 import PendingBatchNotice, {
@@ -124,6 +125,7 @@ export default function CanvasWorkspace({
   room,
   user,
   initialInvite,
+  updateGuide,
   onLeave,
   onRoomRenamed,
   onCreateRoom,
@@ -137,6 +139,7 @@ export default function CanvasWorkspace({
   const [agentStartAtBatch, setAgentStartAtBatch] = useState(false);
   const [agentPanel, setAgentPanel] = useState(null);
   const [agentAnchor, setAgentAnchor] = useState(null);
+  const switchPointer = useRef(null);
   const [assistantTarget, setAssistantTarget] = useState(null);
   const [selection, setSelection] = useState([]),
     [editing, setEditing] = useState(null);
@@ -896,6 +899,11 @@ export default function CanvasWorkspace({
                 className="view-mode-switch"
                 role="group"
                 aria-label="工作区视图"
+                onClickCapture={(event) => {
+                  switchPointer.current = event.detail
+                    ? { x: event.clientX, y: event.clientY }
+                    : null;
+                }}
               >
                 <button
                   aria-pressed={!arranged}
@@ -942,6 +950,28 @@ export default function CanvasWorkspace({
                 ))}
                 <span>{members.length} 人在线</span>
               </div>
+              <WebUpdates
+                account={user.id}
+                initialGuide={updateGuide}
+                ready={
+                  workspace.startupReady &&
+                  workspace.status === "saved" &&
+                  !readOnly &&
+                  !editing &&
+                  !context &&
+                  !collection &&
+                  !panel &&
+                  !visibleAgent &&
+                  !imagePreview &&
+                  !menuDialog &&
+                  !observedBatch
+                }
+                arranged={arranged}
+                showList={() => {
+                  if (!arranged) switchSurface("arranged");
+                  else canvas.current?.showList?.();
+                }}
+              />
               <button
                 className="icon-button"
                 aria-label="搜索画布"
@@ -1002,11 +1032,14 @@ export default function CanvasWorkspace({
           <WorkspaceAgentDock
             key={JSON.stringify([user.id, room.id])}
             anchor={agentAnchor}
+            switchPointer={switchPointer}
             pages={dockPages?.pages}
             onComplete={setAgentTodoDone}
             onToast={showToast}
             open={agentMode ? "workspace" : visibleAgent}
             onOpen={(mode) => {
+              if (mode === "capture" && arranged && !visibleAgent)
+                setAssistantTarget(canvas.current?.selectedHandoff?.() ?? null);
               if (legacyAgent && mode === "capture")
                 update((s) => setSurface(s, room.id, "arranged"), {
                   record: false,

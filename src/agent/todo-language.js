@@ -55,14 +55,16 @@ export function snapshotTasks(page, selected = []) {
 
 export function modelTargets(job, lookupTerms = [], seenRefs) {
   const route = captureRoute(job.entries);
-  const picked = relevantTargets(
-    job.snapshot,
-    job.entries,
-    route,
-    route.split ? splitRequest(job)?.target?.ref : null,
-    lookupTerms,
-    seenRefs,
-  );
+  const picked = job.handoff
+    ? job.snapshot.filter((t) => t.selected)
+    : relevantTargets(
+        job.snapshot,
+        job.entries,
+        route,
+        route.split ? splitRequest(job)?.target?.ref : null,
+        lookupTerms,
+        seenRefs,
+      );
   const date = (at) =>
     at
       ? Temporal.Instant.from(at)
@@ -289,6 +291,12 @@ export function directRequest(job) {
   }
   if (job.entries.length !== 1 || !job.snapshot) return null;
   const text = commandText(job.scopedText ?? job.entries[0].text);
+  if (job.handoff) {
+    if (/^(完成|标记完成|全部完成)$/.test(text))
+      return command("complete", "selected");
+    if (/^(取消完成|移回未完成)$/.test(text))
+      return command("reopen", "selected");
+  }
   if (asksAboutBoardRecovery(text))
     return { tasks: [], commands: [], text: boardRecoveryHelp };
   if (

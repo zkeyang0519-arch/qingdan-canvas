@@ -16,7 +16,7 @@ const result = await build({
   platform: "node",
   write: false,
 });
-const { captureModelRequest } = await import(
+const { captureModelRequest, captureInput } = await import(
   "data:text/javascript;base64," +
     Buffer.from(result.outputFiles[0].contents).toString("base64")
 );
@@ -107,6 +107,36 @@ const targets = (text, snapshot, extra) =>
     timeZone: "Asia/Shanghai",
     ...extra,
   });
+
+test("交给助手的多选范围保留全部短引用，不传其他项目行或本地标识", () => {
+  const snapshot = rows(120);
+  for (const i of [2, 51, 119]) snapshot[i].selected = true;
+  const text = "帮我梳理这些事情的先后顺序";
+  const selected = targets(text, snapshot, { handoff: true });
+  assert.deepEqual(selected.map(t => t.ref), ["t3", "t52", "t120"]);
+  assert.doesNotMatch(JSON.stringify(selected), /local-|private-|hidden/);
+  const input = {
+    canvasId: "canvas",
+    sectionId: "board",
+    title: "后期交付",
+    timeZone: "Asia/Shanghai",
+    entries: entries(text),
+    roundId: crypto.randomUUID(),
+    handoff: true,
+    targets: selected,
+  };
+  const prompt = captureModelRequest(captureInput.parse(input));
+  const data = JSON.parse(prompt.context.messages[0].content);
+  assert.equal(data.project, "后期交付");
+  assert.deepEqual(data.targets, selected);
+  for (const bad of [
+    [selected[0], selected[0]],
+    [selected[0], { ...selected[1], locked: true }],
+    [selected[0], { ...selected[1], selected: false }],
+  ]) {
+    assert.equal(captureInput.safeParse({ ...input, targets: bad }).success, false);
+  }
+});
 
 test("所有 73 个操作都有唯一分组，指令、输出约束和实际解析白名单一致", () => {
   const all = Object.values(operationGroups).flat();
