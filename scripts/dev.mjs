@@ -63,6 +63,8 @@ try {
     "0",
     "--var",
     "APP_ENV:local",
+    "--var",
+    "LOCAL_AUTO_LOGIN:true",
     ...(process.env.QINGDAN_RUNNER_ENABLED === "true"
       ? ["--var", "RUNNER_ENABLED:true"]
       : []),

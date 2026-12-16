@@ -64,9 +64,56 @@ export async function legacySession(request: Request, env: Env) {
       room_count: number;
     }>();
 }
+const LOCAL_DEV_ACCOUNT_ID = "local-dev-user";
+function localAutoLoginEnabled(request: Request, env: Env) {
+  if (env.APP_ENV !== "local" || env.LOCAL_AUTO_LOGIN !== "true") return false;
+  const host = new URL(request.url).hostname;
+  return host === "127.0.0.1" || host === "localhost";
+}
+async function createLocalDevSession(request: Request, env: Env) {
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO accounts (id, username, name, password_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+  )
+    .bind(LOCAL_DEV_ACCOUNT_ID, "local", "本地用户", "local-dev-only", now)
+    .run();
+  const account = await env.DB.prepare(
+    "SELECT id, username, name, avatar_version FROM accounts WHERE id=?",
+  )
+    .bind(LOCAL_DEV_ACCOUNT_ID)
+    .first<Pick<Session, "id" | "username" | "name" | "avatar_version">>();
+  if (!account) return null;
+  const raw = token();
+  const hash = await digest(raw);
+  const expires = Date.now() + lifetime * 1000;
+  await env.DB.prepare(
+    "INSERT INTO account_sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)",
+  )
+    .bind(hash, account.id, expires)
+    .run();
+  return {
+    session: { ...account, token_hash: hash, expires_at: expires },
+    cookie: sessionCookie(request, raw, lifetime),
+  };
+}
 export async function sessionEndpoint(request: Request, env: Env) {
   const existing = await getSession(request, env);
   if (request.method === "GET") {
+    if (!existing && localAutoLoginEnabled(request, env)) {
+      const local = await createLocalDevSession(request, env);
+      if (local) {
+        return json(
+          {
+            user: publicUser(local.session),
+            sessionExpiresAt: local.session.expires_at,
+            legacyRoomCount: 0,
+            features: sessionFeatures(env, true),
+          },
+          200,
+          { "Set-Cookie": local.cookie },
+        );
+      }
+    }
     const legacy = existing ? null : await legacySession(request, env);
     return json({
       user: existing ? publicUser(existing) : null,

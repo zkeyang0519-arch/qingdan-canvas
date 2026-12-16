@@ -25,6 +25,7 @@ export interface Env {
   LOCAL_RUNTIME_ORIGIN?: string;
   ASSETS: Fetcher;
   APP_ENV: string;
+  LOCAL_AUTO_LOGIN?: string;
   RESEND_API_KEY?: string;
   EMAIL_FROM?: string;
   EMAIL_CODE_SECRET?: string;

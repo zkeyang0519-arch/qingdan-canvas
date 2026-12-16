@@ -75,18 +75,6 @@
 .cloud-canvas .topbar .nav-end button.share-button .share-label-detail {
   display: none;
 }
-@media (min-width: 901px) {
-  .cloud-canvas.arranged-mode .topbar {
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  }
-  .cloud-canvas.arranged-mode .topbar .ar-leading {
-    display: contents;
-  }
-  .cloud-canvas.arranged-mode .topbar .nav-start {
-    justify-self: start;
-    max-width: 100%;
-  }
-}
 @media (max-width: 1150px) {
   .cloud-canvas .topbar .nav-end button.share-button {
     padding: 0;

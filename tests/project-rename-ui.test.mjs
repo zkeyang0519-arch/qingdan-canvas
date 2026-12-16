@@ -1749,11 +1749,12 @@ test("画布和排列的助手就地打开设置，返回后保留草稿", async
   await click(button(host, "排列"));
   assert.equal(host.querySelector(".agent-workspace"), null);
   assert.equal(button(host, "排列").getAttribute("aria-pressed"), "true");
-  assert.equal(host.querySelector(".topbar .workspace-agent-handle"), null);
+  assert.ok(host.querySelector(".topbar .ar-leading .view-mode-switch"));
+  assert.ok(host.querySelector(".topbar .workspace-agent-handle"));
   assert.equal(host.querySelectorAll(".workspace-agent-handle").length, 1);
   assert.ok(
     host.querySelector(
-      ".arranged-project-heading + .agent-top-slot .workspace-agent-handle",
+      ".arranged-toolbar .arranged-project-heading .project-navigation",
     ),
   );
   await click(button(host, "Agent"));

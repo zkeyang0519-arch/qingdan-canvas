@@ -257,42 +257,39 @@ select {
 
 /* Arranged mode keeps both existing independently interactive panes. */
 .cloud-canvas .arranged-workspace {
-  padding: 0 max(24px, calc((100vw - 1180px) / 2)) 28px;
+  padding: 18px max(24px, calc((100vw - 1180px) / 2)) 28px;
   color: var(--luma-ink);
   background: var(--luma-canvas);
 }
 .cloud-canvas .arranged-workspace .project-navigation {
-  min-height: 52px;
-  margin: 0 calc(-1 * max(24px, (100vw - 1180px) / 2)) 0;
-  padding: 0 24px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
   align-items: center;
-  gap: 8px;
-  border-bottom: 1px solid var(--luma-line);
-  background: #fff;
+  gap: 4px;
+  border-bottom: 0;
+  background: transparent;
 }
 .cloud-canvas .project-tabs {
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   padding: 0;
 }
 .cloud-canvas .project-tab-shell {
   flex: 0 0 auto;
-  min-width: 100px;
-  max-width: 245px;
-  height: 33px;
-  padding: 0 4px 0 0;
-  border: 0;
-  border-radius: 20px;
+  min-width: 0;
+  max-width: 220px;
+  height: 31px;
+  padding: 0 3px 0 0;
+  border: 1px solid transparent;
+  border-radius: 11px;
   background: transparent;
   color: #858581;
   box-shadow: none;
-  gap: 3px;
-}
-.cloud-canvas .project-tab-shell + .project-tab-shell {
-  margin-left: 0;
+  gap: 2px;
 }
 .cloud-canvas .project-tab-shell[data-selected="true"] {
-  height: 33px;
+  height: 31px;
   background: var(--luma-soft);
   color: var(--luma-ink);
   border-color: transparent;
@@ -302,79 +299,108 @@ select {
   background: var(--luma-soft);
 }
 .cloud-canvas .project-tab {
-  border-radius: 20px;
-  padding: 0 7px 0 12px;
-  gap: 8px;
+  border-radius: 10px;
+  padding: 0 6px 0 10px;
+  gap: 7px;
+  border: 0;
+  background: transparent;
 }
 .cloud-canvas .project-tab > svg {
-  width: 11px;
-  height: 11px;
+  width: 13px;
+  height: 13px;
   color: #9ca78e;
 }
 .cloud-canvas .project-tab-title {
-  font-size: 11px;
+  font-size: 13px;
+  font-weight: 500;
 }
 .cloud-canvas .project-tab-count {
-  font-size: 9px;
-  padding: 1px 5px;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 99px;
   background: #fff;
   color: var(--luma-muted);
 }
 .cloud-canvas .project-tab-menu {
-  width: 23px;
-  height: 23px;
-  border-radius: 50%;
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
   color: #96968e;
 }
 .cloud-canvas .project-tab-add {
   margin: 0;
+  width: 31px;
+  height: 31px;
   color: #76786f;
-  border-radius: 50%;
-}
-.cloud-canvas .arranged-toolbar {
-  min-height: 82px;
-  margin-bottom: 0;
-  gap: 16px;
-}
-.cloud-canvas .arranged-project-heading {
-  gap: 10px;
-  color: var(--luma-ink);
-}
-.cloud-canvas .project-fold-trigger > svg:first-child {
-  width: 32px;
-  height: 32px;
-  padding: 8px;
-  border-radius: 11px;
-  background: #e9dfcc;
-  color: #968463;
-}
-.cloud-canvas .project-fold-trigger > span {
-  max-width: 390px;
-  font-size: 20px;
-  font-weight: 500;
-}
-.cloud-canvas .arranged-toolbar button {
-  color: #7e8177;
   border-radius: 10px;
 }
-.cloud-canvas .arranged-toolbar button:hover:not(:disabled):not(.workspace-agent-handle) {
-  background: #eaece6;
+.cloud-canvas .project-tab-add:hover:not(:disabled) {
+  background: var(--luma-soft);
+  color: var(--luma-ink);
+}
+.cloud-canvas .arranged-toolbar {
+  min-height: 44px;
+  height: auto;
+  margin-bottom: 16px;
+  gap: 12px;
+}
+.cloud-canvas .arranged-project-heading {
+  gap: 4px;
+  padding: 5px;
+  border-radius: 16px;
+  background: #fff;
+  border: 1px solid var(--luma-line);
+  box-shadow: 0 2px 7px #26272505;
+  color: var(--luma-ink);
+  max-width: 100%;
+}
+.cloud-canvas .arranged-toolbar-actions {
+  gap: 5px;
+  padding: 5px;
+  border-radius: 16px;
+  background: #fff;
+  border: 1px solid var(--luma-line);
+  box-shadow: 0 2px 7px #26272505;
+}
+.cloud-canvas .arranged-toolbar-actions button,
+.cloud-canvas .arranged-project-actions button {
+  color: #7e8177;
+  border-color: transparent;
+  background: transparent;
+  border-radius: 10px;
+}
+.cloud-canvas
+  .arranged-toolbar-actions
+  button:hover:not(:disabled):not([aria-pressed="true"]):not(.workspace-agent-handle),
+.cloud-canvas .arranged-project-actions button:hover:not(:disabled) {
+  background: var(--luma-soft);
+  color: var(--luma-ink);
+}
+.cloud-canvas .arranged-toolbar .arranged-quick-tasks {
+  background: transparent;
+  color: #5e6b54;
+}
+.cloud-canvas .arranged-toolbar .arranged-quick-tasks:hover:not(:disabled) {
+  background: var(--luma-soft);
 }
 .cloud-canvas .arranged-view-switch {
-  padding: 3px;
-  border-radius: 18px;
+  height: 31px;
+  align-items: center;
+  padding: 2px;
+  border-radius: 12px;
   border: 1px solid var(--luma-line);
-  background: #fff;
+  background: var(--luma-soft);
 }
 .cloud-canvas .arranged-view-switch button {
-  border-radius: 14px;
-  padding: 5px 10px;
+  height: 25px;
+  border-radius: 9px;
+  padding: 0 10px;
   font-size: 11px;
 }
 .cloud-canvas .arranged-view-switch button[aria-pressed="true"] {
-  background: var(--luma-soft);
+  background: #fff;
   color: var(--luma-ink);
-  box-shadow: none;
+  box-shadow: 0 1px 3px #00000008;
 }
 .cloud-canvas .arranged-columns {
   grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr);
@@ -715,31 +741,20 @@ select {
   .cloud-canvas .nav-end :is(.help-button, .share-button) {
     padding: 0 8px;
   }
-  .cloud-canvas .project-fold-trigger > span {
-    max-width: 280px;
-  }
   .cloud-canvas .checklist-created-at {
     display: none;
   }
 }
 @media (max-width: 880px) {
   .cloud-canvas .arranged-workspace {
-    padding: 0 18px 20px;
-  }
-  .cloud-canvas .arranged-workspace .project-navigation {
-    margin-inline: -18px;
-    padding-inline: 18px;
+    padding: 14px 18px 20px;
   }
   .cloud-canvas .arranged-columns {
     gap: 15px;
     grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   }
   .cloud-canvas .arranged-toolbar {
-    min-height: 74px;
-  }
-  .cloud-canvas .project-fold-trigger > span {
-    font-size: 17px;
-    max-width: 200px;
+    margin-bottom: 14px;
   }
   .cloud-canvas .checklist-list .todo-panel > header {
     padding: 16px;
@@ -780,36 +795,22 @@ select {
     bottom: 80px;
   }
   .cloud-canvas .arranged-workspace {
-    padding: 0 12px 16px;
-  }
-  .cloud-canvas .arranged-workspace .project-navigation {
-    margin-inline: -12px;
-    padding-inline: 12px;
-    min-height: 49px;
+    padding: 12px 12px 16px;
   }
   .cloud-canvas .project-tab-shell {
-    min-width: 90px;
-    max-width: 190px;
+    max-width: 175px;
   }
   .cloud-canvas .arranged-toolbar {
-    min-height: 94px;
+    min-height: 0;
     height: auto;
     flex-wrap: wrap;
     align-content: center;
-    gap: 10px;
-    padding: 14px 1px;
+    gap: 8px;
+    margin-bottom: 12px;
   }
   .cloud-canvas .arranged-project-heading {
-    flex: 1 0 100%;
-  }
-  .cloud-canvas .project-fold-trigger > span {
-    max-width: calc(100vw - 150px);
-    font-size: 18px;
-  }
-  .cloud-canvas .project-fold-trigger > svg:first-child {
-    width: 29px;
-    height: 29px;
-    padding: 7px;
+    flex: 1 1 100%;
+    padding: 4px;
   }
   .cloud-canvas .arranged-toolbar > div:last-child {
     margin-left: auto;

@@ -921,9 +921,7 @@ export default function CanvasWorkspace({
                 </button>
               </div>
             </div>
-            {!arranged && (
-              <div ref={setAgentAnchor} className="agent-top-slot" />
-            )}
+            <div ref={setAgentAnchor} className="agent-top-slot" />
             <div className="nav-end">
               <AppearanceButton
                 onClick={() => {
@@ -1103,7 +1101,6 @@ export default function CanvasWorkspace({
           </WorkspaceAgentDock>
           {arranged ? (
             <ArrangedWorkspace
-              agentAnchorRef={setAgentAnchor}
               onHistory={runHistory}
               workspace={workspace}
               boardId={room.id}

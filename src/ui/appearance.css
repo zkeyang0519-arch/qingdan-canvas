@@ -57,29 +57,36 @@
 .cloud-canvas[data-qd-skin="glass"] .canvas-toolbox,
 .cloud-canvas[data-qd-skin="glass"] .canvas-view-tools,
 .cloud-canvas[data-qd-skin="glass"] .topbar,
-.home[data-qd-skin="glass"] .home-nav,
-.cloud-canvas[data-qd-skin="glass"] .arranged-workspace .project-navigation {
+.home[data-qd-skin="glass"] .home-nav {
   background: rgb(255 255 255 / 0.84);
   border-color: rgb(255 255 255 / 0.6);
   -webkit-backdrop-filter: blur(22px) saturate(115%);
   backdrop-filter: blur(22px) saturate(115%);
 }
-.cloud-canvas[data-qd-skin="glass"] .arranged-workspace .project-navigation {
-  background: rgb(255 255 255 / 0.68);
-  box-shadow: 0 1px 0 #1024190a;
-}
 .cloud-canvas[data-qd-skin="glass"] .arranged-project-heading {
-  justify-self: start;
   max-width: 100%;
-  background: rgb(255 255 255 / 0.78);
-  border: 1px solid #ffffffb3;
-  border-radius: 15px;
-  padding: 5px 13px 5px 6px;
+  background: #ffffffc7;
+  border: 1px solid #ffffffbd;
+  border-radius: 16px;
+  padding: 5px;
   box-shadow: 0 2px 7px #20392d09;
+  -webkit-backdrop-filter: blur(18px);
   backdrop-filter: blur(18px);
 }
-.cloud-canvas[data-qd-skin="glass"] .project-fold-trigger > span {
-  font-size: 18px;
+.cloud-canvas[data-qd-skin="glass"] .arranged-project-heading .project-tab-count {
+  background: #ffffffd6;
+}
+.cloud-canvas[data-qd-skin="glass"]
+  .arranged-project-heading
+  :is(.project-tab-add, .arranged-project-actions button) {
+  color: var(--qd-meta);
+  background: transparent;
+}
+.cloud-canvas[data-qd-skin="glass"]
+  .arranged-project-heading
+  :is(.project-tab-add, .arranged-project-actions button):not(:disabled):hover {
+  color: var(--qd-accent);
+  background: white;
 }
 .cloud-canvas[data-qd-skin="glass"] .arranged-toolbar > div:last-child {
   gap: 6px;
@@ -88,6 +95,8 @@
   background: #ffffffc7;
   border: 1px solid #ffffffbd;
   color: var(--qd-meta);
+  box-shadow: 0 2px 7px #20392d09;
+  -webkit-backdrop-filter: blur(18px);
   backdrop-filter: blur(18px);
 }
 .cloud-canvas[data-qd-skin="glass"] .arranged-view-switch {
@@ -243,7 +252,6 @@
     .view-mode-switch button[aria-pressed="true"],
     .arranged-toolbar .arranged-view-switch button[aria-pressed="true"],
     .project-tab-shell[data-selected="true"],
-    .project-fold-trigger > svg:first-child,
     .todo-children-toggle,
     .desktop-launch-button,
     .canvas-toolbox button[aria-pressed="true"]
@@ -863,8 +871,8 @@
     right: 4px;
   }
   .cloud-canvas[data-qd-skin="glass"] .arranged-project-heading {
-    gap: 5px;
-    padding: 4px 7px;
+    gap: 3px;
+    padding: 3px;
   }
   .cloud-canvas[data-qd-skin="glass"] .arranged-toolbar > div:last-child {
     padding: 3px;

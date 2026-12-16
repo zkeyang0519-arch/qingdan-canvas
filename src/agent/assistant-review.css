@@ -20,17 +20,6 @@
 .cloud-canvas .ar-leading {
   display: contents;
 }
-.cloud-canvas .arranged-toolbar:has(> .agent-top-slot) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
-}
-.cloud-canvas .arranged-toolbar > .agent-top-slot {
-  justify-self: center;
-  z-index: 12;
-}
-.cloud-canvas .arranged-toolbar > .agent-top-slot + div {
-  justify-self: end;
-}
 .agent-top-entry {
   position: relative;
   display: flex;
@@ -714,12 +703,6 @@
   text-decoration: underline;
 }
 @media (min-width: 901px) {
-  .cloud-canvas.arranged-mode .topbar {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .cloud-canvas.arranged-mode .ar-leading {
-    justify-content: space-between;
-  }
   .cloud-canvas .topbar {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -797,16 +780,9 @@
   }
 }
 @media (max-width: 900px) {
-  .cloud-canvas.canvas-mode .topbar {
+  .cloud-canvas:is(.canvas-mode, .arranged-mode) .topbar {
     height: 98px;
     max-height: none;
-    row-gap: 0;
-  }
-  .cloud-canvas.canvas-mode .canvas {
-    height: calc(100dvh - 98px);
-  }
-  .cloud-canvas .topbar {
-    height: 98px;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     grid-template-rows: 50px 44px;
@@ -832,54 +808,10 @@
     grid-column: 1/-1;
     justify-content: center;
     gap: 9px;
+    min-width: 0;
   }
   .cloud-canvas :is(.todo-document, .canvas) {
     height: calc(100dvh - 98px);
-  }
-}
-@media (min-width: 741px) and (max-width: 900px) {
-  .cloud-canvas.arranged-mode .topbar {
-    display: flex;
-    height: 64px;
-    gap: 10px;
-  }
-  .cloud-canvas.arranged-mode .ar-leading {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    min-width: 0;
-    flex: 1;
-    gap: 8px;
-  }
-  .cloud-canvas.arranged-mode .topbar .nav-end {
-    gap: 4px;
-  }
-  .cloud-canvas.arranged-mode .todo-document {
-    height: calc(100dvh - 64px);
-  }
-}
-@media (max-width: 740px) {
-  .cloud-canvas.arranged-mode .topbar {
-    height: 98px;
-    max-height: none;
-    row-gap: 0;
-  }
-  .cloud-canvas.arranged-mode .topbar .nav-end {
-    min-width: 0;
-  }
-  .cloud-canvas .arranged-toolbar:has(> .agent-top-slot) {
-    grid-template-columns: minmax(0, 1fr) auto;
-    height: auto;
-    gap: 9px;
-    padding-block: 12px;
-  }
-  .cloud-canvas .arranged-toolbar > .agent-top-slot + div {
-    grid-column: 1 / -1;
-  }
-  .arranged-toolbar .ar-peek {
-    left: auto;
-    right: 0;
-    transform: none;
   }
 }
 @media (max-width: 640px) {

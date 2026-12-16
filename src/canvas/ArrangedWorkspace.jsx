@@ -1282,7 +1282,6 @@ export default function ArrangedWorkspace({
   dockedCollectionId,
   hideCollection = false,
   libraryKey,
-  agentAnchorRef,
   onAskAssistant,
 }) {
   const { state, update } = workspace;
@@ -2114,93 +2113,93 @@ export default function ArrangedWorkspace({
         } else void addImages([...e.dataTransfer.files], pageId);
       }}
     >
-      <ProjectTabs
-        pages={resolved.pages}
-        page={resolved.page}
-        folded={folded}
-        onToggle={resolved.view === "list" ? toggleProject : undefined}
-        onChoose={(pageId) => choose("left", pageId)}
-        onCreate={() => create("left")}
-        onRename={(page) => rename("left", page)}
-        onDelete={(page) =>
-          navigate(() => setDialog({ type: "delete", pageId: page.id }))
-        }
-        canEdit={(page) => !!writablePage(state, boardId, page.id)}
-        menu={projectMenu}
-        onMenuChange={setProjectMenu}
-        readOnly={workspace.readOnly || blocked || !!dialog}
-        panelId={panelId}
-      />
       <div className="arranged-toolbar">
         <div className="arranged-project-heading">
-          <button
-            type="button"
-            className="project-fold-trigger"
-            aria-controls={panelId}
-            aria-expanded={resolved.view === "list" ? !folded : undefined}
-            aria-label={
-              (resolved.view === "calendar"
-                ? "返回项目清单："
-                : folded
-                  ? "展开项目清单："
-                  : "收起项目清单：") + pageTitle
+          <ProjectTabs
+            pages={resolved.pages}
+            page={resolved.page}
+            folded={folded}
+            onToggle={resolved.view === "list" ? toggleProject : undefined}
+            onChoose={(pageId) => choose("left", pageId)}
+            onCreate={() => create("left")}
+            onRename={(page) => rename("left", page)}
+            onDelete={(page) =>
+              navigate(() => setDialog({ type: "delete", pageId: page.id }))
             }
-            title={
-              resolved.view === "calendar"
-                ? "返回项目清单"
-                : folded
-                  ? "展开项目清单"
-                  : "收起清单，查看最近截止的待办"
-            }
-            onClick={
-              resolved.view === "calendar"
-                ? () => changeView("list")
-                : toggleProject
-            }
-          >
-            <Frame size={15} aria-hidden="true" />
-            <span title={pageTitle}>{pageTitle}</span>
-            <ChevronDown
-              size={15}
-              className="project-fold-chevron"
-              aria-hidden="true"
-            />
-          </button>
-          {resolved.page?.group && (
-            <>
-              <button
-                aria-label="重命名当前灵感板"
-                title="重命名灵感板"
-                disabled={
-                  blocked ||
-                  workspace.readOnly ||
-                  !writablePage(state, boardId, resolved.page.id)
-                }
-                onClick={() => rename("left", resolved.page)}
-              >
-                <Pencil size={13} />
-              </button>
-              <button
-                aria-label="收纳当前灵感板"
-                title="收纳整个灵感板"
-                disabled={
-                  blocked ||
-                  workspace.readOnly ||
-                  !writablePage(state, boardId, resolved.page.id)
-                }
-                onClick={() =>
-                  collect(resolved.page.id, [resolved.page.group.id])
-                }
-              >
-                <Archive size={14} />
-              </button>
-            </>
-          )}
+            canEdit={(page) => !!writablePage(state, boardId, page.id)}
+            menu={projectMenu}
+            onMenuChange={setProjectMenu}
+            readOnly={workspace.readOnly || blocked || !!dialog}
+            panelId={panelId}
+          />
+          <span className="arranged-project-divider" aria-hidden="true" />
+          <div className="arranged-project-actions">
+            <button
+              type="button"
+              className="project-fold-trigger"
+              aria-controls={panelId}
+              aria-expanded={resolved.view === "list" ? !folded : undefined}
+              aria-label={
+                (resolved.view === "calendar"
+                  ? "返回项目清单："
+                  : folded
+                    ? "展开项目清单："
+                    : "收起项目清单：") + pageTitle
+              }
+              title={
+                resolved.view === "calendar"
+                  ? "返回项目清单"
+                  : folded
+                    ? "展开项目清单"
+                    : "收起清单，查看最近截止的待办"
+              }
+              onClick={
+                resolved.view === "calendar"
+                  ? () => changeView("list")
+                  : toggleProject
+              }
+            >
+              <ChevronDown
+                size={15}
+                className="project-fold-chevron"
+                aria-hidden="true"
+              />
+            </button>
+            {resolved.page?.group && (
+              <>
+                <button
+                  type="button"
+                  aria-label="重命名当前灵感板"
+                  title="重命名灵感板"
+                  disabled={
+                    blocked ||
+                    workspace.readOnly ||
+                    !writablePage(state, boardId, resolved.page.id)
+                  }
+                  onClick={() => rename("left", resolved.page)}
+                >
+                  <Pencil size={13} />
+                </button>
+                <button
+                  type="button"
+                  aria-label="收纳当前灵感板"
+                  title="收纳整个灵感板"
+                  disabled={
+                    blocked ||
+                    workspace.readOnly ||
+                    !writablePage(state, boardId, resolved.page.id)
+                  }
+                  onClick={() =>
+                    collect(resolved.page.id, [resolved.page.group.id])
+                  }
+                >
+                  <Archive size={14} />
+                </button>
+              </>
+            )}
+          </div>
         </div>
-        {agentAnchorRef && (
-          <div className="agent-top-slot" ref={agentAnchorRef} />
-        )}
-        <div>
+        <div className="arranged-toolbar-actions">
           <button
             type="button"
             className="arranged-quick-tasks"
